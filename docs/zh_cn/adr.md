@@ -1,0 +1,27 @@
+# Loomterm 架构决策记录
+
+简体中文 · [English](../en_us/adr.md)
+
+## 平台与上游
+
+### 采用 ELYTerminal 作为原生终端基线
+
+Loomterm 需要保留成熟的终端交互、GPU 绘制和 Windows 系统集成。采用 ELYTerminal 的固定源码、Alacritty/VTE Fork、ConPTY 与 GPUI 平台 Fork。旧工程提供生命周期和测试经验，迁移以新运行时的资源所有权、许可和实际收益为准。[上游与版本](upstream.md)
+
+### 保持单一 GPUI 类型体系
+
+以 Ely-GPUI-Components 为主，gpui-kit 作为补充。预验证以 GPUI 0.3.8 在同一 Window 绘制两套组件和真实终端，验证了浮层和焦点归还。Kit 0.7.2 与固定 GPUI 版本兼容，保留平台 Fork 可沿用 DirectWrite、混合剪贴板和窗口修复。采用 Kit 组件时再接入必要的资产与主题。[依赖边界](upstream.md)
+
+### Windows 以 MSVC 为首选
+
+Windows 原生开发采用 Rust 1.95.0 MSVC 及 Visual Studio Build Tools。锁定依赖、原生构建与启动已验证该路径。保留 GNU/MinGW 作为后备。[构建与验证](upstream.md#验证)
+
+## Runtime 与产品模型
+
+### 由用户级 Daemon 持有工作终端
+
+GUI 或自动化调用者的退出属于连接生命周期。Daemon 持有唯一 PTY、解析器和工作进程，使 Detach 保留真实 Shell 状态。预验证在 Windows 覆盖了正常退出、强制退出和重新连接。按需启动及空闲退出控制常驻成本，登录自启可配置。跨 Daemon 重启持久化的是布局与启动信息。[生命周期](architecture.md#7-daemon-生命周期)
+
+### 复用 Tab 和 Split，分离 Pane 与 Terminal
+
+保留上游可选分组与分割布局，把工作身份从布局叶节点和 GPUI Entity 中分离。移动、分组与重命名沿用同一 Terminal。产品采用单活动 GUI，多个 CLI 调用通过共享的控制与事件边界访问 Daemon。[对象关系](architecture.md#4-domain-与对象关系)

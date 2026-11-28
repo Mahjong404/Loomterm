@@ -1,5 +1,7 @@
 # 未来功能
 
+简体中文 · [English](../en_us/todo.md)
+
 ## Terminal
 
 - Terminal History 恢复。

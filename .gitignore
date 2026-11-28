@@ -3,3 +3,5 @@
 .DS_Store
 /promo
 /voice
+/docs/clear.md
+/docs/*/quick-look.md

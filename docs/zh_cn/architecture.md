@@ -1,8 +1,10 @@
-# Loomterm Architecture
+# Loomterm 架构
 
 > 架构决策基线｜2026-11-28
 >
-> 状态：技术路线及依赖已确认，用户批准以 ELYTerminal 初始化新工程。本文件记录后续产品的设计基线。初始化工作树保留上游运行时与界面，独立 Daemon 和 Client 重构仍待实现。
+> 本文记录已确认的架构。当前工作树以进程内的 ELYTerminal Runtime 和原生界面运行。Feature 顺序与待定工程设计见 [实施设计](design.md)。
+
+简体中文 · [English](../en_us/architecture.md)
 
 ## 1. 产品定位与范围
 
@@ -25,6 +27,8 @@ Loomterm 是基于 ELYTerminal 二次开发的、面向开发者、终端重度�
 | 平台与 PTY | 复用 ELYTerminal Unix PTY、Windows ConPTY、Shell Integration 和平台适配 |
 | Client–Daemon | Loomterm 自有进程边界、生命周期、IPC 和数据契约 |
 | Control CLI | Loomterm 程序化入口，不依赖 GUI 是否存在 |
+
+正式产品名称及用户配置、数据、缓存目录名为 `Loomterm`，不复用 ELYTerminal 或旧 Loomterm 格式的数据目录。Windows 首选 `x86_64-pc-windows-msvc`；Windows GNU / MinGW 保留为后备构建路径。MSVC 构建验收见[上游来源](upstream.md)。
 
 ### 2.1 固定基线
 
@@ -190,7 +194,7 @@ Windows 为首要实现与原生验收平台；平台抽象保持 macOS、Linux 
 
 旧 Loomterm 中的启动互斥、产品路径隔离、生命周期、IPC/Surface 算法、Agent Detection/Integration、Reader Core 和原生测试用例可评估迁移。只迁移在新架构中有价值、许可清楚且可验证的部分；不因旧实现存在就延续其 Herdr/WezTerm/libghostty 依赖或数据模型。
 
-后续待添加功能由 `docs/todo.md` 独立记录，按用户批准的维护规则执行。TODO 不作为当前实现要求或提前抽象的理由。技术验证、工程任务、缺陷修复及实施顺序不归入该文档。
+已确认的未来功能见 [TODO](todo.md)。当前重构的 Feature 和验收见[实施设计](design.md)。
 
 ## 12. 主要设计约束与验收方向
 
@@ -198,7 +202,7 @@ Windows 为首要实现与原生验收平台；平台抽象保持 macOS、Linux 
 - 原生 GUI 保持上游已有能力，重构前后进行可重复回归验证，尤其是 IME、输入、宽字符、滚动、搜索、Clipboard、Kitty Graphics、Split Layout、Shell Integration 和 Windows 默认 Terminal。
 - Daemon 在无 GUI 时正确解析输出、响应必要的终端查询并处理进程退出；后台 CPU/内存、IPC、历史、图像和队列资源应有可观察的边界。
 - 先证明端到端正确性，再根据实测性能优化；不将推测、编译通过、模拟测试或作者自述当作原生验收。
-- 保留上游固定版本、变更来源、许可证与回归证据；未经明确授权不进行发布、安装、系统默认项切换、远端写入或旧工程清理。
+- 保留上游固定版本、变更来源、许可证与回归证据。发布、系统默认项切换和历史迁移遵守各自的授权范围。
 
 ## 13. 开发前验证与未决工程事项
 
@@ -207,11 +211,10 @@ Windows 为首要实现与原生验收平台；平台抽象保持 macOS、Linux 
 | V01、V04、V05 | PASS，范围分别为同窗 GUI、Daemon 生命周期与最小跨进程 Surface。 |
 | V02、V03、V06 | PARTIAL，范围分别为原始应用基线、完整 Headless Runtime 提取和系统默认 Terminal Handoff。 |
 
-Windows GNU 路径已有原生构建与启动证据，MSVC 原生构建尚未闭环。Windows 物理键盘、鼠标、中文 IME 及完整桌面交互仍有待验收项。macOS/Linux 只有静态审查。真实系统 Handoff 专项验收仍待完成。用户已批准初始化，未完成验证继续作为后续规划和对应模块验收输入。
+Windows 首选构建路径已通过 Rust 1.95.0 MSVC 原生构建、测试与启动 Smoke。Windows GNU 路径也已有原生构建与启动证据。Windows 物理键盘、鼠标、中文 IME 及完整桌面交互仍有待验收项。macOS/Linux 只有静态审查。真实系统 Handoff 专项验收仍待完成。各项待验收工作由相应 Feature 承接。
 
 物理 Crate 划分、Runtime 并发、IPC Transport/序列化、Surface 格式、资源预算、超时、空闲退出时长、持久化格式和 CLI 命令规范随实现验证确定。空闲退出条件仍依据第 7 节，时长没有独立确认值。
 
-本文不记录实现优先级或执行顺序；独立的验证结果与实施计划在证据产生后形成。架构文档保持单文件，除非未来模块规模确实需要拆分，并保持主文档入口与一致性。
 
 ## 14. 源码证据索引
 

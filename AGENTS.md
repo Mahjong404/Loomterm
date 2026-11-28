@@ -1,10 +1,12 @@
 # AGENTS.md
 
-ELYTerminal. A terminal on GPUI and Ely components. `PRD.md` says what it does; `TASKS.md` says how far it is; `tasks/acceptance.md` checks the PRD line by line.
+Loomterm builds on ELYTerminal, GPUI, and Ely components. Read [the Loomterm architecture](docs/en_us/architecture.md) for product decisions. `PRD.md`, `TASKS.md`, and `tasks/acceptance.md` record the upstream feature baseline.
+
+Before creating, editing, moving, or deleting anything under `docs/`, read [the documentation guide](docs/README.md).
 
 ## Stack
 
-- Rust 1.95.0, as `rust-toolchain.toml` pins it, edition 2024. One binary crate, `elyterminal`.
+- Rust 1.95.0, edition 2024. The `loomterm` package retains the inherited `elyterminal` library name. See [Upstream](docs/en_us/upstream.md) for dependency pins and Windows build commands.
 - Ely (`ely-gpui-component`) from github.com/ELY-Open-Source, pinned by rev: `54d80b5`, which adds `ShellColumn::title_menu`, on `e0c380f`, which adds `SplitPane::edges`, on `672222c`, which adds `ColumnShell::headers`, on `294a832`, which adds `SegmentedControl::on_context`, on `23605d2`, which makes `Tree`'s drag value public, on `b0350ad`, which gives a tooltip the theme's font family, on `d1d7cf7`, which adds `Tree::on_toggle` to `494c17d`, which adds main's `Tree::on_context` to `4f6e80f`, on Ely's `elyterminal-0.1.1` branch, `7f7a715`, a fix of its commit footer, `PathInput`'s and `FontPicker`'s words through Ely's catalog, tooltips that withdraw when the locale changes after their words were made, `PathInput::on_choose`, a `ResizeBorder` that resizes from an untiled edge alone, and those changes' comments in ten words, which Ely's main holds too. The interface's words go through Ely's `I18n`. gpui and gpui_platform from crates.io's `gpui-pre`, the exact version Ely pins, under their crate names through `package`.
 - `alacritty_terminal` 0.26: grid, parser, pseudo-terminal, event loop. `[patch.crates-io]` takes it from the org's fork, `ELY-Open-Source/alacritty`, branch `elyterminal-0.26.0`, pinned by rev: 0.26.0's commit and ours, which clear whole a wide character an edit splits and hand kitty graphics commands to a `Graphics` hook at the cursor, which also hears every scroll, clear, screen swap, reset and resize and moves the cursor past a placement, keep mode 5522, pack idle history small, unpacked on demand, write runs of plain ASCII straight into rows, and build a pty from a session Windows hands over, `tty::windows::handoff`, that lasts while any process stays attached. `[patch.crates-io]` takes `vte` 0.15 from the org's fork, `ELY-Open-Source/vte`, branch `elyterminal-0.15.0`, pinned by rev: v0.15.0 and ours, which dispatch APC strings, since kitty graphics arrive as APC, keep each run between their controls in one step, hand ground text over in runs between controls, `Perform::print_run` and `Handler::input_run`, and dispatch CSI 16 t, a cell's size in pixels, which the alacritty fork answers.
 - On Windows, `[patch.crates-io]` takes `gpui-pre-windows` from the org's fork, `ELY-Open-Source/gpui-pre-windows`, pinned by rev: crates.io's 0.3.8 and four changes, a fallback run drawn with the face DirectWrite served, files written to the clipboard, Mica drawn behind the clear client area, and a move that moved nothing passing by. `[patch.crates-io]` takes `gpui-pre-macos` and `gpui-pre-linux` from the org's forks, `ELY-Open-Source/gpui-pre-macos` and `ELY-Open-Source/gpui-pre-linux`, pinned by rev: crates.io's 0.3.8 and one change each, the clipboard written and read whole, text, an image and files together; the macOS fork also hosts AccessKit on gpui's view, as zed#65186 does, and the Linux fork follows on Wayland a modifier's key that comes without its mask, calls a Wayland window's callbacks out of their cell, as X11 does, and holds an X11 window under `_NET_WM_STATE_HIDDEN` hidden.
@@ -70,7 +72,7 @@ ELYTerminal. A terminal on GPUI and Ely components. `PRD.md` says what it does; 
 - Log every state change on a key path with `log`: spawn, exit, folder change, settings load and save, blur path.
 - No dead code, no versioned names, no compatibility shims.
 - Colors, sizes and radii come from Ely's theme. Gaps use gpui's rem helpers.
-- No credential in any file. Pushes pass the token as an `http.extraHeader` on the command line.
+- Keep credentials out of files and commits. Use the GitHub connector for remote operations. Obtain explicit authorization before using Git in the real Windows user context to preserve local history that the connector cannot transfer.
 
 ## Decisions
 

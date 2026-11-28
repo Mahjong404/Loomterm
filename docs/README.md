@@ -1,0 +1,41 @@
+# Loomterm 文档 / Documentation
+
+[中文](#中文) · [English](#english)
+
+## 中文
+
+| 文档 | 内容与更新时机 |
+| --- | --- |
+| [架构](zh_cn/architecture.md) | 正式架构和当前实现边界。架构决策生效时更新对应章节。 |
+| [实施设计](zh_cn/design.md) | 当前重构的源码边界、Feature 依赖、验收和待定设计。决策落地后把正式设计更新到架构，把有长期价值的理由更新到 ADR，清理已经失效的内容。 |
+| [ADR](zh_cn/adr.md) | 按架构层级和功能记录重要决策的背景、理由、权衡和影响。决策替换时注明关系。普通源码变更由 Git 提交记录。 |
+| [上游](zh_cn/upstream.md) | 来源、固定版本、平台 Fork、兼容性、验证入口和许可证。依赖变更或构建证据有实质变化时更新。 |
+| [未来功能](zh_cn/todo.md) | 按功能组织的用户已确认设想，维护规则见该文档。 |
+| [安装](zh_cn/install.md) / [功能](zh_cn/features.md) / [快捷键](zh_cn/keys.md) / [开发](zh_cn/develop.md) | ELYTerminal 的上游参考，提供继承实现的使用和开发背景。Loomterm 的当前构建入口见项目 README 和上游文档。 |
+| `zh_cn/quick-look.md` | 本地即时报告。每次覆盖当前内容，会话回复给出文件路径。Git 忽略各语言目录中的报告。 |
+| `clear.md` | 本地工程空间维护 SOP 入口，由专门的清理会话维护。Git 忽略此文件。 |
+
+编辑 `docs/` 前，先读本页，再查找已有文档及对应章节或条目。优先更新现有内容，重叠内容合并到职责对应的文档。移动或删除重复、失效内容时一并修正引用。正式技术文档在 `zh_cn/` 和 `en_us/` 中使用相同文件名。先写中文，同次更新英文的技术语义、状态和链接。项目简介和开发入口放在根目录中英文 README。
+
+新增独立技术文档需用户批准。申请时说明文件名、用途、大致结构、独立成文的理由，以及现有文档为何不足。按已有职责维护正常 Feature、Bug 和验证记录，使用 Git 记录普通实现变更。已有上游文档保留有工程价值的内容。
+
+直接写设计、证据、实现和影响。区分正式决策、候选设计和当前状态。省略自证、写作过程和重复辩护。记录影响验收或便于复现的命令、结果和限制。
+
+## English
+
+| Document | Scope and when to update |
+| --- | --- |
+| [Architecture](en_us/architecture.md) | Adopted architecture and current implementation boundaries. Update the relevant section when an architectural decision takes effect. |
+| [Implementation design](en_us/design.md) | Source boundaries, feature dependencies and acceptance criteria for the current refactor, plus open design questions. Move settled design into Architecture and durable rationale into ADR. Remove obsolete material. |
+| [ADR](en_us/adr.md) | Context, rationale, tradeoffs, and consequences of significant decisions, grouped by architecture and feature. Record supersession when it matters. Git commits carry ordinary implementation changes. |
+| [Upstream](en_us/upstream.md) | Provenance, pinned dependencies, platform forks, compatibility, validation entry points, and licenses. Update when dependencies or build evidence materially change. |
+| [Future features](en_us/todo.md) | Ideas confirmed by the user, grouped by function and maintained under the rules in that document. |
+| [Install](en_us/install.md) / [Features](en_us/features.md) / [Keys](en_us/keys.md) / [Development](en_us/develop.md) | ELYTerminal references for inherited behavior and development context. For current Loomterm build commands, see the project README and Upstream. |
+| `zh_cn/quick-look.md` | Local project snapshot. Replace the previous snapshot on each write and link the file from the chat. Git ignores quick-look files in both language directories. |
+| `clear.md` | Local workspace cleanup instructions maintained in dedicated cleanup sessions. Git ignores this file. |
+
+Before editing `docs/`, read this page and look for an existing document and corresponding section or entry. Update it first and consolidate overlaps under the responsible document. Fix links when moving or removing duplicate or obsolete content. Use matching filenames in `zh_cn/` and `en_us/` for formal technical documents. Write Chinese first and update the English technical meaning, status, and links in the same change. Keep the project introduction and developer entry points in the two root READMEs.
+
+Ask the user before creating an additional standalone technical document. Give its name, purpose, outline, and reason for a separate file, including why the existing documents are insufficient. Maintain feature, bug, and validation information in the existing documents where applicable. Use Git for ordinary implementation history. Keep inherited upstream material that remains useful to developers.
+
+State the design, evidence, implementation, and consequences directly. Distinguish adopted decisions, proposals, and current implementation. Omit self-assessment, writing process, and repeated justification. Include commands, results, and limitations when they affect acceptance or make the result reproducible.

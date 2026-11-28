@@ -1,0 +1,23 @@
+# Future features
+
+[简体中文](../zh_cn/todo.md) · English
+
+## Terminal
+
+- Restore terminal history.
+
+## CLI
+
+- Interactive attachment to a single Terminal.
+- Simplified commands. The user will design the details later.
+
+## Maintenance
+
+- Group future feature ideas by function.
+- Obtain the user's explicit agreement for every addition or expansion.
+- Match the level of detail the user described or accepted.
+- Record only confirmed feature scope and implementation details.
+- Track priority, sequencing, delivery stages, ownership, and estimates in the appropriate engineering documents.
+- Track defects and temporary development work in their own records.
+- Keep this file independent of active architecture design, implementation planning, and ordinary development.
+- Design and abstract for future features after they are authorized for implementation.

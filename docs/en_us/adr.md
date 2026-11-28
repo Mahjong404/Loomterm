@@ -1,0 +1,27 @@
+# Loomterm architecture decision records
+
+[简体中文](../zh_cn/adr.md) · English
+
+## Platform and upstream
+
+### Adopt ELYTerminal as the native terminal baseline
+
+Loomterm needs mature terminal interaction, GPU drawing, and Windows system integration. Use the pinned ELYTerminal source, its Alacritty/VTE forks, ConPTY, and GPUI platform forks. The previous project supplies lifecycle and test experience. Port work when it fits the new ownership boundary, licensing, and practical benefit. [Upstream and versions](upstream.md)
+
+### Keep a single GPUI type system
+
+Use Ely-GPUI-Components first and gpui-kit where needed. In preflight, both component libraries and a real terminal drew in one GPUI 0.3.8 window, including overlays and focus restoration. Kit 0.7.2 is compatible with the pin. Retaining the platform forks preserves DirectWrite, mixed clipboard, and window fixes. Initialize Kit assets and themes when a Kit component is adopted. [Dependency boundaries](upstream.md)
+
+### Prefer MSVC on Windows
+
+Use Rust 1.95.0 MSVC and Visual Studio Build Tools for native Windows development. Locked dependencies, native build, and launch validate this path. Retain GNU/MinGW as a fallback. [Build and validation](upstream.md#validation)
+
+## Runtime and product model
+
+### Give the per-user Daemon ownership of work terminals
+
+GUI and automation caller exit are connection lifecycle events. The Daemon owns the sole PTY, parser, and process, so Detach preserves real shell state. Windows preflight exercised normal exit, forced exit, and reconnect. On-demand startup and idle shutdown limit resident cost, with configurable login startup. Persist layout and launch data across Daemon restarts. [Lifecycle](architecture.md#7-daemon-lifecycle)
+
+### Reuse tabs and splits with separate Pane and Terminal identities
+
+Preserve optional grouping and split layout while separating work identity from layout leaves and GPUI entities. Move, group, and rename operations retain the Terminal. The product uses one active GUI and a shared control and events boundary for multiple CLI callers. [Domain model](architecture.md#4-domain-model)
