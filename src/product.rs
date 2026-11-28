@@ -4,7 +4,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use anyhow::{Context as _, ensure};
 
-const DIRECTORY: &str = "Loomterm-ELY";
+const DIRECTORY: &str = "Loomterm";
 
 // These inherited services refer to ELYTerminal's releases and Windows registrations.
 pub const UPSTREAM_SERVICES_ENABLED: bool = false;
@@ -37,13 +37,13 @@ mod tests {
         let fallback = || Some(PathBuf::from("platform"));
         assert_eq!(
             directory_for(None, fallback, "config").unwrap(),
-            PathBuf::from("platform").join("Loomterm-ELY"),
+            PathBuf::from("platform").join("Loomterm"),
         );
         let root = std::env::temp_dir();
         for kind in ["config", "data", "cache"] {
             assert_eq!(
                 directory_for(Some(root.clone().into_os_string()), fallback, kind).unwrap(),
-                root.join(kind).join("Loomterm-ELY"),
+                root.join(kind).join("Loomterm"),
             );
         }
         assert!(directory_for(Some("relative".into()), fallback, "config").is_err());

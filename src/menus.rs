@@ -36,7 +36,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
     };
     vec![
         menu(
-            "ELYTerminal".into(),
+            "Loomterm".into(),
             vec![
                 MenuItem::action(word("et.menu.settings"), OpenSettings),
                 MenuItem::separator(),

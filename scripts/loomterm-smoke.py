@@ -11,7 +11,7 @@ import time
 exe=Path(sys.argv[1]).resolve(strict=True)
 root=Path(sys.argv[2]).resolve()
 root.mkdir()
-config=root/"config"/"Loomterm-ELY"
+config=root/"config"/"Loomterm"
 config.mkdir(parents=True)
 (config/"settings.json").write_text(json.dumps({"control":True,"check_updates":True}),encoding="utf-8")
 env=os.environ.copy()
@@ -82,5 +82,5 @@ for evidence in ["terminal: paint", "pty", "shell integration"]:
     if evidence not in log: raise AssertionError(evidence)
 assert "checking for a release newer" not in log
 assert "defterm: listens" not in log
-assert (root/"data"/"Loomterm-ELY"/"shell-integration").is_dir()
+assert (root/"data"/"Loomterm"/"shell-integration").is_dir()
 print("Native paint trace, isolated shell integration and normal shutdown verified")
