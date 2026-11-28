@@ -69,7 +69,6 @@ fn run(script: &str, size: (usize, usize)) -> Ran {
                     asks.push(ask);
                 }
                 PtyEvent::Term(Event::ChildExit(status)) => success = status.success(),
-                PtyEvent::Term(Event::PtyWrite(reply)) => pty.write(reply.into_bytes()),
                 PtyEvent::Term(Event::Exit) => break,
                 PtyEvent::Term(_) | PtyEvent::Mouse(_) => {}
             }
@@ -406,14 +405,13 @@ fn sizes_hold_at_least_two_by_one_and_cap_at_the_kernel() {
 
 /// Whether `launch`'s program ended well, once its pty closes.
 fn ended_well(launch: &Launch) -> Option<bool> {
-    let (pty, mut events) =
+    let (_pty, mut events) =
         spawn(launch, (80, 24), (8, 16), config(&Settings::default())).expect("it starts");
     futures::executor::block_on(async {
         let mut ended = None;
         while let Some(event) = events.next().await {
             match event {
                 PtyEvent::Term(Event::ChildExit(status)) => ended = Some(status.success()),
-                PtyEvent::Term(Event::PtyWrite(reply)) => pty.write(reply.into_bytes()),
                 PtyEvent::Term(Event::Exit) => break,
                 _ => {}
             }

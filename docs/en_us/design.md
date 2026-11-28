@@ -9,7 +9,7 @@
 | Responsibility | Current implementation | Migration boundary |
 | --- | --- | --- |
 | Work process, PTY, and grid | `term/pty` launches through `term/unix` or the pinned Windows ConPTY. The Alacritty EventLoop thread owns the raw PTY and parser and operates on one shared, locked Term. The GUI holds `Pty`, whose Drop requests shutdown. Windows Adopt uses the same event loop and holds the launcher handle. | Retain the EventLoop, TTY, Term, and parser pipeline. Establish an independent owner of the work resources in-process first, then let the Daemon stop and await the worker. |
-| Terminal protocol and metadata | `Tapped` reads title, folder, prompt, status, and input mode before VTE. `TerminalView::pump` consumes `PtyEvent`. The view writes protocol replies, aggregates state, and handles notifications and clipboard interactions. | Move queries that the runtime can answer first, followed by ordered metadata, colors, and maintenance scheduling. GPUI provides desktop notifications and clipboard consent. The Daemon handles protocol semantics and timeouts. |
+| Terminal protocol and metadata | `Tapped` reads title, folder, prompt, status, and input mode before VTE. `Pty` handles core writes and dimensions. The view consumes `PtyEvent` for color queries, state aggregation, notifications, and clipboard interactions. | Move ordered metadata, colors, and maintenance scheduling. GPUI provides desktop notifications and clipboard consent. The Daemon handles protocol semantics and timeouts. |
 | Scrollback and graphics | `view/events` compacts history after output and scrolling become idle. `graphics` holds logical images, placements, and animation. The view ticks animation during painting and manages RenderImage. | Move compaction and logical animation to the runtime. Preserve `term → graphics` lock order. Keep RenderImage, fonts, and GPU caches in the Client. |
 | Layout, data, and controls | `workspace`, `sessions`, and `settings` manage panes, groups, restoration, and writes inside GPUI. Local `control` requests also reach the Workspace. | Reuse Split, windows, Files, Git, settings, input, and drawing. Move shared entities and single-writer persistence into the Daemon. Use the same control boundary for the Control CLI. |
 | Windows system handoff | `defterm/com` receives COM Handoff. It reaches a GUI Pane via `defterm`, `app`, and `pty::adopt`. | Keep the Handoff and Adopt implementations. Use real system activation to validate initial ownership, synchronous callbacks, early launcher exit, and GUI activation. |
@@ -37,9 +37,7 @@ Develop each feature from the active `main`. After it passes acceptance, review 
 
 ## Core reply boundary
 
-Alacritty emits queries through its Listener while it holds the Term lock and parses output. The proposed Listener queues replies through the existing EventLoop input channel and reuses the PTY write path. Update the reply dimensions in `Pty::resize` under the Term lock so the Listener can answer without locking Term again and the initial size, resized grid, and pixel metrics agree. Preserve delivery order for the remaining listener events. Color and desktop requests continue through the existing View adapters.
-
-Extend the existing `through_conpty` child test. The test observes title and exit events, while the child reads back and verifies replies. Cover startup size, grid resize, and a pixel-only resize. The existing test driver manually replies to size requests.
+The `through_conpty` test uses a PowerShell child to read device attributes, character dimensions, text area pixels, and cell pixels. The test receives the results from terminal titles and covers startup dimensions, a grid resize, and a pixel-only resize. See [Architecture](architecture.md#6-runtime-and-rendering) and the [ADR](adr.md#use-the-pty-input-channel-for-core-protocol-replies) for ownership and lock order.
 
 ## Open implementation decisions
 

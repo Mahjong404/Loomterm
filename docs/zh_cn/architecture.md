@@ -132,6 +132,8 @@ Daemon 负责无 GUI 时继续处理 PTY I/O、VT 解析、Shell/Agent 状态、
 
 沿用现有 `Pty`、Alacritty EventLoop、`Tapped`、Shell Integration、Kitty Graphics、平台进程代码，先明确现有直接访问路径，再提取 Headless Runtime。当前 ELYTerminal 的 `TerminalView` 持有 `Pty`，`Pty` Drop 发送 Shutdown；`TerminalView` 同时负责事件消费、历史压缩、动画推进、部分协议回写及绘制。不能简单移动 PTY 文件而忽略这些行为。
 
+当前 Loomterm 的 `Pty` Listener 通过同一个 EventLoop 输入通道回复 `PtyWrite` 和 `TextAreaSizeRequest`。启动尺寸来自 PTY 的拟合结果。Resize 在 Term 锁内发布网格和像素尺寸并排队平台调整，随后解析的查询使用这一尺寸。颜色查询、桌面交互和绘制仍由 `TerminalView` 适配。
+
 目标数据链路：
 
 ```text

@@ -2,19 +2,19 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 #[cfg(windows)]
 use alacritty_terminal::tty;
 use alacritty_terminal::{
-    event::{Event, EventListener, Notify, OnResize, WindowSize},
+    event::{Event, Notify, OnResize, WindowSize},
     event_loop::{EventLoop, Msg, Notifier},
     sync::FairMutex,
     term::{Config, Term, test::TermSize},
     vte::ansi::CursorShape,
 };
-use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 
 use super::{
     clipboard::Packet,
@@ -27,6 +27,10 @@ use super::{
     tap::Tapped,
 };
 use crate::settings::{CursorStyle, Settings};
+
+mod listener;
+pub use listener::Listener;
+use listener::ProtocolReplies;
 
 /// What a session hears from its pty.
 #[derive(Debug)]
@@ -52,24 +56,6 @@ pub enum PtyEvent {
     Win32(bool),
 }
 
-/// Hands the grid's events to the session; `pid` names the program in logs.
-#[derive(Clone)]
-pub struct Listener {
-    sender: UnboundedSender<PtyEvent>,
-    pid: u32,
-}
-
-impl EventListener for Listener {
-    fn send_event(&self, event: Event) {
-        if let Event::ChildExit(status) = &event {
-            log::info!("pty {}: the program ended, {status}", self.pid);
-        }
-        if self.sender.unbounded_send(PtyEvent::Term(event)).is_err() {
-            log::debug!("pty {}: an event after its session closed", self.pid);
-        }
-    }
-}
-
 /// A program, the folder it starts in, and variables over the app's own.
 #[derive(Clone, Debug)]
 pub struct Launch {
@@ -91,6 +77,7 @@ pub struct Pty {
     /// Its kitty graphics: the parser writes them, the view draws.
     pub graphics: Arc<Mutex<Shared>>,
     notifier: Notifier,
+    replies: Arc<ProtocolReplies>,
     #[cfg(unix)]
     master: std::fs::File,
     /// macOS's `login` runs it, whose child is the session's shell.
@@ -245,8 +232,13 @@ fn run(
         .master()
         .map_err(|error| anyhow::anyhow!("pty {pid}: no copy of the master: {error}"))?;
     let (sender, events) = unbounded();
+    let replies = Arc::new(ProtocolReplies {
+        size: Mutex::new(size),
+        notifier: OnceLock::new(),
+    });
     let listener = Listener {
         sender: sender.clone(),
+        replies: replies.clone(),
         pid,
     };
     let grid = TermSize::new(size.num_cols.into(), size.num_lines.into());
@@ -262,6 +254,9 @@ fn run(
     })?);
     let event_loop = EventLoop::new(term.clone(), listener, tapped, true, false)?;
     let notifier = Notifier(event_loop.channel());
+    replies
+        .notifier
+        .get_or_init(|| Notifier(notifier.0.clone()));
     event_loop.spawn();
     Ok((
         Pty {
@@ -270,6 +265,7 @@ fn run(
             quote,
             graphics: shared,
             notifier,
+            replies,
             #[cfg(unix)]
             master,
             #[cfg(target_os = "macos")]
@@ -390,7 +386,8 @@ impl Pty {
         if let Some(kept) = kept {
             super::prompts::restore(&mut term, kept);
         }
-        drop(term);
+        // Publish dimensions and queue the resize before the parser can answer another query.
+        *self.replies.size.lock().expect("pty: reply size") = size;
         self.notifier.on_resize(size);
     }
 }

@@ -9,7 +9,7 @@
 | 职责 | 当前实现 | 迁移边界 |
 | --- | --- | --- |
 | 工作进程、PTY 与 Grid | `term/pty` 使用 `term/unix` 或固定的 Windows ConPTY 启动进程。Alacritty EventLoop 的线程持有原始 PTY 与解析器，通过共享锁操作唯一的 Term。GUI 持有 `Pty`，其 Drop 请求 Shutdown。Windows Adopt 走同一 EventLoop，另持 launcher handle。 | 保留 EventLoop、TTY、Term 和同一解析链。先在进程内建立独立的工作资源所有者，再让 Daemon 负责关闭和等待退出。 |
-| 终端协议与元数据 | `Tapped` 在 VTE 前读取标题、目录、提示符、状态和输入模式。`PtyEvent` 的接收端在 `TerminalView::pump`。View 回写终端查询、聚合状态、执行通知和剪贴板交互。 | 先迁移可由运行时直接回答的查询，随后迁移有序元数据、颜色和维护调度。GPUI 处理桌面通知及剪贴板许可，Daemon 处理协议和超时。 |
+| 终端协议与元数据 | `Tapped` 在 VTE 前读取标题、目录、提示符、状态和输入模式。`Pty` 已处理基础回写和尺寸查询。View 通过 `PtyEvent` 处理颜色查询、聚合状态、执行通知及剪贴板交互。 | 继续迁移有序元数据、颜色和维护调度。GPUI 处理桌面通知及剪贴板许可，Daemon 处理协议和超时。 |
 | 滚动历史与图形 | `view/events` 按输出和滚动空闲时间压缩历史。`graphics` 保存逻辑图像、布局和动画，View 在绘制时推进动画并管理 RenderImage。 | 把压缩和逻辑动画推进交给 Runtime。保留 `term → graphics` 锁顺序。客户端持有 RenderImage、字体和 GPU 缓存。 |
 | 布局、数据与控件 | `workspace`、`sessions` 和 `settings` 在 GPUI 进程内控制 Pane、分组、恢复和写入。`control` 的本地请求也发给 Workspace。 | 复用 Split、窗口、Files、Git、设置、输入和绘制。共享实体及持久化单写者移入 Daemon。Control CLI 走同一控制边界。 |
 | Windows 系统接收 | `defterm/com` 接收 COM Handoff，经 `defterm`、`app`、`pty::adopt` 形成 GUI Pane。 | 保留 Handoff 和 Adopt 主体。用真实系统激活验证首个资源所有者、同步回调、launcher 先退出及 GUI 激活。 |
@@ -37,9 +37,7 @@
 
 ## 基础协议回复的切分
 
-Alacritty 在解析输出并持有 Term 锁时通过 Listener 发出查询。候选实现由 Listener 使用原有 EventLoop 输入通道排队回复，复用 PTY 的写入路径。由 `Pty::resize` 在 Term 锁内同步更新查询尺寸，避免 Listener 回锁 Term，并保持初始尺寸、网格 resize 和像素尺寸的一致性。保持 Listener 的其他事件原有顺序，颜色和桌面请求仍由现有 View 适配。
-
-扩展现有 `through_conpty` 子程序测试。测试只观察标题和退出事件，由子程序回读和验证回复。覆盖启动尺寸、调整网格后的尺寸和仅调整像素的尺寸。当前测试的尺寸回复由测试驱动手工完成。
+现有 `through_conpty` 用例通过 PowerShell 子进程回读设备属性、字符尺寸、文本区像素和 cell 像素。测试从标题接收子进程读回的结果，覆盖启动尺寸、网格 resize 和仅调整像素三种状态。Runtime 的所有权和锁顺序见[架构](architecture.md#6-terminal-runtime-与渲染分离)和 [ADR](adr.md#基础协议回复复用-pty-的输入通道)。
 
 ## 当前待定设计
 

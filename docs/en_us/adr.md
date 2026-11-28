@@ -22,6 +22,10 @@ Use Rust 1.95.0 MSVC and Visual Studio Build Tools for native Windows developmen
 
 GUI and automation caller exit are connection lifecycle events. The Daemon owns the sole PTY, parser, and process, so Detach preserves real shell state. Windows preflight exercised normal exit, forced exit, and reconnect. On-demand startup and idle shutdown limit resident cost, with configurable login startup. Persist layout and launch data across Daemon restarts. [Lifecycle](architecture.md#7-daemon-lifecycle)
 
+### Use the PTY input channel for core protocol replies
+
+Handling core writes and pixel-size replies in the Runtime Listener keeps them available while the View event pump is paused or absent. Startup and resize use the same fitted dimensions. The Listener runs during parsing and reads a size snapshot updated by resize, avoiding a second acquisition of the Term lock. The existing EventLoop input channel preserves reply order without another thread. [Runtime and rendering](architecture.md#6-runtime-and-rendering)
+
 ### Reuse tabs and splits with separate Pane and Terminal identities
 
 Preserve optional grouping and split layout while separating work identity from layout leaves and GPUI entities. Move, group, and rename operations retain the Terminal. The product uses one active GUI and a shared control and events boundary for multiple CLI callers. [Domain model](architecture.md#4-domain-model)

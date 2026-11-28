@@ -89,6 +89,8 @@ Process output, VT parsing, shell and Agent state, work exit, and engine query r
 
 The inherited TerminalView holds `Pty`, consumes events, issues some protocol replies, drives history compression and Kitty animation, and paints. Dropping the Pty requests shutdown. Extract behavioral responsibilities along with resource ownership. Reuse Alacritty EventLoop, Tapped, Shell Integration, Kitty, and platform process code.
 
+Loomterm's `Pty` Listener handles `PtyWrite` and `TextAreaSizeRequest` through the same EventLoop input channel. Initial dimensions come from the fitted PTY size. Resize publishes the grid and pixel dimensions and queues the platform resize under the Term lock. Subsequent queries use those dimensions. TerminalView still adapts color queries, desktop interactions, and painting.
+
 ```text
 PTY bytes -> existing VT and graphics engine -> authoritative terminal state
           -> serializable Surface, metadata, and resources -> Client cache

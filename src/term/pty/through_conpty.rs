@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use base64::Engine;
 use futures::StreamExt;
 
@@ -7,8 +9,7 @@ use crate::term::{
     mouse::{Format, Tracking},
 };
 
-/// A PowerShell script under the bundled ConPTY: pid and events.
-fn powershell(script: &str) -> (u32, Vec<PtyEvent>) {
+fn start_powershell(script: &str, size: (usize, usize), cell: (u16, u16)) -> (Pty, Events) {
     crate::testlog::init();
     let wide: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let encoded = base64::engine::general_purpose::STANDARD.encode(wide);
@@ -22,17 +23,18 @@ fn powershell(script: &str) -> (u32, Vec<PtyEvent>) {
         reports: false,
         quote: Quote::PowerShell,
     };
-    let (pty, mut events) = spawn(&launch, (80, 24), (8, 16), config(&Settings::default()))
-        .expect("powershell starts under the bundled ConPTY");
+    spawn(&launch, size, cell, config(&Settings::default()))
+        .expect("powershell starts under the bundled ConPTY")
+}
+
+/// A PowerShell script under the bundled ConPTY: pid and events.
+fn powershell(script: &str) -> (u32, Vec<PtyEvent>) {
+    let (pty, mut events) = start_powershell(script, (80, 24), (8, 16));
     let events = futures::executor::block_on(async {
         let mut seen = Vec::new();
         while let Some(event) = events.next().await {
             if let PtyEvent::Term(Event::Exit) = event {
                 break;
-            }
-            // Answered as the view answers it.
-            if let PtyEvent::Term(Event::TextAreaSizeRequest(reply)) = &event {
-                pty.write(reply(fit(80, 24, (8, 16))).into_bytes());
             }
             seen.push(event);
         }
@@ -72,25 +74,68 @@ fn a_kitty_graphics_command_passes_conpty_to_its_handler() {
 }
 
 #[test]
-fn a_cell_size_query_is_answered_through_conpty() {
-    // The program reads VT input, as yazi does, and titles what came.
-    let (_, events) = powershell(
-        "Add-Type -Name K -Namespace W -MemberDefinition '\
-         [DllImport(\"kernel32.dll\")] public static extern IntPtr GetStdHandle(int n); \
-         [DllImport(\"kernel32.dll\")] public static extern bool SetConsoleMode(IntPtr h, uint m);'; \
-         [W.K]::SetConsoleMode([W.K]::GetStdHandle(-10), 0x200) | Out-Null; \
-         $e = [char]27; [Console]::Out.Write(\"$e[16t\"); $s = ''; \
-         while (($c = [Console]::In.Read()) -ge 0) { $s += [char]$c; if ([char]$c -eq 't') { break } }; \
-         [Console]::Title = 'got ' + $s.Replace(\"$e\", '^'); Start-Sleep -Milliseconds 500",
+fn protocol_replies_follow_runtime_dimensions_through_conpty() {
+    let script = r#"
+Add-Type -Name K -Namespace W -MemberDefinition '
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int n);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);'
+if (-not [W.K]::SetConsoleMode([W.K]::GetStdHandle(-10), 0x200)) { exit 4 }
+$e = [char]27
+function Read-Reply([char]$last) {
+    $reply = ''
+    while (($c = [Console]::In.Read()) -ge 0) {
+        $reply += [char]$c
+        if ([char]$c -eq $last) { return $reply.Replace("$e", '^') }
+    }
+    throw 'VT reply ended early'
+}
+for ($stage = 0; $stage -lt 3; $stage++) {
+    if ($stage -gt 0 -and [Console]::In.Read() -ne [int][char]'g') { exit 5 }
+    [Console]::Out.Write("$e[c$e[18t$e[14t$e[16t")
+    $da = Read-Reply 'c'
+    $chars = Read-Reply 't'
+    $pixels = Read-Reply 't'
+    $cell = Read-Reply 't'
+    [Console]::Title = "runtime-$($stage): $da $chars $pixels $cell"
+}
+"#;
+    let (mut pty, mut events) = start_powershell(script, (77, 21), (7, 14));
+    expect_reply_title(
+        &mut events,
+        "runtime-0: ^[?6c ^[8;21;77t ^[4;294;539t ^[6;14;7t",
     );
-    let titles: Vec<_> = events
-        .iter()
-        .filter_map(|event| match event {
-            PtyEvent::Title(title) => Some(title.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert!(titles.contains(&"got ^[6;16;8t"), "{titles:?}");
+    pty.resize((92, 27), (10, 20));
+    pty.write(&b"g"[..]);
+    expect_reply_title(
+        &mut events,
+        "runtime-1: ^[?6c ^[8;27;92t ^[4;540;920t ^[6;20;10t",
+    );
+    pty.resize((92, 27), (12, 22));
+    pty.write(&b"g"[..]);
+    expect_reply_title(
+        &mut events,
+        "runtime-2: ^[?6c ^[8;27;92t ^[4;594;1104t ^[6;22;12t",
+    );
+}
+
+fn expect_reply_title(events: &mut Events, expected: &str) {
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while Instant::now() < deadline {
+        match events.try_recv() {
+            Ok(PtyEvent::Title(title)) if title.starts_with("runtime-") => {
+                assert_eq!(title, expected);
+                return;
+            }
+            Ok(PtyEvent::Term(Event::ChildExit(status))) => {
+                assert!(status.success(), "child exited before {expected}: {status}");
+            }
+            Ok(PtyEvent::Term(Event::Exit)) => panic!("PTY exited before {expected}"),
+            Ok(_) => {}
+            Err(error) if error.is_empty() => std::thread::sleep(Duration::from_millis(10)),
+            Err(error) => panic!("PTY event channel closed before {expected}: {error}"),
+        }
+    }
+    panic!("no reply received before deadline: {expected}");
 }
 
 #[test]
@@ -100,14 +145,13 @@ fn e_runs_its_program_as_written_and_the_session_ends_with_it() {
         let args = ["/c".to_string(), format!("exit {code}")];
         let launch = crate::term::shell::command("cmd", &args, std::env::temp_dir()).expect("cmd");
         assert!(!launch.reports, "no integration");
-        let (pty, mut events) =
+        let (_pty, mut events) =
             spawn(&launch, (80, 24), (8, 16), config(&Settings::default())).expect("cmd starts");
         let ended = futures::executor::block_on(async {
             let mut ended = None;
             while let Some(event) = events.next().await {
                 match event {
                     PtyEvent::Term(Event::ChildExit(status)) => ended = Some(status.success()),
-                    PtyEvent::Term(Event::PtyWrite(reply)) => pty.write(reply.into_bytes()),
                     PtyEvent::Term(Event::Exit) => break,
                     _ => {}
                 }
@@ -145,7 +189,6 @@ fn e_finds_a_relative_program_in_the_session_s_folder() {
         while let Some(event) = events.next().await {
             match event {
                 PtyEvent::Term(Event::ChildExit(status)) => ended = Some(status.success()),
-                PtyEvent::Term(Event::PtyWrite(reply)) => pty.write(reply.into_bytes()),
                 PtyEvent::Term(Event::Exit) => break,
                 _ => {}
             }

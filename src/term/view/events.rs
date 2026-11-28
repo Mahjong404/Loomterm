@@ -108,7 +108,9 @@ impl TerminalView {
             Event::MouseCursorDirty
             | Event::CursorBlinkingChange
             | Event::Title(_)
-            | Event::ResetTitle => {}
+            | Event::ResetTitle
+            | Event::TextAreaSizeRequest(_)
+            | Event::PtyWrite(_) => {}
             Event::Bell => {
                 log::debug!("terminal {}: a bell, kept silent", self.pty.pid);
                 cx.emit(TerminalEvent::Bell);
@@ -128,11 +130,6 @@ impl TerminalView {
                 drop(term);
                 self.pty.write(reply(rgb).into_bytes());
             }
-            Event::TextAreaSizeRequest(reply) => {
-                let size = fit(self.size.0, self.size.1, self.cell);
-                self.pty.write(reply(size).into_bytes());
-            }
-            Event::PtyWrite(text) => self.pty.write(text.into_bytes()),
             Event::ChildExit(status) => cx.emit(TerminalEvent::Exited(status)),
             Event::Exit => log::debug!("terminal {}: the grid closed", self.pty.pid),
         }

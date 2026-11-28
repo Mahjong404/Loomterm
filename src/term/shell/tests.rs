@@ -108,7 +108,7 @@ impl Run {
         }
     }
 
-    /// Reads events, answering the shell's terminal queries, until `done` holds.
+    /// Reads events until `done` holds.
     fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
         while !done(self) {
             assert!(
@@ -124,7 +124,6 @@ impl Run {
                 Ok(PtyEvent::Folder(folder, _)) => self.folders.push(folder),
                 Ok(PtyEvent::Title(title)) => self.titles.push(title),
                 Ok(PtyEvent::Mark(mark, _)) => self.marks.push(mark),
-                Ok(PtyEvent::Term(Event::PtyWrite(reply))) => self.pty.write(reply.into_bytes()),
                 Ok(PtyEvent::Term(Event::ChildExit(status))) => {
                     panic!("{} ended, {status}:\n{}", self.shell, self.screen())
                 }
@@ -201,7 +200,6 @@ impl Run {
             );
             match self.events.try_recv() {
                 Ok(PtyEvent::Term(Event::ChildExit(_))) | Err(TryRecvError::Closed) => break,
-                Ok(PtyEvent::Term(Event::PtyWrite(reply))) => self.pty.write(reply.into_bytes()),
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(10)),
             }
