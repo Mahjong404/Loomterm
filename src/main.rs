@@ -31,6 +31,10 @@ fn application() -> gpui::Application {
 fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
     #[cfg(windows)]
     if app::args::embedded(std::env::args_os().skip(1)) {
+        anyhow::ensure!(
+            elyterminal::product::UPSTREAM_SERVICES_ENABLED,
+            "Windows terminal handoff is disabled in this baseline"
+        );
         log::info!("app: COM started this copy for a console session");
         app::start(cx)?;
         elyterminal::defterm::listen(cx)?;
@@ -49,7 +53,9 @@ fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
     }
     app::start(cx)?;
     #[cfg(windows)]
-    if let Err(error) = elyterminal::defterm::listen(cx) {
+    if elyterminal::product::UPSTREAM_SERVICES_ENABLED
+        && let Err(error) = elyterminal::defterm::listen(cx)
+    {
         log::error!("{error:#}");
     }
     // A run given a folder or a program neither opens the sessions left nor keeps its own.

@@ -1,14 +1,18 @@
 [package]
-name = "elyterminal"
+name = "loomterm"
 version = "0.2.7"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
-description = "A terminal on GPUI and Ely."
+description = "Loomterm terminal workspace based on ELYTerminal."
 repository = "https://github.com/ELY-Open-Source/ELYTerminal"
 publish = false
 
+[lib]
+name = "elyterminal"
+
 [dependencies]
+gpui-kit = { git = "https://github.com/longbridge/gpui-kit.git", rev = "c61937007769b0d09158b4c175368a392489e637", default-features = false, features = ["component", "assets"] }
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 anyhow = "1"
 base64 = "0.22"

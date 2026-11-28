@@ -21,8 +21,7 @@ impl Global for SettingsStore {}
 impl SettingsStore {
     /// Loads `settings.json` from the platform config folder into the app.
     pub fn init(cx: &mut App) -> anyhow::Result<()> {
-        let folder = dirs::config_dir().context("settings: the platform names no config folder")?;
-        let path = folder.join("ELYTerminal").join("settings.json");
+        let path = crate::product::directory(dirs::config_dir, "config")?.join("settings.json");
         let settings = load(&path)?;
         fonts(&settings, cx)
             .with_context(|| format!("settings: {} holds a bad value", path.display()))?;

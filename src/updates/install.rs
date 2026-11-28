@@ -124,16 +124,19 @@ pub fn put(file: &Path, target: &Path) -> anyhow::Result<()> {
 
 /// Downloads and installs the newer release the last check found, off the main thread.
 pub fn update(cx: &mut App) {
+    if !crate::product::UPSTREAM_SERVICES_ENABLED {
+        return;
+    }
     let Updates::Newer {
         version, assets, ..
     } = cx.global::<Updates>().clone()
     else {
         return log::error!("updates: Update asked with no newer release found");
     };
-    let folder = match dirs::cache_dir() {
-        Some(cache) => cache.join("ELYTerminal").join("updates"),
-        None => {
-            let why = "updates: the platform names no cache folder".to_string();
+    let folder = match crate::product::directory(dirs::cache_dir, "cache") {
+        Ok(cache) => cache.join("updates"),
+        Err(error) => {
+            let why = format!("updates: {error:#}");
             log::error!("{why}");
             return cx.set_global(Updates::Failed(why));
         }

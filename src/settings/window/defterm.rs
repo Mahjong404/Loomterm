@@ -8,6 +8,9 @@ use crate::defterm::{self, Default, KEYS};
 pub(super) fn row(this: &Entity<SettingsWindow>, cx: &App) -> SettingsRow {
     let word = |key: &str| text(cx, key, &[]);
     let title = SettingsRow::new(word("et.defterm.title"));
+    if !crate::product::UPSTREAM_SERVICES_ENABLED {
+        return title.description("Disabled in this Loomterm baseline.");
+    }
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(error) => {

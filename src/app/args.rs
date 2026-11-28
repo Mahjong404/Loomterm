@@ -4,7 +4,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use anyhow::Context as _;
 
-const USAGE: &str = "usage: elyterminal [FOLDER | --working-directory FOLDER | --startingDirectory FOLDER | -d FOLDER] [-e PROGRAM [ARG...]]";
+const USAGE: &str = "usage: loomterm [FOLDER | --working-directory FOLDER | --startingDirectory FOLDER | -d FOLDER] [-e PROGRAM [ARG...]]";
 
 /// xdg-terminal-exec's, Windows Terminal's and the short form.
 const FOLDER_OPTIONS: [&str; 3] = ["--working-directory", "--startingDirectory", "-d"];

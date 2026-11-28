@@ -28,14 +28,14 @@ use crate::{settings::SettingsStore, workspace::Workspace};
 /// The file beside the settings that names the door's port and token.
 const FILE: &str = "control";
 
-pub const USAGE: &str = "usage: elyterminal ctl sessions
-       elyterminal ctl read SESSION [LINES]
-       elyterminal ctl send SESSION TEXT
-       elyterminal ctl key SESSION KEY...
+pub const USAGE: &str = "usage: loomterm ctl sessions
+       loomterm ctl read SESSION [LINES]
+       loomterm ctl send SESSION TEXT
+       loomterm ctl key SESSION KEY...
 sessions lists each session: its number, * for the one shown, its title and its folder.
 read prints the last LINES lines SESSION holds, its screen without a count.
 send types TEXT and Enter. key presses each KEY, such as enter, up, ctrl-c or shift-tab.
-ELYTerminal must be running with Settings › Terminal › Command line control on.";
+Loomterm must be running with Settings › Terminal › Command line control on.";
 
 /// How long a caller may take to ask, and the app to answer.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -139,8 +139,7 @@ fn sync(cx: &mut App) {
 
 /// The folder the settings and the door's file live in.
 fn folder() -> anyhow::Result<PathBuf> {
-    let config = dirs::config_dir().context("control: the platform names no config folder")?;
-    Ok(config.join("ELYTerminal"))
+    crate::product::directory(dirs::config_dir, "config")
 }
 
 fn open(cx: &mut App) -> anyhow::Result<Door> {
@@ -356,7 +355,7 @@ fn ask(words: &[String]) -> anyhow::Result<String> {
     let named = match fs::read_to_string(&file) {
         Ok(named) => named,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => bail!(
-            "no door at {}: ELYTerminal is not running, or Settings › Terminal › Command line control is off",
+            "no door at {}: Loomterm is not running, or Settings › Terminal › Command line control is off",
             file.display()
         ),
         Err(error) => return Err(error).with_context(|| format!("cannot read {}", file.display())),
@@ -369,7 +368,7 @@ fn ask(words: &[String]) -> anyhow::Result<String> {
         .parse()
         .with_context(|| format!("{} names no port", file.display()))?;
     let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-        .with_context(|| format!("nothing listens on port {port}; is ELYTerminal running?"))?;
+        .with_context(|| format!("nothing listens on port {port}; is Loomterm running?"))?;
     let request = Request {
         token: token.to_string(),
         words: words.to_vec(),

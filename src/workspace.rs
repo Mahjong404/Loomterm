@@ -75,7 +75,7 @@ pub struct SelectSession(pub usize);
 pub const CONTEXT: &str = "Workspace";
 
 /// The window's title while the program names none.
-pub const TITLE: &str = "ELYTerminal";
+pub const TITLE: &str = "Loomterm";
 
 /// The main window's content: sessions, the terminal, and Git or Files, in Ely's columns.
 pub struct Workspace {

@@ -74,6 +74,11 @@ pub fn read(keys: &Keys, exe: &Path) -> anyhow::Result<Default> {
 
 /// Makes `exe` open console programs under `keys`, through the OpenConsole beside it.
 pub fn make(keys: &Keys, exe: &Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        crate::product::UPSTREAM_SERVICES_ENABLED
+            || keys.classes != KEYS.classes && keys.startup != KEYS.startup,
+        "Windows default terminal changes are disabled"
+    );
     let folder = exe
         .parent()
         .context("defterm: the program lies in no folder")?;
@@ -105,6 +110,11 @@ pub fn make(keys: &Keys, exe: &Path) -> anyhow::Result<()> {
 
 /// Takes ELYTerminal's classes away; Windows decides again if they were the default.
 pub fn restore(keys: &Keys) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        crate::product::UPSTREAM_SERVICES_ENABLED
+            || keys.classes != KEYS.classes && keys.startup != KEYS.startup,
+        "Windows default terminal changes are disabled"
+    );
     let terminal = registry::text(keys.startup, Some("DelegationTerminal"))?;
     if terminal.is_some_and(|clsid| clsid.eq_ignore_ascii_case(TERMINAL)) {
         registry::delete_value(keys.startup, "DelegationConsole")?;
@@ -122,6 +132,10 @@ pub fn restore(keys: &Keys) -> anyhow::Result<()> {
 
 /// Takes each session OpenConsole hands over, for as long as the app runs.
 pub fn listen(cx: &mut App) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        crate::product::UPSTREAM_SERVICES_ENABLED,
+        "Windows terminal handoff is disabled"
+    );
     let (sender, mut handed) = futures::channel::mpsc::unbounded();
     com::register(sender)?;
     cx.spawn(async move |cx| {

@@ -74,6 +74,11 @@ pub fn read(keys: &Keys, exe: &Path) -> anyhow::Result<Entry> {
 
 /// Puts `exe` on both menus under `keys`, named `label`, and its folder on the user's `PATH`.
 pub fn add(keys: &Keys, exe: &Path, label: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        crate::product::UPSTREAM_SERVICES_ENABLED
+            || keys.classes != KEYS.classes && keys.environment != KEYS.environment,
+        "Windows Explorer and PATH changes are disabled"
+    );
     let mut icon = exe.as_os_str().to_owned();
     icon.push(",0");
     for entry in ENTRIES {
@@ -101,6 +106,11 @@ pub fn add(keys: &Keys, exe: &Path, label: &str) -> anyhow::Result<()> {
 
 /// Takes both entries off the menus under `keys`, and `exe`'s folder off the user's `PATH`.
 pub fn remove(keys: &Keys, exe: &Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        crate::product::UPSTREAM_SERVICES_ENABLED
+            || keys.classes != KEYS.classes && keys.environment != KEYS.environment,
+        "Windows Explorer and PATH changes are disabled"
+    );
     for entry in ENTRIES {
         registry::delete_tree(&format!(r"{}\{entry}", keys.classes))?;
     }

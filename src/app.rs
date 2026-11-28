@@ -28,7 +28,7 @@ pub use refused::refused;
 const SETTLE: Duration = Duration::from_millis(500);
 
 /// The id the macOS bundle and Linux desktop entry share.
-pub const APP_ID: &str = "com.zacharyzhang.elyterminal";
+pub const APP_ID: &str = "io.loomterm.Loomterm";
 
 /// Fonts, settings, language and scripts, checked before any window.
 pub fn start(cx: &mut App) -> anyhow::Result<()> {
@@ -55,7 +55,9 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
     i18n::init(cx);
     crate::interface::init(cx);
     #[cfg(windows)]
-    updates::windows::sweep();
+    if crate::product::UPSTREAM_SERVICES_ENABLED {
+        updates::windows::sweep();
+    }
     // An AppImage's mount goes with it, and an update renames over a binary, so a restart's path is taken now.
     #[cfg(target_os = "linux")]
     cx.set_restart_path(updates::linux::restart_path()?);

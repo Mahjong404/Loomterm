@@ -69,6 +69,9 @@ pub struct Release {
 /// Checks at once and then once a day, each time the settings ask for it.
 pub fn start(cx: &mut App) {
     cx.set_global(Updates::Unchecked);
+    if !crate::product::UPSTREAM_SERVICES_ENABLED {
+        return;
+    }
     cx.spawn(async move |cx| {
         loop {
             cx.update(|cx| {
@@ -84,6 +87,12 @@ pub fn start(cx: &mut App) {
 
 /// Asks for the latest release off the main thread; when `auto`, a newer one posts a notification.
 pub fn check(auto: bool, cx: &mut App) {
+    if !crate::product::UPSTREAM_SERVICES_ENABLED {
+        cx.set_global(Updates::Failed(
+            "Updates are disabled in this Loomterm baseline.".into(),
+        ));
+        return;
+    }
     if matches!(
         cx.global::<Updates>(),
         Updates::Checking | Updates::Fetching(_) | Updates::Ready(_)

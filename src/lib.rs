@@ -12,6 +12,7 @@ pub mod interface;
 pub mod keymap;
 pub mod menus;
 pub mod pet;
+pub mod product;
 pub mod profiles;
 #[cfg(windows)]
 pub mod registry;
