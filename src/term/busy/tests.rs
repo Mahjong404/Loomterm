@@ -4,10 +4,7 @@ use std::{
 };
 
 use super::running;
-use crate::{
-    settings::Settings,
-    term::{Launch, Pty, Quote, config, spawn},
-};
+use crate::term::{Launch, Pty, Quote, RuntimeConfig, spawn};
 
 fn launched(program: &str, args: &[&str]) -> Pty {
     crate::testlog::init();
@@ -26,7 +23,7 @@ fn launched(program: &str, args: &[&str]) -> Pty {
         },
     };
     let (pty, _events) =
-        spawn(&launch, (80, 24), (8, 16), config(&Settings::default())).expect("the shell starts");
+        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("the shell starts");
     pty
 }
 
@@ -122,7 +119,7 @@ fn login() -> (Pty, std::path::PathBuf) {
         quote: Quote::Posix,
     };
     let (pty, _events) =
-        spawn(&launch, (80, 24), (8, 16), config(&Settings::default())).expect("login starts");
+        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("login starts");
     thread::sleep(Duration::from_secs(2));
     (pty, dotdir)
 }

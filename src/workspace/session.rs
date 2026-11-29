@@ -8,8 +8,8 @@ use crate::{
     sessions::Program,
     settings::{self, SettingsStore, StartIn},
     term::{
-        Events, Launch, Pty, config,
-        shell::{ShellIntegration, Start, command, launch},
+        Events, Launch, Pty,
+        shell::{Start, command, launch},
         spawn,
     },
 };
@@ -147,9 +147,14 @@ impl Workspace {
         let launch = match (written, start) {
             (true, Start::In(folder)) => command(shell, args, folder)?,
             (true, Start::Home) => anyhow::bail!("app: a written program starts in a folder"),
-            (false, start) => launch(shell, args, start, &cx.global::<ShellIntegration>().0)?,
+            (false, start) => launch(shell, args, start, crate::app::shell_integration(cx))?,
         };
-        let (pty, events) = spawn(&launch, (80, 24), (8, 16), config(SettingsStore::get(cx)))?;
+        let (pty, events) = spawn(
+            &launch,
+            (80, 24),
+            (8, 16),
+            SettingsStore::get(cx).runtime_config(),
+        )?;
         Ok((pty, events, launch))
     }
 

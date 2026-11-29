@@ -84,8 +84,12 @@ impl Worker {
         self.state.lock().unwrap().channel.take();
     }
 
-    pub(super) fn is_running(&self) -> bool {
-        self.state.lock().unwrap().channel.is_some()
+    /// Callers holding Term take this lock second, as the parser does for replies.
+    pub(super) fn while_running<T>(
+        &self,
+        operation: impl FnOnce(&EventLoopSender) -> T,
+    ) -> Option<T> {
+        self.state.lock().unwrap().channel.as_ref().map(operation)
     }
 
     pub(super) fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {

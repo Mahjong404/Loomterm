@@ -8,6 +8,26 @@ fn defaults_are_valid() {
 }
 
 #[test]
+fn terminal_config_uses_only_engine_defaults() {
+    let mut settings = Settings::default();
+    let initial = settings.runtime_config();
+    assert_eq!(initial, RuntimeConfig::default());
+    settings.font_size += 1.;
+    settings.dark_theme = Some("other".into());
+    assert_eq!(settings.runtime_config(), initial);
+    settings.scrollback = 4;
+    settings.cursor_style = CursorStyle::Bar;
+    settings.cursor_blink = !settings.cursor_blink;
+    let live = settings.runtime_config();
+    assert_eq!(live.scrollback, 4);
+    assert_eq!(
+        live.cursor.shape,
+        alacritty_terminal::vte::ansi::CursorShape::Beam
+    );
+    assert!(!live.cursor.blinking);
+}
+
+#[test]
 fn a_file_without_the_session_switches_leaves_them_on() {
     let settings: Settings = serde_json::from_str("{}").expect("every field has a default");
     assert!(settings.drag_sessions, "a drag reorders a row by default");

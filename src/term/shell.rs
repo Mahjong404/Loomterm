@@ -5,7 +5,6 @@ use std::{
 };
 
 use anyhow::Context as _;
-use gpui::{App, Global};
 
 use super::{drop::Quote, pty::Launch};
 
@@ -35,22 +34,6 @@ const SCRIPTS: [(&str, &str); 5] = [
         include_str!("../../assets/shell-integration/wsl/elyterminal.sh"),
     ),
 ];
-
-/// The folder the scripts live in, written at start.
-pub struct ShellIntegration(pub PathBuf);
-
-impl Global for ShellIntegration {}
-
-impl ShellIntegration {
-    /// Writes the scripts into the platform's data folder and keeps its path.
-    pub fn init(cx: &mut App) -> anyhow::Result<()> {
-        let dir =
-            crate::product::directory(dirs::data_local_dir, "data")?.join("shell-integration");
-        install(&dir)?;
-        cx.set_global(Self(dir));
-        Ok(())
-    }
-}
 
 /// Writes the scripts into `dir`, replacing any that differ.
 pub fn install(dir: &Path) -> anyhow::Result<()> {

@@ -22,7 +22,7 @@ Kit 开启 `component`、`assets`，关闭默认 Features。Kit 同仓库组件�
 
 ## 验证
 
-Alacritty 的本地源码沿用固定 ELY Fork 和 Apache-2.0 许可。Loomterm 在该源码上增加 Worker 退出结果，并修复 Windows PTY 启停中的句柄所有权、管道排水和线程回收。其余依赖解析沿用锁文件。[Alacritty 许可证](../../vendor/alacritty_terminal/LICENSE-APACHE) · [Microsoft 的伪控制台关闭契约](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole)
+Alacritty 的本地源码沿用固定 ELY Fork 和 Apache-2.0 许可。Loomterm 在该源码上增加 Worker 退出结果，修复 Windows PTY 启停中的句柄所有权、管道排水和线程回收，并提供保留协议状态的实时默认值更新。其余依赖解析沿用锁文件。[Alacritty 许可证](../../vendor/alacritty_terminal/LICENSE-APACHE) · [Microsoft 的伪控制台关闭契约](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole)
 
 上游 [rust-toolchain.toml](../../rust-toolchain.toml) 固定 Rust 1.95.0。Windows 首选 MSVC，使用 Rust 1.95.0 `x86_64-pc-windows-msvc` 主机工具链、Visual Studio Build Tools 2022 17.14.45、v143 14.44.35207 和 Windows SDK 10.0.26100.0。Cargo Check、Build、Test、Clippy、锁定依赖 Metadata/Tree、格式检查、C/Windows SDK 与 Rust MSVC 最小编译运行探针，以及隔离数据根的原生窗口、ConPTY Shell、Renderer 和正常退出 Smoke 均已通过。测试结果为 520 passed、1 ignored、4 filtered，过滤项会写用户注册表或修改 Explorer/PATH。Clippy 保留一项上游测试辅助函数未使用的 warning。MSVC 正常链接器路径由 `VsDevCmd.bat` 置于 PATH 首位，Git 的同名 `link.exe` 未参与构建。本机无需重启。GNU 仍作为后备，并已有 Rust 1.96.1 Windows GNU 和 MinGW GCC 13.1.0 验证路径。GNU `windres` 对输出目录使用无空格路径或 8.3 别名。
 

@@ -11,8 +11,7 @@ use alacritty_terminal::{
     event::{Event, WindowSize},
     event_loop::{EventLoop, Msg},
     sync::FairMutex,
-    term::{Config, Term, test::TermSize},
-    vte::ansi::CursorShape,
+    term::{Term, test::TermSize},
 };
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 
@@ -26,8 +25,8 @@ use super::{
     status::{Holder, Status},
     tap::Tapped,
 };
-use crate::settings::{CursorStyle, Settings};
-
+mod config;
+pub use config::{ConfigUpdate, RuntimeConfig};
 mod listener;
 pub use listener::Listener;
 mod shutdown;
@@ -99,25 +98,6 @@ type Raw = super::unix::Pty;
 #[cfg(windows)]
 pub type Raw = tty::Pty;
 
-/// The grid's options from the settings: scrollback, the cursor programs start from, kitty keys.
-pub fn config(settings: &Settings) -> Config {
-    let shape = match settings.cursor_style {
-        CursorStyle::Block => CursorShape::Block,
-        CursorStyle::Bar => CursorShape::Beam,
-        CursorStyle::Underline => CursorShape::Underline,
-        CursorStyle::Hollow => CursorShape::HollowBlock,
-    };
-    Config {
-        scrolling_history: settings.scrollback as usize,
-        default_cursor_style: alacritty_terminal::vte::ansi::CursorStyle {
-            shape,
-            blinking: settings.cursor_blink,
-        },
-        kitty_keyboard: true,
-        ..Config::default()
-    }
-}
-
 /// What every session's environment says of the terminal.
 const NAMES: [(&str, &str); 4] = [
     ("TERM", "xterm-256color"),
@@ -131,7 +111,7 @@ pub fn spawn(
     launch: &Launch,
     (columns, lines): (usize, usize),
     cell: (u16, u16),
-    config: Config,
+    config: RuntimeConfig,
 ) -> anyhow::Result<(Pty, Events)> {
     // Windows reads the registry afresh, so a folder added since this process opened still reaches a session.
     #[cfg(windows)]
@@ -194,7 +174,7 @@ pub fn spawn(
 #[cfg(windows)]
 pub fn adopt(
     handoff: crate::defterm::Handoff,
-    config: Config,
+    config: RuntimeConfig,
 ) -> anyhow::Result<(Pty, Events, Launch)> {
     let crate::defterm::Handoff {
         pty: raw,
@@ -237,7 +217,7 @@ fn run(
     quote: Quote,
     size: WindowSize,
     cell: (u16, u16),
-    config: Config,
+    config: RuntimeConfig,
     #[cfg(windows)] launcher: Option<std::os::windows::io::OwnedHandle>,
 ) -> anyhow::Result<(Pty, Events)> {
     #[cfg(unix)]
@@ -258,7 +238,7 @@ fn run(
         pid,
     };
     let grid = TermSize::new(size.num_cols.into(), size.num_lines.into());
-    let mut term = Term::new(config, &grid, listener.clone());
+    let mut term = Term::new(config.engine(), &grid, listener.clone());
     let graphics = Graphics::new(pid, (size.num_cols.into(), size.num_lines.into()), cell);
     let shared = graphics.shared();
     term.set_graphics(Box::new(graphics));
@@ -400,17 +380,16 @@ impl Pty {
     pub fn resize(&mut self, (columns, lines): (usize, usize), cell: (u16, u16)) {
         let size = fit(columns, lines, cell);
         let mut term = self.term.lock();
-        if !self.worker.is_running() {
-            return;
-        }
-        let kept = super::prompts::keep(&mut term, size.num_cols.into());
-        term.resize(TermSize::new(size.num_cols.into(), size.num_lines.into()));
-        if let Some(kept) = kept {
-            super::prompts::restore(&mut term, kept);
-        }
-        // Publish dimensions and queue the resize before the parser can answer another query.
-        *self.reply_size.lock().expect("pty: reply size") = size;
-        self.worker.send(Msg::Resize(size));
+        self.worker.while_running(|channel| {
+            let kept = super::prompts::keep(&mut term, size.num_cols.into());
+            term.resize(TermSize::new(size.num_cols.into(), size.num_lines.into()));
+            if let Some(kept) = kept {
+                super::prompts::restore(&mut term, kept);
+            }
+            // Publish dimensions and queue the resize before the parser can answer another query.
+            *self.reply_size.lock().expect("pty: reply size") = size;
+            let _ = channel.send(Msg::Resize(size));
+        });
     }
 }
 
@@ -473,28 +452,3 @@ mod tests;
 
 #[cfg(all(test, windows))]
 mod through_conpty;
-
-#[cfg(test)]
-mod scrollback {
-    use alacritty_terminal::{event::VoidListener, grid::Dimensions, vte::ansi::Processor};
-
-    use super::*;
-
-    #[test]
-    fn the_setting_caps_history_and_a_change_trims_it() {
-        let settings = Settings {
-            scrollback: 5,
-            ..Settings::default()
-        };
-        let mut term = Term::new(config(&settings), &TermSize::new(10, 3), VoidListener);
-        let mut parser: Processor = Processor::new();
-        let lines: String = (1..=20).map(|line| format!("{line}\r\n")).collect();
-        parser.advance(&mut term, lines.as_bytes());
-        assert_eq!(term.grid().history_size(), 5);
-        term.set_options(config(&Settings {
-            scrollback: 2,
-            ..settings
-        }));
-        assert_eq!(term.grid().history_size(), 2);
-    }
-}

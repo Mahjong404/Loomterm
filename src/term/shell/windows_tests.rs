@@ -4,10 +4,7 @@ use alacritty_terminal::{event::Event, grid::Dimensions};
 use futures::channel::mpsc::TryRecvError;
 
 use super::{SCRIPTS, Start, alias, first_shell, git_bash, install, launch};
-use crate::{
-    settings::Settings,
-    term::{Events, PtyEvent, config, marks::Mark, spawn},
-};
+use crate::term::{Events, PtyEvent, RuntimeConfig, marks::Mark, spawn};
 
 /// A test's script is a file, which a machine's policy may refuse; the app's own goes in as a command.
 const POWERSHELL: [&str; 5] = [
@@ -238,7 +235,7 @@ fn git_bash_s_sh_reports_its_folder_as_windows_names_it() {
     let args = launch.program.as_ref().map(|(_, args)| args.clone());
     assert_eq!(args.expect("arguments")[0], "--rcfile");
     let (pty, mut events) =
-        spawn(&launch, (80, 24), (8, 16), config(&Settings::default())).expect("Git Bash starts");
+        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("Git Bash starts");
     let first = next_folder(&mut events);
     pty.write(&b"cd 'in ner'\r"[..]);
     let second = next_folder(&mut events);
@@ -273,7 +270,7 @@ fn msys2_fish_loads_its_script_and_reports_its_folder_as_windows_names_it() {
     install(&dir).expect("the scripts");
     let launch = launch(&fish, &[], start.clone(), &dir).expect("a launch");
     let (pty, mut events) =
-        spawn(&launch, (80, 24), (8, 16), config(&Settings::default())).expect("fish starts");
+        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("fish starts");
     let first = next_folder(&mut events);
     pty.write(&b"cd 'in ner'\r"[..]);
     let second = next_folder(&mut events);
@@ -332,7 +329,7 @@ fn cmd_marks_its_prompts_and_reports_its_folder() {
     let launch = launch("cmd", &[], start.clone(), &dir).expect("a launch");
     assert!(launch.reports);
     let (pty, mut events) =
-        spawn(&launch, (80, 24), (8, 16), config(&Settings::default())).expect("cmd starts");
+        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("cmd starts");
     let first = next_folder(&mut events);
     // A name like a percent escape stays as it stands.
     let odd = start.join("rel%20one");
@@ -371,7 +368,7 @@ fn a_bare_cmd_typed_in_powershell_marks_its_prompts() {
     let hostile = super::cmd::prompt(Some("$P & echo INJECTED & rem $G"), false);
     launch.env.push(("ELY_CMD_PROMPT".into(), hostile));
     let (pty, mut events) =
-        spawn(&launch, (80, 24), (8, 16), config(&Settings::default())).expect("PowerShell starts");
+        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("PowerShell starts");
     let shell = next_folder(&mut events);
     pty.write(&b"cmd\r"[..]);
     let (cmd, entered) = until_folder(&mut events);

@@ -13,7 +13,7 @@ use std::{
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
-use crate::themes;
+use crate::{term::RuntimeConfig, themes};
 
 pub use color::color;
 pub use mask::Mask;
@@ -321,6 +321,24 @@ pub const PLACE: RangeInclusive<f32> = -32768.0..=32768.0;
 pub const GRADIENT_ANGLE: RangeInclusive<f32> = 0.0..=360.0;
 
 impl Settings {
+    pub(crate) fn runtime_config(&self) -> RuntimeConfig {
+        use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle as EngineCursor};
+
+        let shape = match self.cursor_style {
+            CursorStyle::Block => CursorShape::Block,
+            CursorStyle::Bar => CursorShape::Beam,
+            CursorStyle::Underline => CursorShape::Underline,
+            CursorStyle::Hollow => CursorShape::HollowBlock,
+        };
+        RuntimeConfig {
+            scrollback: self.scrollback as usize,
+            cursor: EngineCursor {
+                shape,
+                blinking: self.cursor_blink,
+            },
+        }
+    }
+
     /// Every value inside its range, every theme built in; the error names the field.
     pub fn validate(&self) -> anyhow::Result<()> {
         within("interface_size", self.interface_size, &INTERFACE_SIZE)?;

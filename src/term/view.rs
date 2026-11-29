@@ -36,7 +36,7 @@ use super::{
     mouse::MouseMode,
     paint,
     pointer::Pointer,
-    pty::{Events, Pty, PtyEvent, ShutdownOutcome, config, fit},
+    pty::{ConfigUpdate, Events, Pty, PtyEvent, ShutdownOutcome, fit},
     reports::Notices,
     scrollbar::{self, Span},
     status::{Records, State},
@@ -155,6 +155,7 @@ impl TerminalView {
         let focus = cx.focus_handle().tab_stop(true);
         let refocus =
             |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| view.refocus(window, cx);
+        let mut runtime_config = SettingsStore::get(cx).runtime_config();
         Self {
             pty,
             _focus: [
@@ -199,12 +200,15 @@ impl TerminalView {
             stirred: Instant::now(),
             offset: 0,
             _herdr: super::herdr::follow(cx),
-            _settings: cx.observe_global::<SettingsStore>(|view, cx| {
-                view.pty
-                    .term
-                    .lock()
-                    .set_options(config(SettingsStore::get(cx)));
-                view.search(false, cx);
+            _settings: cx.observe_global::<SettingsStore>(move |view, cx| {
+                let next = SettingsStore::get(cx).runtime_config();
+                if next != runtime_config {
+                    let history_changed = next.scrollback != runtime_config.scrollback;
+                    runtime_config = next;
+                    if view.pty.update_config(next) == ConfigUpdate::Applied && history_changed {
+                        view.search(false, cx);
+                    }
+                }
                 cx.notify();
             }),
             _zoom: cx.observe_global::<zoom::Enlarged>(|_, cx| cx.notify()),

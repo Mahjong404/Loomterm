@@ -35,12 +35,17 @@ const TIMEOUT: Duration = Duration::from_secs(8);
 
 #[test]
 fn windows_runtime_lifecycle() {
-    if std::env::var_os(CHILD_PROBE).is_some() {
+    isolated(TEST_NAME, run_lifecycle);
+}
+
+pub(super) fn isolated(test: &str, run: fn()) {
+    if std::env::var(CHILD_PROBE).as_deref() == Ok(test) {
         io::stdin().read_exact(&mut [0]).unwrap();
-        run_lifecycle();
+        run();
         return;
     }
-    let folder = std::env::temp_dir().join(format!("loomterm-lifecycle-{}", std::process::id()));
+    let name = test.rsplit("::").next().unwrap();
+    let folder = std::env::temp_dir().join(format!("loomterm-{name}-{}", std::process::id()));
     fs::create_dir(&folder).unwrap();
     let mut probe = Probe {
         folder,
@@ -51,8 +56,8 @@ fn windows_runtime_lifecycle() {
     fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
     let child = probe.child.insert(
         Command::new(exe)
-            .args(["--exact", TEST_NAME, "--nocapture"])
-            .env(CHILD_PROBE, "1")
+            .args(["--exact", test, "--nocapture"])
+            .env(CHILD_PROBE, test)
             .stdin(Stdio::piped())
             .spawn()
             .unwrap(),
@@ -123,6 +128,18 @@ fn process_handle(pid: u32) -> OwnedHandle {
     owned(unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) })
 }
 
+fn process_handle_if_alive(pid: u32) -> Option<OwnedHandle> {
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if handle.is_null() {
+        assert_eq!(
+            io::Error::last_os_error().raw_os_error(),
+            Some(windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER as i32)
+        );
+        return None;
+    }
+    Some(owned(handle))
+}
+
 #[track_caller]
 fn assert_exited(handle: &OwnedHandle) {
     assert_eq!(
@@ -141,22 +158,20 @@ fn assert_server_exited(handle: &OwnedHandle) {
     );
 }
 
-fn open_console() -> OwnedHandle {
+fn latest_console() -> Option<OwnedHandle> {
     let processes = crate::term::procs::processes().unwrap();
     let mut servers = processes.into_iter().filter(|(_, parent, name)| {
         *parent == std::process::id() && name.eq_ignore_ascii_case("openconsole.exe")
     });
-    let (pid, ..) = servers
-        .next()
-        .expect("one OpenConsole belongs to this test process");
+    let (pid, ..) = servers.next()?;
     assert!(
         servers.next().is_none(),
         "a previous OpenConsole is still present"
     );
-    process_handle(pid)
+    process_handle_if_alive(pid)
 }
 
-fn cmd() -> Launch {
+pub(super) fn cmd() -> Launch {
     let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
     Launch {
         program: Some((
@@ -173,13 +188,13 @@ fn cmd() -> Launch {
 }
 
 fn start(launch: &Launch) -> (Pty, Events, OwnedHandle, OwnedHandle) {
-    let (pty, events) = spawn(launch, (80, 24), (8, 16), config(&Settings::default())).unwrap();
+    let (pty, events) = spawn(launch, (80, 24), (8, 16), RuntimeConfig::default()).unwrap();
     let child = process_handle(pty.pid);
-    let server = open_console();
+    let server = latest_console().expect("one OpenConsole belongs to this test process");
     (pty, events, child, server)
 }
 
-fn until(what: &str, mut condition: impl FnMut() -> bool) {
+pub(super) fn until(what: &str, mut condition: impl FnMut() -> bool) {
     let deadline = Instant::now() + TIMEOUT;
     while !condition() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
@@ -187,7 +202,7 @@ fn until(what: &str, mut condition: impl FnMut() -> bool) {
     }
 }
 
-fn grid_contains(pty: &Pty, marker: &str) -> bool {
+pub(super) fn grid_contains(pty: &Pty, marker: &str) -> bool {
     pty.term
         .lock()
         .grid()
@@ -215,11 +230,67 @@ fn counts() -> (u32, usize) {
     (handles, threads)
 }
 
+fn early_stops(launch: &Launch, during_initialization: bool, runs: usize) {
+    let before = counts();
+    let batch = Instant::now();
+    let mut timings = Vec::new();
+    for lap in 1..=runs {
+        let started = Instant::now();
+        let (pty, events) = spawn(launch, (80, 24), (8, 16), RuntimeConfig::default())
+            .expect("start early-stop probe");
+        let launched = started.elapsed();
+        let initializing = during_initialization.then(|| {
+            until("shell blocked in initialization", || {
+                grid_contains(&pty, "RUNTIME_INITIALIZING")
+            });
+            assert!(!grid_contains(&pty, "RUNTIME_READY"));
+            (
+                process_handle(pty.pid),
+                latest_console().expect("the initializing shell's console"),
+            )
+        });
+        let requested = started.elapsed();
+        assert!(pty.stop());
+        let (child, server) = initializing.map_or_else(
+            || (process_handle_if_alive(pty.pid), latest_console()),
+            |(child, server)| (Some(child), Some(server)),
+        );
+        drop(events);
+        assert_eq!(
+            pty.wait_for_shutdown(TIMEOUT),
+            Some(ShutdownOutcome::Stopped),
+            "early stop {lap}/{runs}, initialization={during_initialization}"
+        );
+        let joined = started.elapsed();
+        if let Some(child) = child {
+            assert_exited(&child);
+        }
+        if let Some(server) = server {
+            assert_server_exited(&server);
+        }
+        timings.push((
+            launched,
+            requested - launched,
+            joined - requested,
+            started.elapsed() - joined,
+        ));
+    }
+    let after = counts();
+    eprintln!(
+        "Early stop initialization={during_initialization} runs={runs} total={:?} resource counts {before:?} -> {after:?}; per-run (launch, until stop, until join, until process exit) {timings:?}",
+        batch.elapsed()
+    );
+    assert!(after.0 <= before.0 + 2 && after.1 <= before.1 + 2);
+}
+
 fn run_lifecycle() {
     use alacritty_terminal::grid::Dimensions;
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let launch = cmd();
+    let mut initializing = launch.clone();
+    initializing.program.as_mut().unwrap().1[3] =
+        "echo RUNTIME_INITIALIZING & set /p LOOMTERM_TEST_GATE= & echo RUNTIME_READY".into();
     {
         eprintln!("Runtime lifecycle: natural exit");
         let (pty, mut events, child, server) = start(&launch);
@@ -242,6 +313,10 @@ fn run_lifecycle() {
         assert_eq!(exits, [ShutdownOutcome::Exited(Some(status))]);
         assert_exited(&child);
         assert_server_exited(&server);
+    }
+    for runs in [4, 12] {
+        early_stops(&launch, false, runs);
+        early_stops(&initializing, true, runs);
     }
     {
         eprintln!("Runtime lifecycle: attached child and dropped receiver");
@@ -343,7 +418,7 @@ fn run_lifecycle() {
     let before = counts();
     eprintln!("Runtime lifecycle: failed starts");
     for _ in 0..5 {
-        assert!(spawn(&bad, (80, 24), (8, 16), config(&Settings::default())).is_err());
+        assert!(spawn(&bad, (80, 24), (8, 16), RuntimeConfig::default()).is_err());
     }
     assert!(counts().0 <= before.0 + 2, "failed starts retained handles");
     eprintln!("Runtime lifecycle: stop during startup");
@@ -364,8 +439,7 @@ fn run_lifecycle() {
     eprintln!("Runtime lifecycle: 50 starts and stops");
     for lap in 1..=50 {
         let started = Instant::now();
-        let (pty, events) =
-            spawn(&launch, (80, 24), (8, 16), config(&Settings::default())).unwrap();
+        let (pty, events) = spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).unwrap();
         start_us.push(started.elapsed().as_micros());
         let child = process_handle(pty.pid);
         drop(events);

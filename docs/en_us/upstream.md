@@ -22,7 +22,7 @@ Kit enables `component` and `assets` with default features off. Its sibling crat
 
 ## Validation
 
-The vendored Alacritty source retains the pinned ELY fork and Apache-2.0 license. Loomterm adds the Worker exit outcome and fixes Windows PTY startup handle ownership, pipe drain, and thread cleanup. Other dependency resolutions remain pinned in Cargo.lock. [Alacritty license](../../vendor/alacritty_terminal/LICENSE-APACHE) · [Microsoft's pseudoconsole shutdown contract](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole)
+The vendored Alacritty source retains the pinned ELY fork and Apache-2.0 license. Loomterm adds the Worker exit outcome, fixes Windows PTY startup handle ownership, pipe drain, and thread cleanup, and provides a live defaults update that preserves protocol state. Other dependency resolutions remain pinned in Cargo.lock. [Alacritty license](../../vendor/alacritty_terminal/LICENSE-APACHE) · [Microsoft's pseudoconsole shutdown contract](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole)
 
 The pinned host toolchain is Rust 1.95.0 `x86_64-pc-windows-msvc`. The initial Windows run passed locked Cargo metadata and dependency tree, rustfmt, check, build, test, Clippy, minimal C/SDK and Rust MSVC probes, and an isolated native-window, ConPTY shell, renderer, and normal shutdown smoke test. It reported 520 passed, 1 ignored, and 4 filtered tests. Filtered tests write user registry entries or modify Explorer/PATH. Clippy reported one inherited unused test helper. The developer environment put the MSVC linker ahead of Git's `link.exe` on PATH. The host needed no restart. [Rust toolchain](../../rust-toolchain.toml)
 

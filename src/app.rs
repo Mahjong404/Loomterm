@@ -1,11 +1,18 @@
-use std::{borrow::Cow, cell::RefCell, path::Path, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::Context as _;
 use ely_gpui_component::theme::ActiveTheme;
 use gpui::{
-    App, AppContext, Bounds, Context, DisplayId, ImageAssetLoader, Pixels, Resource, Size, Task,
-    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, point,
-    px, size,
+    App, AppContext, Bounds, Context, DisplayId, Global, ImageAssetLoader, Pixels, Resource, Size,
+    Task, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions,
+    point, px, size,
 };
 
 #[cfg(target_os = "macos")]
@@ -14,7 +21,7 @@ use crate::{
     blur, i18n, keymap, menus,
     sessions::Program,
     settings::{self, Place, SettingsStore},
-    term::{ICONS, Launch, MONO, config, shell::ShellIntegration, spawn},
+    term::{ICONS, Launch, MONO, shell, spawn},
     themes, updates,
     workspace::{TITLE, Workspace},
 };
@@ -31,6 +38,14 @@ const SETTLE: Duration = Duration::from_millis(500);
 
 /// The id the macOS bundle and Linux desktop entry share.
 pub const APP_ID: &str = "io.loomterm.Loomterm";
+
+struct ShellIntegration(PathBuf);
+
+impl Global for ShellIntegration {}
+
+pub fn shell_integration(cx: &App) -> &Path {
+    &cx.global::<ShellIntegration>().0
+}
 
 /// Fonts, settings, language and scripts, checked before any window.
 pub fn start(cx: &mut App) -> anyhow::Result<()> {
@@ -64,7 +79,10 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     cx.set_restart_path(updates::linux::restart_path()?);
     updates::start(cx);
-    ShellIntegration::init(cx)?;
+    let scripts =
+        crate::product::directory(dirs::data_local_dir, "data")?.join("shell-integration");
+    shell::install(&scripts)?;
+    cx.set_global(ShellIntegration(scripts));
     settings::window::init(cx);
     menus::init(cx);
     keymap::init(cx);
@@ -149,7 +167,12 @@ pub fn open(
     program: Program,
     cx: &mut App,
 ) -> anyhow::Result<WindowHandle<Workspace>> {
-    let (pty, events) = spawn(&launch, (80, 24), (8, 16), config(SettingsStore::get(cx)))?;
+    let (pty, events) = spawn(
+        &launch,
+        (80, 24),
+        (8, 16),
+        SettingsStore::get(cx).runtime_config(),
+    )?;
     open_started((pty, events, launch), program, cx)
 }
 
@@ -157,7 +180,7 @@ pub fn open(
 #[cfg(windows)]
 pub fn adopt(handoff: crate::defterm::Handoff, cx: &mut App) -> anyhow::Result<()> {
     let title = handoff.title.clone();
-    let started = crate::term::adopt(handoff, config(SettingsStore::get(cx)))?;
+    let started = crate::term::adopt(handoff, SettingsStore::get(cx).runtime_config())?;
     let main = cx
         .windows()
         .into_iter()

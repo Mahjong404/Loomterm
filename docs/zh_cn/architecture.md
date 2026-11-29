@@ -132,6 +132,10 @@ Daemon 负责无 GUI 时继续处理 PTY I/O、VT 解析、Shell/Agent 状态、
 
 当前进程内实现中，`TerminalView` 持有 Runtime 的 `Pty` 控制入口，并负责事件消费、历史维护调度、动画和绘制。Runtime Worker 独占 Alacritty EventLoop、解析状态和原始 PTY。单独持有 Grid、图像或事件接收端不会延长原始 PTY 的生命周期。
 
+调用方以 `Launch` 提供程序、参数、目录、环境覆盖、Shell Integration 报告能力和引用规则，并显式提供初始网格、Cell 像素尺寸及 `RuntimeConfig`。Shell Integration 接受调用方指定的脚本目录。Spawn 在创建进程时确定实际环境，Windows 每次重新读取系统环境并按系统规则匹配变量名。Windows Adopt 接收现有控制台及配置快照，沿用 Handoff 提供的进程身份。
+
+`RuntimeConfig` 只包含回滚行数及默认光标形状和闪烁状态。GUI 的 SettingsStore 负责应用配置及持久化，调用边界按值转换这三个字段。创建和实时更新均可脱离 GPUI 使用。更新与解析、Resize 共用 Term 锁，并在停止边界内提交。运行中的终端保留程序设置的光标、Kitty Keyboard Flags 和标题。相同配置直接返回，无关 GUI 设置只刷新视图。
+
 当前 Loomterm 的 `Pty` Listener 通过同一个 EventLoop 输入通道回复 `PtyWrite` 和 `TextAreaSizeRequest`。启动尺寸来自 PTY 的拟合结果。Resize 在 Term 锁内发布网格和像素尺寸并排队平台调整，随后解析的查询使用这一尺寸。颜色查询、桌面交互和绘制仍由 `TerminalView` 适配。
 
 主动停止只提交一次，后续输入和平台尺寸消息停止提交。Worker 保留自然退出的实际状态、主动停止和异常结果，释放 EventLoop 及其原始 PTY 后才发布完成。调用方释放 Term 和图像锁后可限时等待结果并 join Worker。View 释放时只请求停止，应用正常退出和重启在后台等待这些完成结果。系统直接终止进程时，等待受平台注销时限约束。

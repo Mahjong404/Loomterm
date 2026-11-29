@@ -9,6 +9,7 @@ use crate::term::{
     mouse::{Format, Tracking},
 };
 
+mod launch_config;
 mod lifecycle;
 
 fn start_powershell(script: &str, size: (usize, usize), cell: (u16, u16)) -> (Pty, Events) {
@@ -25,7 +26,7 @@ fn start_powershell(script: &str, size: (usize, usize), cell: (u16, u16)) -> (Pt
         reports: false,
         quote: Quote::PowerShell,
     };
-    spawn(&launch, size, cell, config(&Settings::default()))
+    spawn(&launch, size, cell, RuntimeConfig::default())
         .expect("powershell starts under the bundled ConPTY")
 }
 
@@ -148,7 +149,7 @@ fn e_runs_its_program_as_written_and_the_session_ends_with_it() {
         let launch = crate::term::shell::command("cmd", &args, std::env::temp_dir()).expect("cmd");
         assert!(!launch.reports, "no integration");
         let (_pty, mut events) =
-            spawn(&launch, (80, 24), (8, 16), config(&Settings::default())).expect("cmd starts");
+            spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("cmd starts");
         let ended = futures::executor::block_on(async {
             let mut ended = None;
             while let Some(event) = events.next().await {
@@ -185,7 +186,7 @@ fn e_finds_a_relative_program_in_the_session_s_folder() {
     }
     let launch = crate::term::shell::command("tool", &args, folder.clone()).expect("found");
     let (pty, mut events) =
-        spawn(&launch, (80, 24), (8, 16), config(&Settings::default())).expect("it starts");
+        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("it starts");
     let ended = futures::executor::block_on(async {
         let mut ended = None;
         while let Some(event) = events.next().await {

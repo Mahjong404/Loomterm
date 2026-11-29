@@ -7,13 +7,10 @@ use alacritty_terminal::{event::Event, grid::Dimensions, index::Line};
 use futures::channel::mpsc::TryRecvError;
 
 use super::*;
-use crate::{
-    settings::Settings,
-    term::{
-        Events, Pty, PtyEvent, config,
-        marks::{Click, Mark},
-        spawn,
-    },
+use crate::term::{
+    Events, Pty, PtyEvent, RuntimeConfig,
+    marks::{Click, Mark},
+    spawn,
 };
 
 mod msys;
@@ -92,8 +89,8 @@ impl Run {
         let mut launch = launch(shell, &[], start.clone(), &dir).expect("a launch");
         launch.env.push(("HOME".into(), home.display().to_string()));
         launch.env.extend(env);
-        let (pty, events) = spawn(&launch, (100, 30), (8, 16), config(&Settings::default()))
-            .expect("the shell starts");
+        let (pty, events) =
+            spawn(&launch, (100, 30), (8, 16), RuntimeConfig::default()).expect("the shell starts");
         Self {
             shell: shell.into(),
             pty,

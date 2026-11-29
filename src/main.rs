@@ -10,7 +10,7 @@ use elyterminal::{
         saved::{self, Saved},
     },
     settings::{self, SettingsStore, StartIn},
-    term::shell::{ShellIntegration, Start, command, launch},
+    term::shell::{Start, command, launch},
     workspace::Keeps,
 };
 use futures::StreamExt as _;
@@ -76,7 +76,7 @@ fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
             first.0.as_str(),
             &first.1,
             Start::In(first.2),
-            &cx.global::<ShellIntegration>().0,
+            app::shell_integration(cx),
         ) {
             Ok(started) => {
                 let program = Program {
@@ -114,12 +114,7 @@ fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
             (None, StartIn::Folder) => Start::In(settings::start_folder(&settings.start_folder)?),
             (None, StartIn::Home | StartIn::Session) => Start::Home,
         };
-        let launch = launch(
-            &settings.shell,
-            &[],
-            start,
-            &cx.global::<ShellIntegration>().0,
-        )?;
+        let launch = launch(&settings.shell, &[], start, app::shell_integration(cx))?;
         let program = Program {
             shell: settings.shell.clone(),
             ..Program::default()

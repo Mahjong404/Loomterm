@@ -582,11 +582,7 @@ impl<T> Term<T> {
 
         self.event_proxy.send_event(title_event);
 
-        if self.mode.contains(TermMode::ALT_SCREEN) {
-            self.inactive_grid.update_history(self.config.scrolling_history);
-        } else {
-            self.grid.update_history(self.config.scrolling_history);
-        }
+        self.update_history_limit();
 
         if self.config.kitty_keyboard != old_config.kitty_keyboard {
             self.keyboard_mode_stack = Vec::new();
@@ -596,6 +592,30 @@ impl<T> Term<T> {
 
         // Damage everything on config updates.
         self.mark_fully_damaged();
+    }
+
+    /// Update the caller's live defaults while retaining protocol-controlled state.
+    pub fn set_runtime_defaults(&mut self, scrolling_history: usize, cursor: CursorStyle) -> bool {
+        let history_changed = self.config.scrolling_history != scrolling_history;
+        if !history_changed && self.config.default_cursor_style == cursor {
+            return false;
+        }
+
+        if history_changed {
+            self.config.scrolling_history = scrolling_history;
+            self.update_history_limit();
+        }
+        self.config.default_cursor_style = cursor;
+        self.mark_fully_damaged();
+        true
+    }
+
+    fn update_history_limit(&mut self) {
+        if self.mode.contains(TermMode::ALT_SCREEN) {
+            self.inactive_grid.update_history(self.config.scrolling_history);
+        } else {
+            self.grid.update_history(self.config.scrolling_history);
+        }
     }
 
     /// Convert the active selection to a String.
