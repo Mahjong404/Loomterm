@@ -28,7 +28,7 @@ pub(super) const TURN: usize = u16::MAX as usize;
 pub(crate) struct Tapped<P> {
     /// The master's copy, naming the foreground group; drops before `inner`.
     #[cfg(unix)]
-    master: Option<std::fs::File>,
+    master: Option<super::unix::TapMaster>,
     pub inner: P,
     scanner: Osc,
     modes: Modes,
@@ -72,7 +72,7 @@ impl<P> Tapped<P> {
 
     /// Names, by `master`, the process group each report comes from.
     #[cfg(unix)]
-    pub fn holding(mut self, master: std::fs::File) -> Self {
+    pub(super) fn holding(mut self, master: super::unix::TapMaster) -> Self {
         self.master = Some(master);
         self
     }
@@ -124,7 +124,10 @@ impl<P: EventedReadWrite> Tapped<P> {
         let (kitty, titles, named) = (&mut self.kitty, &mut self.titles, &mut self.named);
         #[cfg(unix)]
         let (holder, prompts) = (
-            || holder(self.master.as_ref(), pid),
+            || {
+                let master = self.master.as_ref()?.0.lock().unwrap();
+                holder(master.as_ref(), pid)
+            },
             |group: Option<i32>, click| group.is_some_and(|group| prompts(group, click, pid)),
         );
         #[cfg(windows)]

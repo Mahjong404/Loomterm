@@ -9,6 +9,8 @@ use crate::term::{
     mouse::{Format, Tracking},
 };
 
+mod lifecycle;
+
 fn start_powershell(script: &str, size: (usize, usize), cell: (u16, u16)) -> (Pty, Events) {
     crate::testlog::init();
     let wide: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();

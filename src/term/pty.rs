@@ -2,14 +2,14 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
 };
 
 #[cfg(windows)]
 use alacritty_terminal::tty;
 use alacritty_terminal::{
-    event::{Event, Notify, OnResize, WindowSize},
-    event_loop::{EventLoop, Msg, Notifier},
+    event::{Event, WindowSize},
+    event_loop::{EventLoop, Msg},
     sync::FairMutex,
     term::{Config, Term, test::TermSize},
     vte::ansi::CursorShape,
@@ -30,12 +30,15 @@ use crate::settings::{CursorStyle, Settings};
 
 mod listener;
 pub use listener::Listener;
-use listener::ProtocolReplies;
+mod shutdown;
+pub use shutdown::ShutdownOutcome;
+use shutdown::Worker;
+pub(crate) use shutdown::{stop_all, wait_all};
 
-/// What a session hears from its pty.
 #[derive(Debug)]
 pub enum PtyEvent {
     Term(Event),
+    Closed(ShutdownOutcome),
     /// A folder, and the host it lies on when another.
     Folder(PathBuf, Option<String>),
     Mouse(MouseMode),
@@ -76,16 +79,16 @@ pub struct Pty {
     pub quote: Quote,
     /// Its kitty graphics: the parser writes them, the view draws.
     pub graphics: Arc<Mutex<Shared>>,
-    notifier: Notifier,
-    replies: Arc<ProtocolReplies>,
+    worker: Arc<Worker>,
+    reply_size: Arc<Mutex<WindowSize>>,
     #[cfg(unix)]
-    master: std::fs::File,
+    master: Arc<Mutex<Option<std::fs::File>>>,
     /// macOS's `login` runs it, whose child is the session's shell.
     #[cfg(target_os = "macos")]
     pub(super) login: bool,
     /// A handed session's launcher, which may exit while the console lives on.
     #[cfg(windows)]
-    pub(super) launcher: Option<std::os::windows::io::OwnedHandle>,
+    pub(super) launcher: Option<std::sync::Weak<std::os::windows::io::OwnedHandle>>,
 }
 
 /// What a pty reports, in order.
@@ -170,7 +173,16 @@ pub fn spawn(
         launch.cwd.display()
     );
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let (mut pty, events) = run(raw, pid, launch.quote, size, cell, config)?;
+    let (mut pty, events) = run(
+        raw,
+        pid,
+        launch.quote,
+        size,
+        cell,
+        config,
+        #[cfg(windows)]
+        None,
+    )?;
     #[cfg(target_os = "macos")]
     {
         pty.login = launch.program.is_none();
@@ -206,15 +218,15 @@ pub fn adopt(
         quote,
     };
     log::info!("pty {pid}: Windows handed over {name:?}");
-    let (mut pty, events) = run(
+    let (pty, events) = run(
         raw,
         pid,
         launch.quote,
         fit(80, 24, (8, 16)),
         (8, 16),
         config,
+        Some(launcher),
     )?;
-    pty.launcher = Some(launcher);
     Ok((pty, events, launch))
 }
 
@@ -226,19 +238,23 @@ fn run(
     size: WindowSize,
     cell: (u16, u16),
     config: Config,
+    #[cfg(windows)] launcher: Option<std::os::windows::io::OwnedHandle>,
 ) -> anyhow::Result<(Pty, Events)> {
     #[cfg(unix)]
-    let master = raw
-        .master()
-        .map_err(|error| anyhow::anyhow!("pty {pid}: no copy of the master: {error}"))?;
+    let master = Arc::new(Mutex::new(Some(raw.master().map_err(|error| {
+        anyhow::anyhow!("pty {pid}: no copy of the master: {error}")
+    })?)));
+    #[cfg(windows)]
+    let launcher = launcher.map(Arc::new);
+    #[cfg(windows)]
+    let launcher_ref = launcher.as_ref().map(Arc::downgrade);
     let (sender, events) = unbounded();
-    let replies = Arc::new(ProtocolReplies {
-        size: Mutex::new(size),
-        notifier: OnceLock::new(),
-    });
+    let reply_size = Arc::new(Mutex::new(size));
+    let worker = Arc::new(Worker::default());
     let listener = Listener {
         sender: sender.clone(),
-        replies: replies.clone(),
+        reply_size: reply_size.clone(),
+        worker: Arc::downgrade(&worker),
         pid,
     };
     let grid = TermSize::new(size.num_cols.into(), size.num_lines.into());
@@ -247,31 +263,34 @@ fn run(
     let shared = graphics.shared();
     term.set_graphics(Box::new(graphics));
     let term = Arc::new(FairMutex::new(term));
-    let tapped = Tapped::new(raw, sender, pid);
+    let tapped = Tapped::new(raw, sender.clone(), pid);
     #[cfg(unix)]
-    let tapped = tapped.holding(master.try_clone().map_err(|error| {
-        anyhow::anyhow!("pty {pid}: no copy of the master for the tap: {error}")
-    })?);
+    let tapped = tapped.holding(super::unix::TapMaster(master.clone()));
     let event_loop = EventLoop::new(term.clone(), listener, tapped, true, false)?;
-    let notifier = Notifier(event_loop.channel());
-    replies
-        .notifier
-        .get_or_init(|| Notifier(notifier.0.clone()));
-    event_loop.spawn();
+    let control = worker.clone();
+    worker.start(event_loop.channel(), pid, sender, move || {
+        let (event_loop, state, outcome) = event_loop.run();
+        control.disable();
+        drop(event_loop);
+        drop(state);
+        #[cfg(windows)]
+        drop(launcher);
+        outcome
+    })?;
     Ok((
         Pty {
             term,
             pid,
             quote,
             graphics: shared,
-            notifier,
-            replies,
+            worker,
+            reply_size,
             #[cfg(unix)]
             master,
             #[cfg(target_os = "macos")]
             login: false,
             #[cfg(windows)]
-            launcher: None,
+            launcher: launcher_ref,
         },
         events,
     ))
@@ -374,21 +393,24 @@ impl Pty {
 
     /// Sends bytes to the program, as typing does.
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
-        self.notifier.notify(bytes);
+        self.worker.write(bytes);
     }
 
     /// Fits the grid and tells the program its new size; both get the same counts.
     pub fn resize(&mut self, (columns, lines): (usize, usize), cell: (u16, u16)) {
         let size = fit(columns, lines, cell);
         let mut term = self.term.lock();
+        if !self.worker.is_running() {
+            return;
+        }
         let kept = super::prompts::keep(&mut term, size.num_cols.into());
         term.resize(TermSize::new(size.num_cols.into(), size.num_lines.into()));
         if let Some(kept) = kept {
             super::prompts::restore(&mut term, kept);
         }
         // Publish dimensions and queue the resize before the parser can answer another query.
-        *self.replies.size.lock().expect("pty: reply size") = size;
-        self.notifier.on_resize(size);
+        *self.reply_size.lock().expect("pty: reply size") = size;
+        self.worker.send(Msg::Resize(size));
     }
 }
 
@@ -396,7 +418,10 @@ impl Pty {
 impl Pty {
     /// The foreground process group; none once none holds the terminal.
     pub fn foreground(&self) -> std::io::Result<Option<i32>> {
-        super::unix::foreground(&self.master)
+        match self.master.lock().unwrap().as_ref() {
+            Some(master) => super::unix::foreground(master),
+            None => Ok(None),
+        }
     }
 }
 
@@ -405,18 +430,10 @@ impl Pty {
     /// Whether the program reads raw keys, canonical mode off.
     pub(crate) fn reads_keys(&self) -> bool {
         use rustix_openpty::rustix::termios::{LocalModes, tcgetattr};
-        let modes = tcgetattr(&self.master).expect("the pty's modes");
+        let master = self.master.lock().unwrap();
+        let modes =
+            tcgetattr(master.as_ref().expect("the pty is running")).expect("the pty's modes");
         !modes.local_modes.contains(LocalModes::ICANON)
-    }
-}
-
-impl Drop for Pty {
-    fn drop(&mut self) {
-        if self.notifier.0.send(Msg::Shutdown).is_err() {
-            log::debug!("pty {}: the event loop had already stopped", self.pid);
-        } else {
-            log::info!("pty {}: closing", self.pid);
-        }
     }
 }
 

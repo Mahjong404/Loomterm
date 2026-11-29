@@ -1,7 +1,6 @@
 use std::{
     collections::HashMap,
     path::PathBuf,
-    process::ExitStatus,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -37,7 +36,7 @@ use super::{
     mouse::MouseMode,
     paint,
     pointer::Pointer,
-    pty::{Events, Pty, PtyEvent, config, fit},
+    pty::{Events, Pty, PtyEvent, ShutdownOutcome, config, fit},
     reports::Notices,
     scrollbar::{self, Span},
     status::{Records, State},
@@ -61,7 +60,7 @@ pub enum TerminalEvent {
     Shows(Option<State>),
     /// Its last command's status changed, to this one.
     Ended(Option<i32>),
-    Exited(ExitStatus),
+    Closed(ShutdownOutcome),
     /// A Files node's drag landed on it: the node's tree key.
     Dragged(SharedString),
     Focused,

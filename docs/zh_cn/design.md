@@ -8,7 +8,7 @@
 
 | 职责 | 当前实现 | 迁移边界 |
 | --- | --- | --- |
-| 工作进程、PTY 与 Grid | `term/pty` 使用 `term/unix` 或固定的 Windows ConPTY 启动进程。Alacritty EventLoop 的线程持有原始 PTY 与解析器，通过共享锁操作唯一的 Term。GUI 持有 `Pty`，其 Drop 请求 Shutdown。Windows Adopt 走同一 EventLoop，另持 launcher handle。 | 保留 EventLoop、TTY、Term 和同一解析链。先在进程内建立独立的工作资源所有者，再让 Daemon 负责关闭和等待退出。 |
+| 工作进程、PTY 与 Grid | `term/pty` 使用 `term/unix` 或固定 Windows ConPTY。Worker 持有 EventLoop、原始 PTY 及解析器。控制端可以停止、等待资源释放及 join。Windows Adopt 走同一 Worker。 | Daemon 复用该退出契约及平台 PTY 路径。 |
 | 终端协议与元数据 | `Tapped` 在 VTE 前读取标题、目录、提示符、状态和输入模式。`Pty` 已处理基础回写和尺寸查询。View 通过 `PtyEvent` 处理颜色查询、聚合状态、执行通知及剪贴板交互。 | 继续迁移有序元数据、颜色和维护调度。GPUI 处理桌面通知及剪贴板许可，Daemon 处理协议和超时。 |
 | 滚动历史与图形 | `view/events` 按输出和滚动空闲时间压缩历史。`graphics` 保存逻辑图像、布局和动画，View 在绘制时推进动画并管理 RenderImage。 | 把压缩和逻辑动画推进交给 Runtime。保留 `term → graphics` 锁顺序。客户端持有 RenderImage、字体和 GPU 缓存。 |
 | 布局、数据与控件 | `workspace`、`sessions` 和 `settings` 在 GPUI 进程内控制 Pane、分组、恢复和写入。`control` 的本地请求也发给 Workspace。 | 复用 Split、窗口、Files、Git、设置、输入和绘制。共享实体及持久化单写者移入 Daemon。Control CLI 走同一控制边界。 |
@@ -24,7 +24,8 @@
 | --- | --- | --- |
 | Git 与工程基线 | 以新 Loomterm 继承的 ELYTerminal 历史建立主线，清理已确认的旧架构 PR 和分支。统一文档和 MSVC 构建入口。 | 本地与远端主线一致并继承固定上游提交。MSVC 验证和原生 Smoke 可复现。 |
 | Terminal Runtime 的基础协议回复 | 自基线分支开发。让 `Pty` 在现有 EventLoop 上处理 `Event::PtyWrite` 与 `Event::TextAreaSizeRequest`。尺寸随现有 resize 路径更新，包含仅 cell 像素变化。View 继续消费 UI 事件。 | 真实 ConPTY 程序在无 GPUI 事件泵时获得 DA、字符尺寸和像素尺寸回复，resize 后读到新尺寸。原有 Kitty/Clipboard 协议测试及 GUI Smoke 通过。 |
-| Runtime 所有权与退出 | 基于基础协议。分离设置快照、有序标题/目录/状态、颜色查询和历史维护，明确谁发起 stop、谁等待 worker 收尾。对桌面交互保留显式请求边界。 | 无 App 能启动、写入、读取并收到退出，主动 stop 可回收工作进程。空闲后压缩，输出后可恢复。颜色与 CLI 读取回归通过。 |
+| Runtime 所有权与退出 | 基于基础协议。Worker 退出、平台资源关闭和完成结果使用独立于 View 的生命周期。 | 无 App 验证真实 ConPTY 主动停止、自然状态、重复和并发退出、回收以及重复启停。应用正常退出等待 Runtime 收尾。 |
+| Runtime 配置与服务 | 基于独立的退出契约。提取终端配置、元数据、依赖配置的协议回复及历史维护。按源码依赖继续拆分。 | 无 App 提供固定配置、状态及查询回复。空闲压缩后可恢复，CLI 读取和桌面许可行为通过回归。 |
 | 用户 Daemon 生命周期 | 依赖可独立启停的 Runtime。实现按需启动、并发启动互斥、运行实例身份、显式 stop 和空闲退出。随后接登录自启入口。 | 无 GUI 保留真实 Shell 的状态，正常退出和强杀调用者后可重新连接。覆盖第二实例、启动失败、父 Job 约束、无工作资源空闲退出和 stop 回收。 |
 | 本地 IPC 与无 GUI Control CLI | 依赖 Runtime 和 Daemon。确定每用户 IPC、帧上限和身份，先实现可独立调用的 Terminal 创建、读写、退出与有序事件，再增加布局相关命令。 | 多 CLI 并发、错误和超时、慢读者、事件订阅与重连均有边界，PTY Drain 在背压下持续。真实无 GUI 创建并读写 Shell。 |
 | Surface 与原生 GUI Client | 依赖 IPC。采用小范围有界完整快照接回 ELY Frame/Paint，接入单活动 GUI 与 Detach；在相同版本上接入输入、焦点、IME、历史、选区和搜索。 | 真正的原生窗口 Attach、关闭、重连均看到同一工作进程，覆盖 CJK、Emoji、组合字、尺寸、终端模式、输入和选择位置。 |

@@ -20,8 +20,10 @@ use crate::{
 };
 
 pub mod args;
+mod exit;
 mod refused;
 
+pub(crate) use exit::exit;
 pub use refused::refused;
 
 /// How long the window's size holds before it is kept, so a drag saves once.
@@ -67,6 +69,7 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
     menus::init(cx);
     keymap::init(cx);
     crate::control::start(cx);
+    exit::observe(cx);
     cx.set_app_identity(APP_ID, TITLE);
     // A press on a notification goes to the window whose session posted it, or to a newer release's page.
     cx.on_system_notification_response(|response, cx| {
@@ -95,7 +98,7 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
             .any(|window| window.downcast::<Workspace>().is_some())
         {
             log::info!("app: no terminal window left; quitting");
-            cx.quit();
+            exit(false, cx);
         }
     })
     .detach();

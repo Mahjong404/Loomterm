@@ -12,7 +12,7 @@ Git 基线使用 [ELYTerminal 0.2.7](https://github.com/ELY-Open-Source/ELYTermi
 | Windows GPUI Fork | `0b74ab730f360e83b0aa914c25d95a088e24da4f` |
 | macOS GPUI Fork | `b3e25d5c00b0e97c5c8f2e3fe0c22da16aa293bb` |
 | Linux GPUI Fork | `785b93aef6cf9e71a56dc4212a57315953f0d21a` |
-| Alacritty Terminal | 0.26.0，`a322b1b279168222bcad4b211dcdb04315524bcf` |
+| Alacritty Terminal | 0.26.0，源自 `a322b1b279168222bcad4b211dcdb04315524bcf`，由 `vendor/alacritty_terminal` 提供 |
 | VTE | 0.15.0，`8fa83a9b51cadcad3269e1ef3ab059672d875983` |
 | ConPTY 与 OpenConsole | Microsoft.Windows.Console.ConPTY 1.24.261001001 |
 | OpenConsoleProxy | Windows Terminal 1.25.3131.0 |
@@ -21,6 +21,8 @@ Git 基线使用 [ELYTerminal 0.2.7](https://github.com/ELY-Open-Source/ELYTermi
 Kit 开启 `component`、`assets`，关闭默认 Features。Kit 同仓库组件由同一 Git 修订锁定。保留 ELY 原本的 `font-kit`、`wayland`、`x11` 及上游平台 Fork。当前程序从 Ely 加载界面及资产，采用 Kit 组件时再接入其必要初始化。
 
 ## 验证
+
+Alacritty 的本地源码沿用固定 ELY Fork 和 Apache-2.0 许可。Loomterm 在该源码上增加 Worker 退出结果，并修复 Windows PTY 启停中的句柄所有权、管道排水和线程回收。其余依赖解析沿用锁文件。[Alacritty 许可证](../../vendor/alacritty_terminal/LICENSE-APACHE) · [Microsoft 的伪控制台关闭契约](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole)
 
 上游 [rust-toolchain.toml](../../rust-toolchain.toml) 固定 Rust 1.95.0。Windows 首选 MSVC，使用 Rust 1.95.0 `x86_64-pc-windows-msvc` 主机工具链、Visual Studio Build Tools 2022 17.14.45、v143 14.44.35207 和 Windows SDK 10.0.26100.0。Cargo Check、Build、Test、Clippy、锁定依赖 Metadata/Tree、格式检查、C/Windows SDK 与 Rust MSVC 最小编译运行探针，以及隔离数据根的原生窗口、ConPTY Shell、Renderer 和正常退出 Smoke 均已通过。测试结果为 520 passed、1 ignored、4 filtered，过滤项会写用户注册表或修改 Explorer/PATH。Clippy 保留一项上游测试辅助函数未使用的 warning。MSVC 正常链接器路径由 `VsDevCmd.bat` 置于 PATH 首位，Git 的同名 `link.exe` 未参与构建。本机无需重启。GNU 仍作为后备，并已有 Rust 1.96.1 Windows GNU 和 MinGW GCC 13.1.0 验证路径。GNU `windres` 对输出目录使用无空格路径或 8.3 别名。
 

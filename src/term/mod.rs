@@ -46,9 +46,10 @@ pub use drop::Quote;
 pub use fonts::{ICONS, MONO, load_font};
 #[cfg(all(windows, test))]
 pub(crate) use pty::beside_test;
-pub use pty::{Events, Launch, Listener, Pty, PtyEvent, config, fit, spawn};
+pub use pty::{Events, Launch, Listener, Pty, PtyEvent, ShutdownOutcome, config, fit, spawn};
 #[cfg(windows)]
 pub use pty::{Raw, adopt};
+pub(crate) use pty::{stop_all, wait_all};
 pub use status::{Kind, Record, Records, State};
 pub(crate) use tap::folder::file_uri;
 pub use view::{BLINK, TerminalEvent, TerminalView};

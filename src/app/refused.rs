@@ -43,12 +43,12 @@ pub fn refused(error: &anyhow::Error, cx: &mut App) -> anyhow::Result<()> {
         cx.spawn(async move |cx| {
             let _ = answer.await;
             log::info!("app: the refused start is read; quitting");
-            cx.update(|cx| cx.quit());
+            cx.update(|cx| super::exit(false, cx));
         })
         .detach();
         window.on_window_should_close(cx, |_, cx| {
             log::info!("app: the refused start's window closes; quitting");
-            cx.quit();
+            super::exit(false, cx);
             true
         });
         cx.new(|_| Refused)

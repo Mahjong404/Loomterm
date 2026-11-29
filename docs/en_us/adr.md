@@ -26,6 +26,10 @@ GUI and automation caller exit are connection lifecycle events. The Daemon owns 
 
 Handling core writes and pixel-size replies in the Runtime Listener keeps them available while the View event pump is paused or absent. Startup and resize use the same fitted dimensions. The Listener runs during parsing and reads a size snapshot updated by resize, avoiding a second acquisition of the Term lock. The existing EventLoop input channel preserves reply order without another thread. [Runtime and rendering](architecture.md#6-runtime-and-rendering)
 
+### Release the PTY on the Worker before publishing completion
+
+The pinned Alacritty EventLoop returns ownership of the raw PTY. Use the existing I/O Worker to drop the returned EventLoop and parser state before signalling completion and making a join available. Pane and window closure stay free of native blocking waits, with no extra cleanup thread per Terminal. Apply Windows startup handle and pipe fixes to the pinned fork source while retaining its terminal protocol and Handoff path. [Runtime and rendering](architecture.md#6-runtime-and-rendering) · [Upstream provenance](upstream.md)
+
 ### Reuse tabs and splits with separate Pane and Terminal identities
 
 Preserve optional grouping and split layout while separating work identity from layout leaves and GPUI entities. Move, group, and rename operations retain the Terminal. The product uses one active GUI and a shared control and events boundary for multiple CLI callers. [Domain model](architecture.md#4-domain-model)

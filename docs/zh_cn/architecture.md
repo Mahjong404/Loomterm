@@ -130,9 +130,13 @@ Daemon 负责无 GUI 时继续处理 PTY I/O、VT 解析、Shell/Agent 状态、
 
 ## 6. Terminal Runtime 与渲染分离
 
-沿用现有 `Pty`、Alacritty EventLoop、`Tapped`、Shell Integration、Kitty Graphics、平台进程代码，先明确现有直接访问路径，再提取 Headless Runtime。当前 ELYTerminal 的 `TerminalView` 持有 `Pty`，`Pty` Drop 发送 Shutdown；`TerminalView` 同时负责事件消费、历史压缩、动画推进、部分协议回写及绘制。不能简单移动 PTY 文件而忽略这些行为。
+当前进程内实现中，`TerminalView` 持有 Runtime 的 `Pty` 控制入口，并负责事件消费、历史维护调度、动画和绘制。Runtime Worker 独占 Alacritty EventLoop、解析状态和原始 PTY。单独持有 Grid、图像或事件接收端不会延长原始 PTY 的生命周期。
 
 当前 Loomterm 的 `Pty` Listener 通过同一个 EventLoop 输入通道回复 `PtyWrite` 和 `TextAreaSizeRequest`。启动尺寸来自 PTY 的拟合结果。Resize 在 Term 锁内发布网格和像素尺寸并排队平台调整，随后解析的查询使用这一尺寸。颜色查询、桌面交互和绘制仍由 `TerminalView` 适配。
+
+主动停止只提交一次，后续输入和平台尺寸消息停止提交。Worker 保留自然退出的实际状态、主动停止和异常结果，释放 EventLoop 及其原始 PTY 后才发布完成。调用方释放 Term 和图像锁后可限时等待结果并 join Worker。View 释放时只请求停止，应用正常退出和重启在后台等待这些完成结果。系统直接终止进程时，等待受平台注销时限约束。
+
+Windows 关闭 HPCON 时继续排水，等管道线程结束后检查工作进程。若本 Runtime 创建的根进程在控制台关闭后仍未退出，只通过启动时取得的原始进程 Handle 终止该进程。Handoff 等待实际 console server，launcher 只用于描述会话。Unix 先释放用于检查前台的 master 副本，再挂断并关闭原始 master，短暂宽限后结束仍存活的工作进程并回收。主动脱离终端的独立子进程遵循各自的操作系统生命周期。
 
 目标数据链路：
 

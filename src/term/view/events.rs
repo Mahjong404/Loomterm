@@ -39,6 +39,7 @@ impl TerminalView {
                 self.records.mark(mark, *holder);
             }
             match event {
+                PtyEvent::Closed(outcome) => cx.emit(TerminalEvent::Closed(outcome)),
                 PtyEvent::Folder(folder, host) => {
                     self.reports += 1;
                     cx.emit(TerminalEvent::Folder(folder, host));
@@ -109,6 +110,7 @@ impl TerminalView {
             | Event::CursorBlinkingChange
             | Event::Title(_)
             | Event::ResetTitle
+            | Event::ChildExit(_)
             | Event::TextAreaSizeRequest(_)
             | Event::PtyWrite(_) => {}
             Event::Bell => {
@@ -130,7 +132,6 @@ impl TerminalView {
                 drop(term);
                 self.pty.write(reply(rgb).into_bytes());
             }
-            Event::ChildExit(status) => cx.emit(TerminalEvent::Exited(status)),
             Event::Exit => log::debug!("terminal {}: the grid closed", self.pty.pid),
         }
     }

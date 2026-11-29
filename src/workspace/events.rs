@@ -69,9 +69,9 @@ impl Workspace {
                 }
             }
             TerminalEvent::Focused => return self.pane_focused(id, window, cx),
-            TerminalEvent::Exited(status) => {
+            TerminalEvent::Closed(outcome) => {
                 let pid = pane.terminal.read(cx).pid();
-                log::info!("app: pane {pid}'s program ended, {status}");
+                log::info!("app: pane {pid}'s runtime finished: {outcome:?}");
                 self.close_pane(index, at, window, cx);
                 return;
             }

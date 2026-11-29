@@ -119,10 +119,7 @@ pub fn leave(leave: Leave, cx: &mut App) {
             }
         }
     }
-    match leave {
-        Leave::Restart => cx.restart(),
-        _ => cx.quit(),
-    }
+    crate::app::exit(matches!(leave, Leave::Restart), cx);
 }
 
 /// Minimize, Zoom and full screen, which only a window answers.

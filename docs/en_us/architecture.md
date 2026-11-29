@@ -87,9 +87,13 @@ Process output, VT parsing, shell and Agent state, work exit, and engine query r
 
 ## 6. Runtime and rendering
 
-The inherited TerminalView holds `Pty`, consumes events, issues some protocol replies, drives history compression and Kitty animation, and paints. Dropping the Pty requests shutdown. Extract behavioral responsibilities along with resource ownership. Reuse Alacritty EventLoop, Tapped, Shell Integration, Kitty, and platform process code.
+In the current in-process implementation, TerminalView holds the Runtime's `Pty` control entry point. It consumes events, schedules history maintenance, drives animation, and paints. The Runtime Worker exclusively owns the Alacritty EventLoop, parser state, and raw PTY. Grid, image, and event receiver references may outlive the raw PTY.
 
 Loomterm's `Pty` Listener handles `PtyWrite` and `TextAreaSizeRequest` through the same EventLoop input channel. Initial dimensions come from the fitted PTY size. Resize publishes the grid and pixel dimensions and queues the platform resize under the Term lock. Subsequent queries use those dimensions. TerminalView still adapts color queries, desktop interactions, and painting.
+
+An explicit stop request is idempotent and prevents further input or platform resize submissions. The Worker preserves natural process status and distinguishes stop and failure. It publishes completion after the EventLoop and raw PTY have been released. The caller releases the Term and graphics locks before waiting with a deadline and joining the Worker. Dropping the View only requests stop. Normal app quit and restart wait in the background. Direct system termination is subject to platform shutdown deadlines.
+
+Windows continues draining output during HPCON closure, joins the pipe threads, and checks the work process. If a root process created by this Runtime remains after the console closes, the Runtime terminates it through the original process handle. Handoff waits for the console server, while the launcher describes the session. Unix closes the foreground inspection copy before hanging up and closing the master, then ends and reaps a work process still running after a short grace period. Independently detached child processes retain their OS-defined lifetimes.
 
 ```text
 PTY bytes -> existing VT and graphics engine -> authoritative terminal state

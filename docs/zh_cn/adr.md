@@ -26,6 +26,10 @@ GUI 或自动化调用者的退出属于连接生命周期。Daemon 持有唯一
 
 将基础回写与像素尺寸回复放在 Runtime Listener，可在 View 事件泵暂停或缺席时继续应答。启动和 Resize 使用同一个拟合后的尺寸。Listener 在解析期间调用，使用随 Resize 更新的尺寸快照，避免重复获取 Term 锁。复用 EventLoop 写入通道保留回复顺序，无需新增线程。[Runtime 与渲染](architecture.md#6-terminal-runtime-与渲染分离)
 
+### Worker 在报告完成前释放 PTY
+
+固定 Alacritty 的 EventLoop 返回值还包含原始 PTY。由原有 I/O Worker 在退出后先析构返回的 EventLoop 和解析状态，再通知控制端并允许 join。这样关闭 Pane 和窗口不会把原生等待放到 GUI 线程，也无需为每个 Terminal 增加清理线程。Windows 启动句柄和管道修复直接应用于固定 Fork 的本地源码，保留终端协议与 Handoff 路径。[Runtime 与渲染](architecture.md#6-terminal-runtime-与渲染分离) · [上游来源](upstream.md)
+
 ### 复用 Tab 和 Split，分离 Pane 与 Terminal
 
 保留上游可选分组与分割布局，把工作身份从布局叶节点和 GPUI Entity 中分离。移动、分组与重命名沿用同一 Terminal。产品采用单活动 GUI，多个 CLI 调用通过共享的控制与事件边界访问 Daemon。[对象关系](architecture.md#4-domain-与对象关系)

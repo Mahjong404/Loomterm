@@ -12,7 +12,7 @@ The Git baseline inherits ELYTerminal 0.2.7 at `f62f081f3f2cad6b779a9a9678be5137
 | Windows GPUI fork | `0b74ab730f360e83b0aa914c25d95a088e24da4f` |
 | macOS GPUI fork | `b3e25d5c00b0e97c5c8f2e3fe0c22da16aa293bb` |
 | Linux GPUI fork | `785b93aef6cf9e71a56dc4212a57315953f0d21a` |
-| Alacritty Terminal | 0.26.0, `a322b1b279168222bcad4b211dcdb04315524bcf` |
+| Alacritty Terminal | 0.26.0 from `a322b1b279168222bcad4b211dcdb04315524bcf`, in `vendor/alacritty_terminal` |
 | VTE | 0.15.0, `8fa83a9b51cadcad3269e1ef3ab059672d875983` |
 | ConPTY and OpenConsole | Microsoft.Windows.Console.ConPTY 1.24.261001001 |
 | OpenConsoleProxy | Windows Terminal 1.25.3131.0 |
@@ -21,6 +21,8 @@ The Git baseline inherits ELYTerminal 0.2.7 at `f62f081f3f2cad6b779a9a9678be5137
 Kit enables `component` and `assets` with default features off. Its sibling crates share the same Git revision. ELY's `font-kit`, `wayland`, `x11`, and upstream platform forks remain in use. The application currently loads Ely's UI and assets. Kit-specific initialization follows the first Kit component.
 
 ## Validation
+
+The vendored Alacritty source retains the pinned ELY fork and Apache-2.0 license. Loomterm adds the Worker exit outcome and fixes Windows PTY startup handle ownership, pipe drain, and thread cleanup. Other dependency resolutions remain pinned in Cargo.lock. [Alacritty license](../../vendor/alacritty_terminal/LICENSE-APACHE) · [Microsoft's pseudoconsole shutdown contract](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole)
 
 The pinned host toolchain is Rust 1.95.0 `x86_64-pc-windows-msvc`. The initial Windows run passed locked Cargo metadata and dependency tree, rustfmt, check, build, test, Clippy, minimal C/SDK and Rust MSVC probes, and an isolated native-window, ConPTY shell, renderer, and normal shutdown smoke test. It reported 520 passed, 1 ignored, and 4 filtered tests. Filtered tests write user registry entries or modify Explorer/PATH. Clippy reported one inherited unused test helper. The developer environment put the MSVC linker ahead of Git's `link.exe` on PATH. The host needed no restart. [Rust toolchain](../../rust-toolchain.toml)
 

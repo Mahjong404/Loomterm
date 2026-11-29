@@ -10,7 +10,8 @@ use std::{
     },
     path::Path,
     process::{Child, Command},
-    sync::Arc,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use alacritty_terminal::{
@@ -38,6 +39,14 @@ pub(crate) struct Pty {
     file: ManuallyDrop<File>,
     signals: UnixStream,
     sig: SigId,
+}
+
+pub(super) struct TapMaster(pub(super) Arc<Mutex<Option<File>>>);
+
+impl Drop for TapMaster {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().take();
+    }
 }
 
 impl Pty {
@@ -124,8 +133,14 @@ pub(crate) fn spawn(
         });
     }
     let (sender, signals) = UnixStream::pair()?;
-    let sig = pipe::register(SIGCHLD, sender)?;
     signals.set_nonblocking(true)?;
+    let flags = unsafe { libc::fcntl(master_fd, libc::F_GETFL, 0) };
+    if flags == -1
+        || unsafe { libc::fcntl(master_fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let sig = pipe::register(SIGCHLD, sender)?;
     let child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -134,12 +149,6 @@ pub(crate) fn spawn(
         }
     };
     drop(slave);
-    let flags = unsafe { libc::fcntl(master_fd, libc::F_GETFL, 0) };
-    if flags == -1
-        || unsafe { libc::fcntl(master_fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1
-    {
-        return Err(io::Error::last_os_error());
-    }
     Ok(Pty {
         child,
         file: ManuallyDrop::new(File::from(master)),
@@ -310,10 +319,32 @@ impl OnResize for Pty {
 
 impl Drop for Pty {
     fn drop(&mut self) {
-        unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGHUP) };
         unregister(self.sig);
-        // Closed before the wait, so a program that ignores SIGHUP finds the terminal gone.
+        let running = matches!(self.child.try_wait(), Ok(None));
+        let pid = self.child.id() as libc::pid_t;
+        if running {
+            if let Ok(Some(group)) = foreground(&self.file)
+                && group != pid
+            {
+                unsafe { libc::kill(-group, libc::SIGHUP) };
+            }
+            // The child started a new session and process group in pre_exec.
+            unsafe { libc::kill(-pid, libc::SIGHUP) };
+        }
+        // The tap has already closed the inspection copy of the master.
         unsafe { ManuallyDrop::drop(&mut self.file) };
+        if running {
+            let grace = Instant::now() + Duration::from_millis(250);
+            while matches!(self.child.try_wait(), Ok(None)) {
+                if Instant::now() >= grace {
+                    // Fall back to the child handle if it no longer leads the original group.
+                    unsafe { libc::kill(-pid, libc::SIGKILL) };
+                    let _ = self.child.kill();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         match self.child.wait() {
             Ok(status) => log::info!("pty {}: hung up, {status}", self.id()),
             Err(error) => log::error!("pty {}: cannot reap the program: {error}", self.id()),

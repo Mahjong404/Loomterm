@@ -81,11 +81,11 @@ impl Workspace {
             }
             Leave::Quit => {
                 log::info!("app: quitting");
-                cx.quit();
+                crate::app::exit(false, cx);
             }
             Leave::Restart => {
                 log::info!("app: restarting");
-                cx.restart();
+                crate::app::exit(true, cx);
             }
             Leave::Close(index, Some(pane)) => self.close_pane(index, pane, window, cx),
             Leave::Close(index, None) => self.close(index, window, cx),
