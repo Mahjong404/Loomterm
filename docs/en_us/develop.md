@@ -13,4 +13,4 @@ sudo apt-get install pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11
 
 The app writes its log to stderr, its own info lines and Ely's. `RUST_LOG=elyterminal=debug,ely_gpui_component=info` writes more; `trace` logs each paint. A Windows release build opens no console: `elyterminal.exe 2> log.txt` keeps its log.
 
-`scripts/check.sh` runs fmt, clippy, the tests and the 500-line rule. [AGENTS.md](../../AGENTS.md) lists the rest: the layout, the decisions and the tools.
+`scripts/check.sh` runs Rustfmt, strict Clippy, serial tests, and a build. On Windows, use `scripts/loomterm-msvc.ps1` for local checks. Build changes on ready PRs run on hosted multi-platform CI. See [AGENTS.md](../../AGENTS.md) for the commit and review workflow.

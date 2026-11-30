@@ -155,26 +155,12 @@ keeps its application log and screenshot in the reported folder.
 
 ## CI and releases
 
-`.github/workflows/linux-packages.yml` builds all formats and runs the container
-checks on pull requests, branch pushes, and manual dispatch. Cargo downloads,
-release compilation and verified AppImage tools are cached between runs.
-It has read-only
-repository permission, uses no secrets and uploads workflow artifacts for
-review. Downloaded AppImages may need `chmod +x` after artifact extraction.
+`.github/workflows/linux-packages.yml` builds all four formats and runs the
+container checks on ready pull requests that touch packaging or build inputs, and
+on manual dispatch. Cargo downloads, release compilation and verified AppImage
+tools are cached between runs. The workflow uses read-only repository
+permissions and uploads temporary artifacts for review. Downloaded AppImages may
+need `chmod +x` after extraction.
 
-The existing release workflow keeps its macOS signing job. Linux package
-publication remains a maintainer action: build the packages for the release's
-commit, inspect their checksums and test results, then use the existing helper
-for each file on the already-created release:
-
-```sh
-scripts/release-asset.sh target/release/loomterm_VERSION_amd64.deb
-scripts/release-asset.sh target/release/Loomterm-VERSION-linux-x86_64.AppImage
-scripts/release-asset.sh target/release/loomterm-VERSION-1.x86_64.rpm
-```
-
-The helper replaces an asset with the same name and uploads its stable,
-versionless alias for the website. `--alias-only FILE` uploads only that alias.
-Check the version and target release before running it. The tarball remains part
-of the same release; no packaging workflow creates or publishes a release
-automatically.
+The release upload helper remains available for future maintainer use.
+Loomterm's current workflows only build and validate artifacts.

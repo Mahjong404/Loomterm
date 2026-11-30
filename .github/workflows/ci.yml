@@ -101,13 +101,19 @@ jobs:
           & $exe -NoProfile -NonInteractive -Command '[System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture'
           if ($LASTEXITCODE -ne 0) { throw "PowerShell did not start" }
           "LOOMTERM_TEST_POWERSHELL=$exe" >> $env:GITHUB_ENV
-      - name: Format, lint, test and build on Linux
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test on Linux
         if: runner.os == 'Linux'
-        run: xvfb-run -a sh scripts/check.sh
-      - name: Format, lint, test and build
+        run: xvfb-run -a sh scripts/check.sh test
+      - name: Test
         if: runner.os != 'Linux'
         shell: bash
-        run: sh scripts/check.sh
+        run: sh scripts/check.sh test
+      - name: Build
+        run: cargo build --locked
 
   gate:
     name: CI gate
