@@ -92,14 +92,14 @@ fn console_child() {
         }
         _ => panic!("unknown ConPTY probe {scenario}"),
     };
-    console.restore_modes();
+    console.restore_modes().unwrap();
     std::process::exit(code);
 }
 
 pub(super) struct Console {
     input: io::StdinLock<'static>,
     output: io::StdoutLock<'static>,
-    initial_modes: [(HANDLE, u32); 2],
+    initial_modes: Option<[(HANDLE, u32); 2]>,
 }
 
 impl Console {
@@ -112,25 +112,36 @@ impl Console {
             let mut output_mode = 0;
             check(GetConsoleMode(input, &mut input_mode));
             check(GetConsoleMode(output, &mut output_mode));
+            [(input, input_mode), (output, output_mode)]
+        };
+        let console = Self {
+            input: io::stdin().lock(),
+            output: io::stdout().lock(),
+            initial_modes: Some(initial_modes),
+        };
+        let [(input, _), (output, output_mode)] = initial_modes;
+        unsafe {
             check(SetConsoleMode(input, ENABLE_VIRTUAL_TERMINAL_INPUT));
             check(SetConsoleMode(
                 output,
                 output_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
             ));
-            [(input, input_mode), (output, output_mode)]
-        };
-        Self {
-            input: io::stdin().lock(),
-            output: io::stdout().lock(),
-            initial_modes,
         }
+        console
     }
 
     // A probe running as a shell command returns control of the console to that shell.
-    fn restore_modes(&self) {
-        for (handle, mode) in self.initial_modes {
-            check(unsafe { SetConsoleMode(handle, mode) });
-        }
+    fn restore_modes(&mut self) -> io::Result<()> {
+        let Some(modes) = self.initial_modes.take() else {
+            return Ok(());
+        };
+        let [input, output] = modes.map(|(handle, mode)| {
+            if unsafe { SetConsoleMode(handle, mode) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+        input.and(output)
     }
 
     pub(super) fn send(&mut self, text: &str) {
@@ -164,6 +175,12 @@ impl Console {
             "unexpected ConPTY reply: {:?}",
             String::from_utf8_lossy(&reply)
         );
+    }
+}
+
+impl Drop for Console {
+    fn drop(&mut self) {
+        let _ = self.restore_modes();
     }
 }
 
