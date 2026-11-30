@@ -72,7 +72,7 @@ flowchart TB
   PTY <--> S[Shell / Agent CLI]
 ```
 
-Client 与 Daemon 是独立的 OS 进程；CLI 是可独立调用的程序化入口。GUI 不通过外层 Emulator 或嵌套完整 TUI 展示 Loomterm。Daemon 不依赖 GPUI Application、Window、Entity、Renderer 或 GPU 资源；具体编译期依赖切割需要验证。
+Client 与 Daemon 是独立的 OS 进程，CLI 是可独立调用的程序化入口。GUI 使用原生 GPUI 界面。Daemon 通过独立编译的 `loomterm-runtime` 使用终端内核，GPUI 和 GPU 资源由 Client 持有。
 
 逻辑上的职责分层为平台进程、Terminal Engine、Runtime/Lifecycle、Domain、Protocol/Transport、Client state、Client interaction、Presentation。该分层不是必须对应八个 Crate；物理目录与二进制封装待工程设计确定。
 
@@ -132,7 +132,7 @@ Daemon 中的 Runtime 负责无 GUI 时的 PTY I/O、VT 解析、Shell/Agent 状
 
 当前进程内实现中，`TerminalView` 持有 Runtime 的 `Pty` 控制入口，并负责展示事件、桌面通知、动画和绘制。Runtime Worker 独占 Alacritty EventLoop、解析状态、历史维护调度和原始 PTY。单独持有 Grid、图像或事件接收端不会延长原始 PTY 的生命周期。
 
-无 GUI 的调用方可以准备 Shell Integration、启动和控制 `Pty`，并独立读取 Grid、Metadata、逻辑图像与退出状态。现有 Cargo 包仍与 GUI 共用编译目标。图像像素、动画帧和 Placement 属于 Runtime 逻辑状态。Client 调度当前动画推进，并创建 GPUI RenderImage 和 GPU 缓存。系统剪贴板、桌面通知和用户许可由 Client 处理。
+无 GUI 的调用方可以通过独立的 `loomterm-runtime` 准备 Shell Integration、启动和控制 `Pty`，并读取 Grid、Metadata、逻辑图像与退出状态。图像像素、动画帧和 Placement 属于 Runtime 逻辑状态。Client 调度当前动画推进，并创建 GPUI RenderImage 和 GPU 缓存。系统剪贴板、桌面通知和用户许可由 Client 处理。
 
 Runtime 在 PTY 输出及历史访问空闲两秒后，分批维护活动和非活动 Grid 的 Scrollback。维护复用 EventLoop 的等待期限，只处理待维护行，并保留视口及其上方一屏。Grid 按需恢复历史行，滚动、搜索、选区及 Control CLI 沿用原有坐标和读取语义。维护与解析、Resize 和配置共用 Term 锁，Worker 在批次之间处理 PTY 事件和停止请求。两张 Grid 都无可维护行时，Worker 取消维护期限。
 

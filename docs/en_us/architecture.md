@@ -50,7 +50,7 @@ flowchart TB
   PTY <--> S[Shell / Agent CLI]
 ```
 
-Client and Daemon run in distinct OS processes. The Daemon has no runtime dependency on GPUI Application, Window, Entity, Renderer, or GPU resources. The compilation boundary follows the implementation evidence. The CLI can be called independently. Logical layers cover platform processes, engine, runtime and lifecycle, domain, protocol and transport, Client state, interaction, and presentation. Introduce crate boundaries where the dependencies or lifecycle warrant them.
+Client and Daemon run in distinct OS processes. The Daemon uses the terminal engine through the independently compiled `loomterm-runtime`. The Client owns GPUI and GPU resources. The CLI can be called independently. Logical layers cover platform processes, engine, runtime and lifecycle, domain, protocol and transport, Client state, interaction, and presentation. Introduce crate boundaries where the dependencies or lifecycle warrant them.
 
 ## 4. Domain model
 
@@ -89,7 +89,7 @@ The headless Runtime in the Daemon handles PTY I/O, VT parsing, shell and Agent 
 
 In the current in-process implementation, TerminalView holds the Runtime's `Pty` control entry point. It consumes events, handles desktop notifications, drives animation, and paints. The Runtime Worker exclusively owns the Alacritty EventLoop, parser state, history maintenance schedule, and raw PTY. Grid, image, and event receiver references may outlive the raw PTY.
 
-Headless callers can prepare shell integration, launch and control `Pty`, and read the grid, metadata, logical images, and exit outcome independently. The current Cargo package shares a compilation target with the GUI. Image pixels, animation frames, and placements belong to the Runtime's logical state. The Client currently schedules animation advancement and creates GPUI RenderImages and GPU caches. It also handles the system clipboard, desktop notifications, and user consent.
+Headless callers use the independent `loomterm-runtime` package to prepare shell integration, launch and control `Pty`, and read the grid, metadata, logical images, and exit outcome. Image pixels, animation frames, and placements belong to the Runtime's logical state. The Client currently schedules animation advancement and creates GPUI RenderImages and GPU caches. It also handles the system clipboard, desktop notifications, and user consent.
 
 After two seconds of idle PTY output and history access, the Runtime maintains scrollback for both grids in batches. Maintenance shares the EventLoop deadline, processes pending rows, and protects the viewport and one screen above it. Grid restores rows on demand. Scrolling, search, selection, and the Control CLI use the existing coordinates and read semantics. Maintenance shares the Term lock with parsing, resize, and configuration. The Worker handles PTY events and stop requests between batches and clears the maintenance deadline when both grids have no eligible work.
 

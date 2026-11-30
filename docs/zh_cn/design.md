@@ -15,9 +15,9 @@
 | 布局、数据与控件 | `workspace`、`sessions` 和 `settings` 在 GPUI 进程内控制 Pane、分组、恢复和写入。`control` 的本地请求也发给 Workspace。 | 复用 Split、窗口、Files、Git、设置、输入和绘制。共享实体及持久化单写者移入 Daemon。Control CLI 走同一控制边界。 |
 | Windows 系统接收 | `defterm/com` 接收 COM Handoff，经 `defterm`、`app`、`pty::adopt` 形成 GUI Pane。 | 保留 Handoff 和 Adopt 主体。用真实系统激活验证首个资源所有者、同步回调、launcher 先退出及 GUI 激活。 |
 
-复用既有 Shell Integration、Windows bundled ConPTY、Unix PTY、Alacritty/VTE、GPUI Frame/Paint 和各平台适配。同一 Cargo 包内先建立模块依赖方向。Daemon 目标需要编译边界时，再按实际依赖划分。保留单份运行时。
+第一阶段的 Runtime 通过早停和 Headless 综合回归验收。`loomterm-runtime` 沿现有 `Pty` 调用边界建立独立编译目标，沿用 Shell Integration、Windows bundled ConPTY、Unix PTY 和 Alacritty/VTE。GPUI Frame/Paint 留在 GUI。
 
-独立 Daemon 编译目标应沿现有 `Pty` 调用边界复用 Runtime。拆分时将启动路径引用的 Shell 引用规则、Prompt 标记和剪贴板协议数据从对应的 GPUI 拖放、导航和桌面适配代码中分离。Windows Adopt 运行入口与系统 COM 接收各自保留。图形的逻辑状态可复用，独立动画调度及传输由后续 Surface 和图形工作承接。
+Shell 引用规则、Prompt 标记和剪贴板协议数据进入 Runtime。GPUI 拖放、导航、桌面交互和系统 COM 接收留在应用侧。Daemon 可沿现有接口复用 Windows Adopt 及逻辑图形状态。独立动画调度和传输由后续 Surface 和图形工作承接。
 
 预验证的 headless ConPTY 查询和退出测试可转为正式 Runtime 验收。复用 Job 生命周期、客户端异常退出、IPC 重连和 Kitty 绘制的验证方法。`through_conpty` 已提供无需 GPUI Application 的现成测试入口。旧 Loomterm 的 Runtime Registry、同用户端点和慢客户端边界有参考价值。旧 Herdr/Ghostty/TUI 的实现继续保存在旧历史。
 
