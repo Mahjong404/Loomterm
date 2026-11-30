@@ -101,6 +101,8 @@ Domain
 - 普通 GUI 使用 Ely Theme 及现有布局规则。界面文本同步更新中英文 I18n Catalog。
 - 保持终端协议、IME、宽字符和平台行为正确。
 - 涉及并发及生命周期时，明确所有者、回收顺序和完成条件。
+- 实现前检查调用链、平台条件编译、Feature Flags、锁顺序和状态一致性。
+- 优先改善算法与资源使用，关注复杂度、重复扫描、复制、分配和错误处理。
 
 ## 7. 构建与验证
 
@@ -117,6 +119,9 @@ cargo fmt --all -- --check
 Linux 和 macOS 参考现有平台脚本及 Upstream。发布前核对继承的外部目标配置。
 
 - 优先复用测试和 Smoke，按改动范围增加针对性回归。
+- 按风险选取可重复的测试，完成本地审查和验收后集中推送候选，减少重复 CI。
+- Ready PR 执行所需 CI。构建相关候选验证 Windows x64、Windows ARM64、Linux x64 和 macOS ARM64。
+- Windows x64 MSVC 本地及远端 CI 是构建相关变更的合并门槛。其他平台例外须在合并前说明并获用户许可。
 - 区分静态检查、模拟测试和实际原生验证。
 - 使用隔离的产品数据目录和可控的测试进程。
 - 改动系统注册、Explorer 或 PATH 的测试须在隔离环境运行或获得明确授权。
@@ -128,8 +133,10 @@ Linux 和 macOS 参考现有平台脚本及 Upstream。发布前核对继承的�
 `origin` 指向 `Mahjong404/Loomterm`，`upstream` 指向 `ELY-Open-Source/ELYTerminal`。
 `main` 是正式集成分支。独立功能从当前 `main` 建立 `features/<name>`。
 
-- Commit 按最小完整逻辑变更组织。提交消息说明目的，必要时说明原因和影响。
-- Feature 通过验收后合并，优先快进，然后正常推送 `main` 并清理已合并分支。
+- 使用 GitHub Flow。集中提交并推送 Feature 分支，使用 PR、CI 和 Squash and Merge 交付至 `main`。
+- PR 合并前说明实现、用户可感知变化、当前候选的本地和远端验收、限制以及重要文档变更，等待用户许可。
+- GUI、输入、绘制、滚动等可感知变更须在用户真实 Windows 桌面打开最终候选 Build，使用隔离数据并保留审查窗口。纯 Runtime、Daemon、IPC、CI 或文档变更走功能和验收告知。
+- 合并前核对 PR Head、base 和 CI。合并后同步本地 `main`，清理已合并分支。
 - 远端操作优先使用 GitHub connector。保留本地提交 SHA 时沿用已授权的真实 Windows Git 工作流。
 - 保留用户已有改动。凭据、私有数据、构建产物和临时报告留在本地。
 
@@ -154,5 +161,5 @@ Linux 和 macOS 参考现有平台脚本及 Upstream。发布前核对继承的�
 - 重大产品语义、架构约束及功能范围变更与用户确认。
 - 优先保障性能、可用性和资源占用，按当前需求推进。
 - 代码、验收和必要文档齐备后及时集成。
-- 用 Quick Look 记录实际结果、问题及下一项工作，Session 回复保持简洁。
+- 用 Quick Look 记录实际结果、各平台 CI、PR 状态、审查入口、问题及下一项工作。
 - 按本地 `docs/clear.md` 管理临时产物和工程空间。

@@ -5,55 +5,51 @@ use super::{
     *,
 };
 
-const SCRIPT: &str = r#"
-Add-Type -Name K -Namespace W -MemberDefinition '
-[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int n);
-[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);'
-if (-not [W.K]::SetConsoleMode([W.K]::GetStdHandle(-10), 0x200)) { exit 31 }
-$e = [char]27
-$b = [char]7
-function Next-Stage { if ([Console]::In.Read() -ne [int][char]'g') { exit 32 } }
-function Read-StatusReply {
-    $reply = ''
-    for ($i = 0; $i -lt 128; $i++) {
-        $reply += [char][Console]::In.Read()
-        if ($reply.EndsWith("$e\")) { break }
-    }
-    if ($reply -cne "$e]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth$e\") { exit 33 }
+pub(super) fn child(console: &mut console_probe::Console) -> i32 {
+    console.send(concat!(
+        "\x1b]0;metadata-base\x07\x1b[22t\x1b]2;metadata-inner\x07\x1b[23t",
+        "\x1b]7;file://metadata.example/home/a%20folder\x07",
+        "\x1b]133;A;aid=elyterminal;click_events=2\x07\x1b]133;B\x07\x1b]9;4;1;42\x07",
+        "META_STAGE_0\r\n",
+    ));
+    console.next();
+    console.send(
+        "\x1b]133;C\x07\x1b]7501;state=working:id=job/one\x07\x1b]9;4;1;90\x07META_STAGE_1\r\n",
+    );
+    console.next();
+    console.send("\x1b]133;D;7\x07\x1b]7501;state=done:id=job/one\x07\x1b]7501;?\x07");
+    assert_eq!(
+        console.read_until(b"\x1b\\"),
+        "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\"
+    );
+    console.send("META_STAGE_2\r\n");
+    console.next();
+    console.send(concat!(
+        "\x1b]133;C\x07\x1b]133;D;0\x07\x1b]7501;state=working:id=job/child\x07",
+        "\x1b]7501;state=idle:id=other\x07\x1b]7501;state=clear:id=job\x07META_STAGE_3\r\n",
+    ));
+    console.next();
+    console.send("\x1bc\x1b]9;4;1;77\x07");
+    console.send(&"metadata plain line with no state changes\r\n".repeat(4000));
+    console.send("META_FINAL\r\n");
+    console.next();
+    console.send("META_EXIT\r\n");
+    25
 }
-[Console]::Out.Write("$($e)]0;metadata-base$b$($e)[22t$($e)]2;metadata-inner$b$($e)[23t")
-[Console]::Out.Write("$($e)]7;file://metadata.example/home/a%20folder$b$($e)]133;A;aid=elyterminal;click_events=2$b$($e)]133;B$b$($e)]9;4;1;42$b")
-[Console]::Out.WriteLine('META_STAGE_0')
-Next-Stage
-[Console]::Out.Write("$($e)]133;C$b$($e)]7501;state=working:id=job/one$b$($e)]9;4;1;90$b")
-[Console]::Out.WriteLine('META_STAGE_1')
-Next-Stage
-[Console]::Out.Write("$($e)]133;D;7$b$($e)]7501;state=done:id=job/one$b$($e)]7501;?$b")
-Read-StatusReply
-[Console]::Out.WriteLine('META_STAGE_2')
-Next-Stage
-[Console]::Out.Write("$($e)]133;C$b$($e)]133;D;0$b$($e)]7501;state=working:id=job/child$b$($e)]7501;state=idle:id=other$b$($e)]7501;state=clear:id=job$b")
-[Console]::Out.WriteLine('META_STAGE_3')
-Next-Stage
-[Console]::Out.Write("$($e)c$($e)]9;4;1;77$b")
-[Console]::Out.Write((("metadata plain line with no state changes" + [Environment]::NewLine) * 4000))
-[Console]::Out.WriteLine('META_FINAL')
-Next-Stage
-[Console]::Out.WriteLine('META_EXIT')
-exit 25
-"#;
 
 #[test]
 fn windows_headless_metadata_follows_the_stream_with_or_without_a_receiver() {
     isolated(
         "term::pty::through_conpty::metadata::windows_headless_metadata_follows_the_stream_with_or_without_a_receiver",
         || {
-            let (mut pty, mut events) = start_powershell(SCRIPT, (80, 24), (8, 16));
-            let (other, _) = start_powershell(
-                "[Console]::Title = 'other-runtime'; Start-Sleep -Milliseconds 500; exit 0",
-                (80, 24),
-                (8, 16),
-            );
+            let palette = TerminalPalette::default();
+            let (mut pty, mut events) =
+                console_probe::start("metadata", (80, 24), (8, 16), palette);
+            let (other, _) = console_probe::start("metadata-other", (80, 24), (8, 16), palette);
+            until("independent metadata title", || {
+                other.with_metadata(|m| &*m.title == "other-runtime")
+            });
+            other.write(&b"g"[..]);
             until("first metadata batch", || {
                 grid_contains(&pty, "META_STAGE_0")
             });

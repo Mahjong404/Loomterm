@@ -1,95 +1,129 @@
 name: CI
-
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   push:
     branches: [main]
-  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  macos:
-    runs-on: [self-hosted, macos-arm64]
-    steps:
-      - uses: actions/checkout@v7
-      # The runner's PATH lacks the host's rustup.
-      - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - run: rustup toolchain install --no-self-update
-      - run: scripts/check.sh
-      - run: cargo build --locked
-
-  windows-arm:
-    runs-on: windows-11-arm
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install --no-self-update
-      # A cold first PowerShell outruns the shell tests.
-      - name: Warm up Windows PowerShell
-        shell: pwsh
-        run: |
-          $powershell = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
-          & $powershell -NoProfile -NonInteractive -Command "Write-Output 'PowerShell warm-up complete'"
-          if ($LASTEXITCODE -ne 0) {
-            throw "Windows PowerShell warm-up failed with exit code $LASTEXITCODE"
-          }
-      - run: cargo test --locked --quiet
-      - run: cargo build --locked
-      - name: Build Windows ARM64 package
-        shell: pwsh
-        run: ./scripts/windows-zip.ps1
-      - name: Build Windows ARM64 installer
-        shell: pwsh
-        run: |
-          choco install nsis -y --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "NSIS did not install" }
-          ./scripts/windows-installer.ps1
-      - name: Keep Windows ARM64 package
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ELYTerminal-windows-aarch64
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
-          path: |
-            target/release/ELYTerminal-*-windows-aarch64.zip
-            target/release/ELYTerminal-*-windows-aarch64-setup.exe
-
-  windows:
-    # Either of the owner's Windows PCs.
-    runs-on: [self-hosted, windows-amd64]
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install --no-self-update
-      - run: cargo test --locked --quiet
-      - run: cargo build --locked
-
-  linux:
+  changes:
+    name: Classify changes
     runs-on: ubuntu-24.04
-    # A clean image: the hosted one's zsh and fish setup breaks the shell tests.
-    container: docker.gitea.com/runner-images:ubuntu-24.04
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          READY_PR: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+        run: |
+          git diff --check "$BASE" HEAD
+          git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/loomterm-changes"
+          build=false
+          if [[ $READY_PR == true ]]; then
+            while IFS= read -r -d '' file; do
+              case "$file" in
+                AGENTS.md|README.md|README.*.md|docs/*.md) ;;
+                *) build=true; break ;;
+              esac
+            done < "$RUNNER_TEMP/loomterm-changes"
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.platform }}
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - platform: Windows ARM64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          - platform: Linux x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - platform: macOS ARM64
+            runner: macos-15
+            target: aarch64-apple-darwin
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
+      RUST_TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@v7
-      # The job container comes without rustup.
-      - run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - run: rustup toolchain install --no-self-update
-      # huacnlee/cargo replaces the rustup proxy; its build files live in ~/.cargo/targets.
-      - run: curl -fsSL https://huacnlee.github.io/cargo/install.sh | sh
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          cache-directories: ~/.cargo/targets
-      # The job container runs as root, which ignores the file permissions the tests check.
-      - run: |
-          apt-get update && apt-get install -y --no-install-recommends pkg-config libwayland-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev \
-            libfreetype-dev zsh fish xvfb
-          useradd --create-home ci
-          chmod o+x "$HOME"
-          chown -R ci "$GITHUB_WORKSPACE" "$HOME/.cargo" "$HOME/.rustup"
-          runuser -u ci -- env HOME=/home/ci CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup" PATH="$PATH" cargo test --locked --quiet
-      - run: cargo build --locked
+          persist-credentials: false
+      - name: Install the pinned native Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install --no-self-update
+          rustc -vV
+          rustc -vV | tr -d '\r' | grep -Fx "host: $RUST_TARGET"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: ${{ matrix.target }}
+          cache-bin: false
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            libfontconfig-dev libfreetype-dev zsh fish xvfb xauth
+      - name: Install macOS test shells
+        if: runner.os == 'macOS'
+        run: |
+          command -v fish || brew install fish
+          command -v pwsh || brew install --cask powershell
+      - name: Resolve PowerShell for the Windows integration test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PSHOME pwsh.exe
+          & $exe -NoProfile -NonInteractive -Command '[System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture'
+          if ($LASTEXITCODE -ne 0) { throw "PowerShell did not start" }
+          "LOOMTERM_TEST_POWERSHELL=$exe" >> $env:GITHUB_ENV
+      - name: Format, lint, test and build on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a sh scripts/check.sh
+      - name: Format, lint, test and build
+        if: runner.os != 'Linux'
+        shell: bash
+        run: sh scripts/check.sh
+
+  gate:
+    name: CI gate
+    needs: [changes, build]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require the checks for this candidate
+        env:
+          CLASSIFICATION: ${{ needs.changes.result }}
+          MATRIX_REQUIRED: ${{ needs.changes.outputs.build }}
+          MATRIX_RESULT: ${{ needs.build.result }}
+        run: |
+          test "$CLASSIFICATION" = success
+          if [ "$MATRIX_REQUIRED" = true ]; then
+            test "$MATRIX_RESULT" = success
+          else
+            test "$MATRIX_REQUIRED" = false && test "$MATRIX_RESULT" = skipped
+          fi

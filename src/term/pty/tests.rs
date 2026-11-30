@@ -76,7 +76,11 @@ fn run(script: &str, size: (usize, usize)) -> Ran {
                 }
                 PtyEvent::Term(Event::ChildExit(status)) => success = status.success(),
                 PtyEvent::Term(Event::Exit) => break,
-                PtyEvent::Term(_) | PtyEvent::Mouse(_) | PtyEvent::Closed(_) => {}
+                PtyEvent::Term(_)
+                | PtyEvent::Mouse(_)
+                | PtyEvent::Closed(_)
+                | PtyEvent::Desktop(_, _)
+                | PtyEvent::Metadata(_) => {}
             }
         }
         (folders, marks, statuses, asks, said, success)

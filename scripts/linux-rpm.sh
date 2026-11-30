@@ -6,19 +6,19 @@ cd "$(dirname "$0")/.."
 linux_init x86_64
 linux_require rpmbuild rpm desktop-file-validate strip
 linux_stage "$work/payload"
-strip --strip-unneeded "$work/payload/usr/bin/elyterminal"
+strip --strip-unneeded "$work/payload/usr/bin/loomterm"
 desktop-file-validate "$work/payload/usr/share/applications/$id.desktop"
 mkdir -p "$work/rpmbuild/SPECS" "$work/rpmbuild/SOURCES"
 mkdir "$work/rpmdb"
 rpm --dbpath "$work/rpmdb" --initdb
 tar -C "$work/payload" -czf "$work/rpmbuild/SOURCES/payload.tar.gz" .
-cat > "$work/rpmbuild/SPECS/elyterminal.spec" <<EOF
-Name: elyterminal
+cat > "$work/rpmbuild/SPECS/loomterm.spec" <<EOF
+Name: loomterm
 Version: $version
 Release: 1
 Summary: Terminal on GPUI and Ely
 License: MIT AND OFL-1.1 AND FTL
-URL: https://github.com/ELY-Open-Source/ELYTerminal
+URL: https://github.com/Mahjong404/Loomterm
 Source0: payload.tar.gz
 Requires: libwayland-client.so.0()(64bit)
 Requires: libwayland-egl.so.1()(64bit)
@@ -39,15 +39,15 @@ mkdir -p %{buildroot}
 tar -xzf %{SOURCE0} -C %{buildroot}
 
 %files
-/usr/bin/elyterminal
+/usr/bin/loomterm
 /usr/share/applications/$id.desktop
 /usr/share/icons/hicolor/scalable/apps/$id.svg
-/usr/share/man/man1/elyterminal.1.gz
-%license /usr/share/doc/elyterminal
+/usr/share/man/man1/loomterm.1.gz
+%license /usr/share/doc/loomterm
 EOF
 rpmbuild -bb --target x86_64 --define "_topdir $work/rpmbuild" \
     --define "_dbpath $work/rpmdb" \
     --define '_build_id_links none' --define 'debug_package %{nil}' \
-    --define '__os_install_post %{nil}' "$work/rpmbuild/SPECS/elyterminal.spec"
-cp "$work/rpmbuild/RPMS/x86_64/elyterminal-$version-1.x86_64.rpm" "$out/"
-echo "linux-rpm: $out/elyterminal-$version-1.x86_64.rpm"
+    --define '__os_install_post %{nil}' "$work/rpmbuild/SPECS/loomterm.spec"
+cp "$work/rpmbuild/RPMS/x86_64/loomterm-$version-1.x86_64.rpm" "$out/"
+echo "linux-rpm: $out/loomterm-$version-1.x86_64.rpm"

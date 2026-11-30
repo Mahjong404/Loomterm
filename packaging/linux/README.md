@@ -25,13 +25,13 @@ where `VERSION` is read from Cargo's package metadata:
 
 | Format | File |
 | --- | --- |
-| tar.gz | `ELYTerminal-VERSION-linux-x86_64.tar.gz` |
-| DEB | `elyterminal_VERSION_amd64.deb` |
-| AppImage | `ELYTerminal-VERSION-linux-x86_64.AppImage` |
-| RPM | `elyterminal-VERSION-1.x86_64.rpm` |
+| tar.gz | `Loomterm-VERSION-linux-x86_64.tar.gz` |
+| DEB | `loomterm_VERSION_amd64.deb` |
+| AppImage | `Loomterm-VERSION-linux-x86_64.AppImage` |
+| RPM | `loomterm-VERSION-1.x86_64.rpm` |
 
-The aggregate script also writes `ELYTerminal-VERSION-linux-x86_64.sha256`.
-Run `sha256sum -c ELYTerminal-VERSION-linux-x86_64.sha256` from that directory
+The aggregate script also writes `Loomterm-VERSION-linux-x86_64.sha256`.
+Run `sha256sum -c Loomterm-VERSION-linux-x86_64.sha256` from that directory
 to verify all four packages. The workflow selects this version's exact filenames,
 so packages left from an older build are not selected or uploaded.
 
@@ -48,9 +48,9 @@ the AppImage bundler uses Ubuntu's library paths and license records:
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" \
   -v "$PWD:/src" -w /src \
-  -e LINUX_BINARY=/src/target/release/elyterminal \
+  -e LINUX_BINARY=/src/target/release/loomterm \
   -e LINUX_OUT_DIR=/src/target/release \
-  elyterminal-release scripts/linux-deb.sh
+  loomterm-release scripts/linux-deb.sh
 ```
 
 Native packages install the binary in `/usr/bin`, the shared desktop entry in
@@ -61,12 +61,12 @@ runtime and external programs need explicit requirements as well: Git uses
 Native package copies are stripped; the tarball keeps the original binary.
 RPM builds use an isolated temporary database, so an unprivileged builder
 does not need a user or system RPM database.
-`man elyterminal` describes startup and the settings location.
+`man loomterm` describes startup and the settings location.
 
 The release binary statically links FreeType. `freetype-sys` builds its bundled
 copy when `pkg-config` finds FreeType below 24.3.18, as Ubuntu 22.04 does, and
 that distribution is the glibc 2.35 build baseline. The FreeType license ships
-as `/usr/share/doc/elyterminal/FreeType-LICENSE.txt`; the DEB's lintian override
+as `/usr/share/doc/loomterm/FreeType-LICENSE.txt`; the DEB's lintian override
 records why the library is embedded, and the RPM's `License` names FTL.
 
 The AppImage keeps its own AppDir. Its packaging tool and runtime have fixed
@@ -77,7 +77,7 @@ target desktops.
 
 ## Validate
 
-`vendor/xim-ctext` is ELYTerminal's own compound text decoder under xim-ctext's
+`vendor/xim-ctext` is Loomterm's own compound text decoder under xim-ctext's
 name, which reads every set libX11 writes through libX11's own tables. Why it
 stands and when it goes are in `vendor/xim-ctext/README.md`; libX11's notice
 for the tables ships in all four formats as `libX11-lcUniConv`.
@@ -93,32 +93,32 @@ a disposable image. For example, after replacing `VERSION`:
 docker run --rm \
   -v "$PWD/target/release:/packages:ro" \
   -v "$PWD/scripts/linux-package-test.sh:/test.sh:ro" \
-  ubuntu:22.04 sh /test.sh /packages/elyterminal_VERSION_amd64.deb
+  ubuntu:22.04 sh /test.sh /packages/loomterm_VERSION_amd64.deb
 ```
 
 Run the DEB test in `ubuntu:22.04`, `ubuntu:24.04` and `debian:12`. Run the RPM
-test in `fedora:43`, passing `/packages/elyterminal-VERSION-1.x86_64.rpm`.
+test in `fedora:43`, passing `/packages/loomterm-VERSION-1.x86_64.rpm`.
 The helper checks package metadata, installed files, desktop validation,
 resolved ELF libraries, dependency resolution, same-version reinstall and
 removal. It seeds a settings file and verifies that every package operation
 preserves it.
 
 Ubuntu's minimal containers normally exclude documentation; the helper includes
-ELYTerminal's license files and manual page so their installation is checked.
+Loomterm's license files and manual page so their installation is checked.
 For DEB, the helper also repacks the target with an older
 `VERSION~packaging-test` metadata version, installs it, then upgrades to the real
 package and asserts both installed versions. This tests the package manager's
 upgrade path with the same application payload; it does not test migration
 from a previous application release. RPM cross-version upgrades remain untested.
 
-Run the AppImage test in `elyterminal-release` with
-`/packages/ELYTerminal-VERSION-linux-x86_64.AppImage`. It checks the type 2
+Run the AppImage test in `loomterm-release` with
+`/packages/Loomterm-VERSION-linux-x86_64.AppImage`. It checks the type 2
 header, executable permission, extraction, AppDir files and ELF dependencies.
 It copies the portable file into a temporary location, removes that copy after
 the optional GUI check and verifies that the seeded settings remain unchanged.
 Extraction does not need FUSE and does not prove that a GUI window opens.
 CI also runs `lintian --fail-on error` on the DEB; the one embedded-library
-override is checked into `packaging/linux/elyterminal.lintian-overrides`.
+override is checked into `packaging/linux/loomterm.lintian-overrides`.
 
 Test GUI startup separately as a regular desktop user, with an isolated
 `XDG_CONFIG_HOME`, on X11 and Wayland. Check the terminal, shell, fonts, links,
@@ -140,15 +140,15 @@ To reproduce those GUI checks after building the packages:
 
 ```sh
 docker build --build-arg TEST_UID="$(id -u)" \
-  -f packaging/linux/Dockerfile.test -t elyterminal-gui-test packaging/linux
+  -f packaging/linux/Dockerfile.test -t loomterm-gui-test packaging/linux
 mkdir -p target/linux-validation
 docker run --rm --init -e LINUX_GUI_TEST=1 -e LINUX_TEST_OUTPUT=/validation \
   -v "$PWD/target/release:/packages:ro" -v "$PWD/scripts:/tests:ro" \
   -v "$PWD/target/linux-validation:/validation" \
-  elyterminal-gui-test sh /tests/linux-package-test.sh /packages/elyterminal_VERSION_amd64.deb
+  loomterm-gui-test sh /tests/linux-package-test.sh /packages/loomterm_VERSION_amd64.deb
 ```
 
-Pass `/packages/ELYTerminal-VERSION-linux-x86_64.AppImage` to test the AppImage.
+Pass `/packages/Loomterm-VERSION-linux-x86_64.AppImage` to test the AppImage.
 `scripts/linux-gui-test.py PROGRAM [ARGS...]` can also use an existing X11 desktop
 as a regular user. It creates isolated config, data and cache directories and
 keeps its application log and screenshot in the reported folder.
@@ -168,9 +168,9 @@ commit, inspect their checksums and test results, then use the existing helper
 for each file on the already-created release:
 
 ```sh
-scripts/release-asset.sh target/release/elyterminal_VERSION_amd64.deb
-scripts/release-asset.sh target/release/ELYTerminal-VERSION-linux-x86_64.AppImage
-scripts/release-asset.sh target/release/elyterminal-VERSION-1.x86_64.rpm
+scripts/release-asset.sh target/release/loomterm_VERSION_amd64.deb
+scripts/release-asset.sh target/release/Loomterm-VERSION-linux-x86_64.AppImage
+scripts/release-asset.sh target/release/loomterm-VERSION-1.x86_64.rpm
 ```
 
 The helper replaces an asset with the same name and uploads its stable,

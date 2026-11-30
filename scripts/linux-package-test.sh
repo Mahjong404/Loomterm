@@ -10,10 +10,10 @@ case $package in /*) ;; *) fail "package path must be absolute" ;; esac
 [ "$(id -u)" -eq 0 ] || fail "container package tests need root"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-app_id=com.zacharyzhang.elyterminal
+app_id=io.loomterm.Loomterm
 
 seed_config() {
-    config=/home/ci/.config/ELYTerminal/settings.json
+    config=/home/ci/.config/Loomterm/settings.json
     [ ! -e "$config" ] || fail "refusing to replace an existing settings file"
     mkdir -p "$(dirname "$config")"
     printf '%s\n' '{"check_updates":false}' > "$config"
@@ -31,19 +31,19 @@ gui_test() {
 
 payload() {
     root=$1
-    [ -x "$root/usr/bin/elyterminal" ] || fail "missing executable"
+    [ -x "$root/usr/bin/loomterm" ] || fail "missing executable"
     desktop="$root/usr/share/applications/$app_id.desktop"
     [ -f "$desktop" ] || fail "missing desktop entry"
     desktop-file-validate "$desktop"
     [ -s "$root/usr/share/icons/hicolor/scalable/apps/$app_id.svg" ] || fail "missing icon"
-    [ -s "$root/usr/share/doc/elyterminal/copyright" ] || fail "missing license"
-    [ -s "$root/usr/share/man/man1/elyterminal.1.gz" ] || fail "missing manual page"
-    grep -q 'MIT License' "$root/usr/share/doc/elyterminal/copyright" || fail "missing MIT license text"
-    grep -q 'SunSoft' "$root/usr/share/doc/elyterminal/libX11-lcUniConv" || fail "missing libX11's notice for the decoder's tables"
-    freetype_license="$root/usr/share/doc/elyterminal/FreeType-LICENSE.txt"
+    [ -s "$root/usr/share/doc/loomterm/copyright" ] || fail "missing license"
+    [ -s "$root/usr/share/man/man1/loomterm.1.gz" ] || fail "missing manual page"
+    grep -q 'MIT License' "$root/usr/share/doc/loomterm/copyright" || fail "missing MIT license text"
+    grep -q 'SunSoft' "$root/usr/share/doc/loomterm/libX11-lcUniConv" || fail "missing libX11's notice for the decoder's tables"
+    freetype_license="$root/usr/share/doc/loomterm/FreeType-LICENSE.txt"
     [ -s "$freetype_license" ] || fail "missing FreeType license"
     grep -q 'The FreeType Project LICENSE' "$freetype_license" || fail "missing FreeType license text"
-    ldd "$root/usr/bin/elyterminal" > "$work/ldd"
+    ldd "$root/usr/bin/loomterm" > "$work/ldd"
     cat "$work/ldd"
     if grep -q 'not found' "$work/ldd"; then fail "unresolved ELF dependency"; fi
 }
@@ -76,26 +76,26 @@ case $package in
         ;;
     *.deb)
         export DEBIAN_FRONTEND=noninteractive
-        [ "$(dpkg-deb -f "$package" Package)" = elyterminal ] || fail "wrong DEB package name"
+        [ "$(dpkg-deb -f "$package" Package)" = loomterm ] || fail "wrong DEB package name"
         [ "$(dpkg-deb -f "$package" Architecture)" = amd64 ] || fail "wrong DEB architecture"
         dpkg-deb --info "$package"
         dpkg-deb --contents "$package"
-        if dpkg-query -W -f='${db:Status-Status}' elyterminal 2>/dev/null | grep -qx installed; then
-            fail "use a clean container without ELYTerminal installed"
+        if dpkg-query -W -f='${db:Status-Status}' loomterm 2>/dev/null | grep -qx installed; then
+            fail "use a clean container without Loomterm installed"
         fi
-        printf '%s\n' 'path-include=/usr/share/doc/elyterminal/*' \
-            'path-include=/usr/share/man/man1/elyterminal.1.gz' \
-            > /etc/dpkg/dpkg.cfg.d/zz-elyterminal-package-test
+        printf '%s\n' 'path-include=/usr/share/doc/loomterm/*' \
+            'path-include=/usr/share/man/man1/loomterm.1.gz' \
+            > /etc/dpkg/dpkg.cfg.d/zz-loomterm-package-test
         apt-get update -o APT::Update::Error-Mode=any -o Acquire::Retries=3
         apt-get install -y --no-install-recommends ca-certificates desktop-file-utils
         ;;
     *.rpm)
-        [ "$(rpm -qp --qf '%{NAME}' "$package")" = elyterminal ] || fail "wrong RPM package name"
+        [ "$(rpm -qp --qf '%{NAME}' "$package")" = loomterm ] || fail "wrong RPM package name"
         [ "$(rpm -qp --qf '%{ARCH}' "$package")" = x86_64 ] || fail "wrong RPM architecture"
         rpm -qpi "$package"
         rpm -qpl "$package"
         rpm -qpR "$package"
-        if rpm -q elyterminal >/dev/null 2>&1; then fail "use a clean container"; fi
+        if rpm -q loomterm >/dev/null 2>&1; then fail "use a clean container"; fi
         dnf install -y --setopt=install_weak_deps=False desktop-file-utils
         ;;
     *) fail "unsupported package format: $package" ;;
@@ -114,23 +114,23 @@ case $package in
         mv "$work/control" "$work/older/DEBIAN/control"
         dpkg-deb --root-owner-group --build "$work/older" "$work/older.deb"
         apt-get install -y --no-install-recommends "$work/older.deb"
-        [ "$(dpkg-query -W -f='${Version}' elyterminal)" = "$older_version" ] || fail "fixture was not installed"
+        [ "$(dpkg-query -W -f='${Version}' loomterm)" = "$older_version" ] || fail "fixture was not installed"
         sha256sum -c "$work/settings.sha256"
         apt-get install -y --no-install-recommends "$package"
-        [ "$(dpkg-query -W -f='${Version}' elyterminal)" = "$version" ] || fail "target version was not installed"
+        [ "$(dpkg-query -W -f='${Version}' loomterm)" = "$version" ] || fail "target version was not installed"
         echo "PASSED: DEB metadata-only upgrade fixture, $older_version to $version"
         ;;
     *.rpm) dnf install -y --setopt=install_weak_deps=False --setopt=tsflags='' "$package" ;;
 esac
 payload ""
-gui_test /usr/bin/elyterminal
+gui_test /usr/bin/loomterm
 case $package in
     *.deb)
-        [ -s /var/lib/dpkg/info/elyterminal.md5sums ] || fail "missing DEB file checksums"
-        dpkg --verify elyterminal > "$work/verify"
+        [ -s /var/lib/dpkg/info/loomterm.md5sums ] || fail "missing DEB file checksums"
+        dpkg --verify loomterm > "$work/verify"
         [ ! -s "$work/verify" ] || fail "DEB file verification failed"
         ;;
-    *.rpm) rpm -V elyterminal ;;
+    *.rpm) rpm -V loomterm ;;
 esac
 for program in git curl xdg-open; do command -v "$program" >/dev/null || fail "missing $program"; done
 sha256sum -c "$work/settings.sha256"
@@ -141,10 +141,10 @@ esac
 payload ""
 sha256sum -c "$work/settings.sha256"
 case $package in
-    *.deb) apt-get remove -y elyterminal ;;
-    *.rpm) dnf remove -y elyterminal ;;
+    *.deb) apt-get remove -y loomterm ;;
+    *.rpm) dnf remove -y loomterm ;;
 esac
-[ ! -e /usr/bin/elyterminal ] || fail "executable remains after removal"
+[ ! -e /usr/bin/loomterm ] || fail "executable remains after removal"
 [ ! -e "/usr/share/applications/$app_id.desktop" ] || fail "desktop entry remains after removal"
 [ ! -e "/usr/share/icons/hicolor/scalable/apps/$app_id.svg" ] || fail "icon remains after removal"
 sha256sum -c "$work/settings.sha256"

@@ -10,6 +10,7 @@ use crate::term::{
 };
 
 mod colors;
+mod console_probe;
 mod launch_config;
 mod lifecycle;
 mod metadata;
@@ -89,31 +90,15 @@ fn a_kitty_graphics_command_passes_conpty_to_its_handler() {
 
 #[test]
 fn protocol_replies_follow_runtime_dimensions_through_conpty() {
-    let script = r#"
-Add-Type -Name K -Namespace W -MemberDefinition '
-[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int n);
-[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);'
-if (-not [W.K]::SetConsoleMode([W.K]::GetStdHandle(-10), 0x200)) { exit 4 }
-$e = [char]27
-function Read-Reply([char]$last) {
-    $reply = ''
-    while (($c = [Console]::In.Read()) -ge 0) {
-        $reply += [char]$c
-        if ([char]$c -eq $last) { return $reply.Replace("$e", '^') }
-    }
-    throw 'VT reply ended early'
+    lifecycle::isolated(
+        "term::pty::through_conpty::protocol_replies_follow_runtime_dimensions_through_conpty",
+        runtime_dimensions,
+    );
 }
-for ($stage = 0; $stage -lt 3; $stage++) {
-    if ($stage -gt 0 -and [Console]::In.Read() -ne [int][char]'g') { exit 5 }
-    [Console]::Out.Write("$e[c$e[18t$e[14t$e[16t")
-    $da = Read-Reply 'c'
-    $chars = Read-Reply 't'
-    $pixels = Read-Reply 't'
-    $cell = Read-Reply 't'
-    [Console]::Title = "runtime-$($stage): $da $chars $pixels $cell"
-}
-"#;
-    let (mut pty, mut events) = start_powershell(script, (77, 21), (7, 14));
+
+fn runtime_dimensions() {
+    let (mut pty, mut events) =
+        console_probe::start("dimensions", (77, 21), (7, 14), TerminalPalette::default());
     expect_reply_title(
         &mut events,
         "runtime-0: ^[?6c ^[8;21;77t ^[4;294;539t ^[6;14;7t",
@@ -130,6 +115,10 @@ for ($stage = 0; $stage -lt 3; $stage++) {
         &mut events,
         "runtime-2: ^[?6c ^[8;27;92t ^[4;594;1104t ^[6;22;12t",
     );
+    assert!(matches!(
+        pty.wait_for_shutdown(Duration::from_secs(12)),
+        Some(ShutdownOutcome::Exited(Some(status))) if status.success()
+    ));
 }
 
 fn expect_reply_title(events: &mut Events, expected: &str) {

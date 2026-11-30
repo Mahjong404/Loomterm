@@ -9,7 +9,7 @@ use super::{
     lifecycle::{cmd, grid_contains, isolated, until},
     *,
 };
-use crate::term::shell::{command, install, launch};
+use crate::term::shell::{install, launch};
 
 const DEADLINE: Duration = Duration::from_secs(12);
 
@@ -22,44 +22,28 @@ fn windows_headless_launch_and_config() {
                 .unwrap()
                 .with_file_name("Runtime 配置's data");
             fs::create_dir(&data).unwrap();
-            let powershell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
-                .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-            explicit_program(&powershell, &data);
+            let powershell = std::env::var_os("LOOMTERM_TEST_POWERSHELL")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+                        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
+                });
+            explicit_program(&data);
             integrated_shell(&powershell, &data);
             update_running_terminals();
         },
     );
 }
 
-fn explicit_program(powershell: &std::path::Path, data: &std::path::Path) {
-    let script = data.join("launch check.ps1");
+fn explicit_program(data: &std::path::Path) {
     fs::write(data.join("cwd marker.txt"), "isolated runtime cwd").unwrap();
-    fs::write(
-        &script,
-        r#"param([string]$value)
-if ($value -cne $env:LOOMTERM_ARG) { exit 21 }
-if ((Get-Content -LiteralPath '.\cwd marker.txt' -Raw -ErrorAction SilentlyContinue) -cne 'isolated runtime cwd') { exit 22 }
-if ($env:LOOMTERM_TEST_VALUE -cne 'effective') { exit 23 }
-if ($env:TERM -cne 'xterm-256color') { exit 24 }
-[Console]::WriteLine('HEADLESS_ARGUMENTS_OK')
-exit 19
-"#,
-    )
-    .unwrap();
-    let args = [
-        "-NoProfile".into(),
-        "-ExecutionPolicy".into(),
-        "Bypass".into(),
-        "-File".into(),
-        script.to_str().unwrap().into(),
-        "Unicode 配置 with spaces\\".into(),
-    ];
-    let mut launch = command(powershell.to_str().unwrap(), &args, data.to_path_buf()).unwrap();
-    launch.env = vec![
-        ("LOOMTERM_ARG".into(), args[5].clone()),
+    let argument = "Unicode 配置 with spaces\\";
+    let mut launch = console_probe::launch("launch", data, Some(argument));
+    launch.env.extend([
+        ("LOOMTERM_ARG".into(), argument.into()),
         ("LOOMTERM_TEST_VALUE".into(), "old".into()),
         ("loomterm_test_value".into(), "effective".into()),
-    ];
+    ]);
     let (pty, _) = spawn(
         &launch,
         (71, 17),
@@ -78,6 +62,7 @@ exit 19
 }
 
 fn integrated_shell(powershell: &std::path::Path, data: &std::path::Path) {
+    eprintln!("ConPTY shell integration: {}", powershell.display());
     let scripts = data.join("shell integration");
     install(&scripts).unwrap();
     let launch = launch(

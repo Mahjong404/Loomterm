@@ -43,7 +43,7 @@
 
 ## 基础协议回复的切分
 
-现有 `through_conpty` 用例通过 PowerShell 子进程回读设备属性、字符尺寸、文本区像素和 cell 像素。测试从标题接收子进程读回的结果，覆盖启动尺寸、网格 resize 和仅调整像素三种状态。Runtime 的所有权和锁顺序见[架构](architecture.md#6-terminal-runtime-与渲染分离)和 [ADR](adr.md#基础协议回复复用-pty-的输入通道)。
+现有 `through_conpty` 用例通过原生控制台子进程回读设备属性、字符尺寸、文本区像素和 cell 像素。测试通过标题接收子进程读到的实际字节，覆盖启动尺寸、网格 resize 和仅调整像素三种状态。子进程复用独立 Job 清理机制，PowerShell 集成由单独场景验证。Runtime 的所有权和锁顺序见[架构](architecture.md#6-terminal-runtime-与渲染分离)和 [ADR](adr.md#基础协议回复复用-pty-的输入通道)。
 
 ## 当前待定设计
 
