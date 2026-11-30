@@ -401,7 +401,11 @@ fn fish_loads_its_script_and_restores_its_data_dirs() {
     end";
     let mut run = Run::with(
         &installed("fish"),
-        &[(".config/fish/functions/fish_prompt.fish", prompt)],
+        &[
+            (".config/fish/functions/fish_prompt.fish", prompt),
+            // Fish prefers the user file to Ubuntu's vendor script of the same name.
+            (".config/fish/conf.d/snapd.fish", ""),
+        ],
         vec![("ELY_FISH_XDG_DATA_DIRS".into(), previous.into())],
     );
     run.walk("functions -q _ely_prompt; and echo ELY-LOAD''ED");
