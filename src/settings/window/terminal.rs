@@ -129,10 +129,6 @@ impl SettingsWindow {
             settings.restore_sessions,
             |settings, on| settings.restore_sessions = on,
         );
-        let ely = switch(&this, "ely", settings.ely, |settings, on| settings.ely = on);
-        let low = switch(&this, "ely_low", settings.ely_low, |settings, on| {
-            settings.ely_low = on
-        });
         let drag = switch(
             &this,
             "drag_sessions",
@@ -184,16 +180,6 @@ impl SettingsWindow {
                 SettingsRow::new(word("et.terminal.files_menu"))
                     .description(word("et.terminal.files_menu_hint"))
                     .control(files_menu),
-            )
-            .row(
-                SettingsRow::new(word("et.terminal.ely"))
-                    .description(word("et.terminal.ely_hint"))
-                    .control(ely),
-            )
-            .row(
-                SettingsRow::new(word("et.terminal.ely_low"))
-                    .description(word("et.terminal.ely_low_hint"))
-                    .control(low),
             )
             .row(
                 SettingsRow::new(word("et.terminal.auto_updates"))

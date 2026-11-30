@@ -287,7 +287,7 @@ impl Default for Settings {
             paste_protection: true,
             confirm_quit: true,
             restore_sessions: true,
-            ely: true,
+            ely: false,
             ely_left: 140.0,
             ely_low: false,
             check_updates: true,

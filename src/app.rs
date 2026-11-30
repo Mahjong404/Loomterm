@@ -280,7 +280,6 @@ fn open_started(
             Workspace::new((pty, events, launch), program, window, cx)
         })
     })?;
-    crate::pet::follow(window, cx);
     log::info!(
         "app: main window open at {:?}, blur: {background:?} on {}",
         bounds,
