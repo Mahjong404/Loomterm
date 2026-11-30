@@ -87,7 +87,9 @@ The headless Runtime in the Daemon handles PTY I/O, VT parsing, shell and Agent 
 
 ## 6. Runtime and rendering
 
-In the current in-process implementation, TerminalView holds the Runtime's `Pty` control entry point. It consumes events, schedules history maintenance, drives animation, and paints. The Runtime Worker exclusively owns the Alacritty EventLoop, parser state, and raw PTY. Grid, image, and event receiver references may outlive the raw PTY.
+In the current in-process implementation, TerminalView holds the Runtime's `Pty` control entry point. It consumes events, handles desktop notifications, drives animation, and paints. The Runtime Worker exclusively owns the Alacritty EventLoop, parser state, history maintenance schedule, and raw PTY. Grid, image, and event receiver references may outlive the raw PTY.
+
+After two seconds of idle PTY output and history access, the Runtime maintains scrollback for both grids in batches. Maintenance shares the EventLoop deadline, processes pending rows, and protects the viewport and one screen above it. Grid restores rows on demand. Scrolling, search, selection, and the Control CLI use the existing coordinates and read semantics. Maintenance shares the Term lock with parsing, resize, and configuration. The Worker handles PTY events and stop requests between batches and clears the maintenance deadline when both grids have no eligible work.
 
 Callers provide the program, arguments, working directory, environment overrides, shell reporting capability, and quoting rules through `Launch`. They pass the initial grid, cell pixels, and `RuntimeConfig` explicitly. Shell integration takes a caller-supplied script directory. Spawn determines the effective environment when it creates a process. On Windows it rereads the system environment and matches names by Windows rules. Adopt receives the existing console and a configuration snapshot and keeps the Handoff process identity.
 

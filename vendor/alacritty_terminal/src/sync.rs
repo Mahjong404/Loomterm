@@ -42,6 +42,12 @@ impl<T> FairMutex<T> {
         self.data.lock()
     }
 
+    /// Try to take the data without passing a waiter that already holds the lease.
+    pub(crate) fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
+        let _next = self.next.try_lock()?;
+        self.data.try_lock()
+    }
+
     /// Unfairly try to lock the mutex.
     pub fn try_lock_unfair(&self) -> Option<MutexGuard<'_, T>> {
         self.data.try_lock()

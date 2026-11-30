@@ -11,6 +11,7 @@ use crate::term::{
 
 mod colors;
 mod console_probe;
+mod history;
 mod launch_config;
 mod lifecycle;
 mod metadata;

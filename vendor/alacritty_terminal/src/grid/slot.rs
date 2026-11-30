@@ -25,10 +25,23 @@ pub(super) enum Slot<T> {
 impl<T> Slot<T> {
     #[inline]
     pub fn row(&self) -> &Row<T> {
+        self.row_with(|| {})
+    }
+
+    #[inline]
+    pub fn row_with(&self, decoded: impl FnOnce()) -> &Row<T> {
         match self {
             Slot::Row(row) => row,
-            Slot::Packed(packed, row) => row.get_or_init(|| packed.unpack()),
+            Slot::Packed(packed, row) => row.get_or_init(|| {
+                let row = packed.unpack();
+                decoded();
+                row
+            }),
         }
+    }
+
+    pub fn is_compact(&self) -> bool {
+        matches!(self, Slot::Packed(_, row) if row.get().is_none())
     }
 
     /// The row to change, unpacked for good.

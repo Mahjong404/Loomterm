@@ -9,7 +9,7 @@ use windows_sys::Win32::System::Console::{
     SetConsoleTitleW,
 };
 
-use super::{colors, metadata, *};
+use super::{colors, history, metadata, *};
 
 const SCENARIO: &str = "LOOMTERM_CONPTY_TEST_SCENARIO";
 
@@ -53,6 +53,7 @@ fn console_child() {
     let code = match scenario.as_str() {
         "colors" => colors::child(&mut console, false),
         "colors-other" => colors::child(&mut console, true),
+        "history" => history::child(&mut console),
         "metadata" => metadata::child(&mut console),
         "metadata-other" => {
             console.title("other-runtime");

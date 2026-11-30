@@ -38,7 +38,11 @@ impl TerminalView {
     /// Its last `count` rows, its screen's without a count.
     pub fn tail(&self, count: Option<usize>) -> String {
         let term = self.pty.term.lock();
-        tail(&term, count.unwrap_or(term.screen_lines()))
+        let count = count.unwrap_or(term.screen_lines());
+        if count > term.screen_lines() {
+            term.note_history_access();
+        }
+        tail(&term, count)
     }
 
     /// Types `text` and Enter, as the keyboard would.
