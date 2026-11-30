@@ -19,6 +19,11 @@
 
 - Revisit the temporarily disabled pet module after Client and Daemon separation.
 
+### Terminal Search
+
+- Fix click-through and focus in the search field. A click may reach the Terminal content beneath the field and leave it unfocused. Investigate and fix after Client and Daemon separation.
+- Fix intermittent failure to open search with Ctrl+Shift+F. The trigger conditions and cause are still unknown. Investigate and fix after Client and Daemon separation.
+
 ## Maintenance
 
 - Group future feature ideas by function.
@@ -26,6 +31,6 @@
 - Match the level of detail the user described or accepted.
 - Record only confirmed feature scope and implementation details.
 - Track priority, sequencing, delivery stages, ownership, and estimates in the appropriate engineering documents.
-- Track defects and temporary development work in their own records.
+- Record product defects here when the user explicitly defers them. Track ordinary engineering defects, technical debt, and temporary development work in their own records.
 - Keep this file independent of active architecture design, implementation planning, and ordinary development.
 - Design and abstract for future features after they are authorized for implementation.
