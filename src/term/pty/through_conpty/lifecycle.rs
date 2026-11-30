@@ -124,7 +124,7 @@ fn owned(handle: HANDLE) -> OwnedHandle {
     unsafe { OwnedHandle::from_raw_handle(handle) }
 }
 
-fn process_handle(pid: u32) -> OwnedHandle {
+pub(super) fn process_handle(pid: u32) -> OwnedHandle {
     owned(unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) })
 }
 
@@ -141,7 +141,7 @@ fn process_handle_if_alive(pid: u32) -> Option<OwnedHandle> {
 }
 
 #[track_caller]
-fn assert_exited(handle: &OwnedHandle) {
+pub(super) fn assert_exited(handle: &OwnedHandle) {
     assert_eq!(
         unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) },
         WAIT_OBJECT_0

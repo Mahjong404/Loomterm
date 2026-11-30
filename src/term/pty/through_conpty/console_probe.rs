@@ -3,13 +3,16 @@ use std::{
     path::Path,
 };
 
-use windows_sys::Win32::System::Console::{
-    ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-    GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleMode,
-    SetConsoleTitleW,
+use windows_sys::Win32::{
+    Foundation::HANDLE,
+    System::Console::{
+        ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+        GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleMode,
+        SetConsoleTitleW,
+    },
 };
 
-use super::{colors, history, metadata, *};
+use super::{colors, history, metadata, readiness, *};
 
 const SCENARIO: &str = "LOOMTERM_CONPTY_TEST_SCENARIO";
 
@@ -54,6 +57,7 @@ fn console_child() {
         "colors" => colors::child(&mut console, false),
         "colors-other" => colors::child(&mut console, true),
         "history" => history::child(&mut console),
+        "readiness" => readiness::child(&mut console),
         "metadata" => metadata::child(&mut console),
         "metadata-other" => {
             console.title("other-runtime");
@@ -88,31 +92,44 @@ fn console_child() {
         }
         _ => panic!("unknown ConPTY probe {scenario}"),
     };
+    console.restore_modes();
     std::process::exit(code);
 }
 
 pub(super) struct Console {
     input: io::StdinLock<'static>,
     output: io::StdoutLock<'static>,
+    initial_modes: [(HANDLE, u32); 2],
 }
 
 impl Console {
     fn open() -> Self {
         // The process owns these standard console handles. Win32 borrows them for each call.
-        unsafe {
+        let initial_modes = unsafe {
             let input = GetStdHandle(STD_INPUT_HANDLE);
             let output = GetStdHandle(STD_OUTPUT_HANDLE);
-            let mut mode = 0;
+            let mut input_mode = 0;
+            let mut output_mode = 0;
+            check(GetConsoleMode(input, &mut input_mode));
+            check(GetConsoleMode(output, &mut output_mode));
             check(SetConsoleMode(input, ENABLE_VIRTUAL_TERMINAL_INPUT));
-            check(GetConsoleMode(output, &mut mode));
             check(SetConsoleMode(
                 output,
-                mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+                output_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
             ));
-        }
+            [(input, input_mode), (output, output_mode)]
+        };
         Self {
             input: io::stdin().lock(),
             output: io::stdout().lock(),
+            initial_modes,
+        }
+    }
+
+    // A probe running as a shell command returns control of the console to that shell.
+    fn restore_modes(&self) {
+        for (handle, mode) in self.initial_modes {
+            check(unsafe { SetConsoleMode(handle, mode) });
         }
     }
 

@@ -17,6 +17,8 @@
 
 复用既有 Shell Integration、Windows bundled ConPTY、Unix PTY、Alacritty/VTE、GPUI Frame/Paint 和各平台适配。同一 Cargo 包内先建立模块依赖方向。Daemon 目标需要编译边界时，再按实际依赖划分。保留单份运行时。
 
+独立 Daemon 编译目标应沿现有 `Pty` 调用边界复用 Runtime。拆分时将启动路径引用的 Shell 引用规则、Prompt 标记和剪贴板协议数据从对应的 GPUI 拖放、导航和桌面适配代码中分离。Windows Adopt 运行入口与系统 COM 接收各自保留。图形的逻辑状态可复用，独立动画调度及传输由后续 Surface 和图形工作承接。
+
 预验证的 headless ConPTY 查询和退出测试可转为正式 Runtime 验收。复用 Job 生命周期、客户端异常退出、IPC 重连和 Kitty 绘制的验证方法。`through_conpty` 已提供无需 GPUI Application 的现成测试入口。旧 Loomterm 的 Runtime Registry、同用户端点和慢客户端边界有参考价值。旧 Herdr/Ghostty/TUI 的实现继续保存在旧历史。
 
 ## Feature 顺序与验收
@@ -45,6 +47,12 @@
 ## 基础协议回复的切分
 
 现有 `through_conpty` 用例通过原生控制台子进程回读设备属性、字符尺寸、文本区像素和 cell 像素。测试通过标题接收子进程读到的实际字节，覆盖启动尺寸、网格 resize 和仅调整像素三种状态。子进程复用独立 Job 清理机制，PowerShell 集成由单独场景验证。Runtime 的所有权和锁顺序见[架构](architecture.md#6-terminal-runtime-与渲染分离)和 [ADR](adr.md#基础协议回复复用-pty-的输入通道)。
+
+## Headless Runtime 综合验收
+
+Windows 的 `through_conpty::readiness::windows_headless_runtime_combines_shell_protocol_history_and_shutdown` 用真实 PowerShell 加载 Shell Integration，并通过附着到该控制台的原生探针回读协议回复。用例核对启动参数、目录、Shell 和 Agent 状态、尺寸及配色更新，以及 Unicode 历史压缩、读取与再次维护。第二个 Runtime 验证状态隔离及主动退出，首个 Runtime 验证自然退出和最终状态。两个 Runtime 使用独立 Job 中的受控工作进程，分别覆盖事件暂停消费和释放。
+
+进入 User Daemon 前，早停修复和此综合回归均需通过各自的 PR 验收并合入主线。独立编译目标、IPC 事件队列、图像传输和系统默认 Terminal 激活按对应 Feature 实施。
 
 ## 当前待定设计
 
