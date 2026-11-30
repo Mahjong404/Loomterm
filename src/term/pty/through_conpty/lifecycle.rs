@@ -289,10 +289,20 @@ fn early_stops(launch: &Launch, during_initialization: bool, runs: usize) {
         ));
     }
     let after = counts();
+    let mut stops: Vec<_> = timings
+        .iter()
+        .map(|&(_, _, joined, exited)| joined + exited)
+        .collect();
+    stops.sort_unstable();
+    let p50 = stops[runs.div_ceil(2) - 1];
+    let p95 = stops[(runs * 95).div_ceil(100) - 1];
+    let max = stops[runs - 1];
     eprintln!(
-        "Early stop initialization={during_initialization} runs={runs} total={:?} resource counts {before:?} -> {after:?}; per-run (launch, until stop, until join, until process exit) {timings:?}",
+        "Early stop initialization={during_initialization} runs={runs} total={:?} stop p50/p95/max={p50:?}/{p95:?}/{max:?} resource counts {before:?} -> {after:?}; per-run (launch, until stop, until join, until process exit) {timings:?}",
         batch.elapsed()
     );
+    // Leave room for contended runners while detecting OpenConsole's recurring 3 s wait.
+    assert!(p50 < Duration::from_secs(2), "slow ConPTY stop: {stops:?}");
     assert!(after.0 <= before.0 + 2 && after.1 <= before.1 + 2);
 }
 

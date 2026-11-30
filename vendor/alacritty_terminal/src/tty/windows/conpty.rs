@@ -28,6 +28,7 @@ use crate::event::{OnResize, WindowSize};
 use crate::tty::Options;
 use crate::tty::windows::blocking::{UnblockedReader, UnblockedWriter};
 use crate::tty::windows::child::ChildExitWatcher;
+use crate::tty::windows::startup::Startup;
 use crate::tty::windows::{Pty, ReadPipe, WritePipe, cmdline, win32_string};
 
 const PIPE_CAPACITY: usize = crate::event_loop::READ_BUFFER_SIZE;
@@ -51,6 +52,7 @@ struct ConptyApi {
     create: CreatePseudoConsoleFn,
     resize: ResizePseudoConsoleFn,
     close: ClosePseudoConsoleFn,
+    bundled: bool,
 }
 
 impl ConptyApi {
@@ -67,6 +69,7 @@ impl ConptyApi {
                     create: CreatePseudoConsole,
                     resize: ResizePseudoConsole,
                     close: ClosePseudoConsole,
+                    bundled: false,
                 }
             },
         }
@@ -94,6 +97,7 @@ impl ConptyApi {
                         close: mem::transmute::<LoadedFn, ClosePseudoConsoleFn>(
                             GetProcAddress(module, s!("ClosePseudoConsole"))?,
                         ),
+                        bundled: true,
                     })
                 })();
                 if functions.is_none() {
@@ -109,6 +113,18 @@ impl ConptyApi {
 pub struct Conpty {
     pub handle: HPCON,
     api: ConptyApi,
+}
+
+impl Conpty {
+    pub(super) fn close(self, output: &mut ReadPipe, startup: Option<Startup>) {
+        // Drain through backend closure. A close before startup negotiation can miss the
+        // attaching client while OpenConsole waits for a DA1 response for three seconds.
+        output.drain_on_close();
+        if let Some(startup) = startup {
+            startup.wait();
+        }
+        drop(self);
+    }
 }
 
 impl Drop for Conpty {
@@ -269,30 +285,35 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
     // SAFETY: CreateProcessW transferred both handles to this process.
     let process = unsafe { OwnedHandle::from_raw_handle(proc_info.hProcess as _) };
     drop(unsafe { OwnedHandle::from_raw_handle(proc_info.hThread as _) });
-    let (conpty, mut conout, conin) = start_pipes(conpty, conout, conin)?;
+    let (conpty, mut conout, conin, startup) = start_pipes(conpty, conout, conin, api.bundled)?;
     let child_watcher = match ChildExitWatcher::owning(process) {
         Ok(watcher) => watcher,
         Err(error) => {
-            conout.drain_on_close();
-            drop(conpty);
+            conpty.close(&mut conout, startup);
             return Err(error);
         },
     };
 
-    Ok(Pty::new(conpty, conout, conin, child_watcher, true))
+    Ok(Pty::new(conpty, conout, conin, child_watcher, true, startup))
 }
 
 fn start_pipes(
     conpty: Conpty,
     output: miow::pipe::AnonRead,
     input: miow::pipe::AnonWrite,
-) -> Result<(Conpty, ReadPipe, WritePipe)> {
-    let mut output = UnblockedReader::new(output, PIPE_CAPACITY)?;
-    match UnblockedWriter::new(input, PIPE_CAPACITY) {
-        Ok(input) => Ok((conpty, output, input)),
+    answer_startup_query: bool,
+) -> Result<(Conpty, ReadPipe, WritePipe, Option<Startup>)> {
+    let (startup, request, reply) = if answer_startup_query {
+        let (startup, request, reply) = Startup::new();
+        (Some(startup), Some(request), Some(reply))
+    } else {
+        (None, None, None)
+    };
+    let mut output = UnblockedReader::new(output, PIPE_CAPACITY, request)?;
+    match UnblockedWriter::new(input, PIPE_CAPACITY, reply) {
+        Ok(input) => Ok((conpty, output, input, startup)),
         Err(error) => {
-            output.drain_on_close();
-            drop(conpty);
+            conpty.close(&mut output, startup);
             Err(error)
         },
     }
@@ -409,9 +430,9 @@ pub fn handoff(server: HANDLE, reference: HANDLE, signal: HANDLE) -> Result<(Pty
     }
     let (conout, conout_pty_handle) = miow::pipe::anonymous(0)?;
     let (conin_pty_handle, conin) = miow::pipe::anonymous(0)?;
-    let (conpty, conout, conin) = start_pipes(conpty, conout, conin)?;
+    let (conpty, conout, conin, _) = start_pipes(conpty, conout, conin, false)?;
     Ok((
-        Pty::new(conpty, conout, conin, child_watcher, false),
+        Pty::new(conpty, conout, conin, child_watcher, false, None),
         conin_pty_handle.into_raw_handle() as HANDLE,
         conout_pty_handle.into_raw_handle() as HANDLE,
     ))

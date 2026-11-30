@@ -74,10 +74,29 @@ pub(super) fn running(pty: &Pty) -> io::Result<Option<String>> {
     if !shell(OsStr::new(&root.2)) {
         return Ok(Some(root.2.clone()));
     }
-    Ok(processes
-        .into_iter()
-        .find(|(_, parent, _)| *parent == pty.pid)
-        .map(|(_, _, name)| name))
+    let root_started = super::procs::started(pty.pid).ok_or_else(|| {
+        io::Error::other(format!("cannot read process {} creation time", pty.pid))
+    })?;
+    Ok(first_child(
+        processes,
+        pty.pid,
+        root_started,
+        super::procs::started,
+    ))
+}
+
+#[cfg(any(windows, test))]
+fn first_child(
+    processes: Vec<(u32, u32, String)>,
+    root: u32,
+    root_started: u64,
+    started: impl Fn(u32) -> Option<u64>,
+) -> Option<String> {
+    // Toolhelp keeps the original parent PID even after Windows reuses it.
+    processes.into_iter().find_map(|(pid, parent, name)| {
+        (parent == root && pid != root && started(pid).is_some_and(|time| time >= root_started))
+            .then_some(name)
+    })
 }
 
 impl TerminalView {

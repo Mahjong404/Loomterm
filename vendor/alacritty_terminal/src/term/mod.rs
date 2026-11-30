@@ -39,6 +39,9 @@ pub const MIN_COLUMNS: usize = 2;
 /// Minimum number of visible lines.
 pub const MIN_SCREEN_LINES: usize = 1;
 
+#[doc(hidden)]
+pub const PRIMARY_DEVICE_ATTRIBUTES: &str = "\x1b[?6c";
+
 /// Max size of the window title stack.
 const TITLE_STACK_MAX_DEPTH: usize = 4096;
 
@@ -1536,7 +1539,7 @@ impl<T: EventListener> Handler for Term<T> {
         match intermediate {
             None => {
                 trace!("Reporting primary device attributes");
-                let text = String::from("\x1b[?6c");
+                let text = String::from(PRIMARY_DEVICE_ATTRIBUTES);
                 self.event_proxy.send_event(Event::PtyWrite(text));
             },
             Some('>') => {

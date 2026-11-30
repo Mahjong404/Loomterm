@@ -6,6 +6,25 @@ use std::{
 use super::running;
 use crate::term::{Launch, Pty, Quote, RuntimeConfig, spawn};
 
+#[test]
+fn a_reused_parent_id_does_not_hide_the_shells_child() {
+    let processes = vec![
+        (8, 4, "protected.exe".into()),
+        (9, 4, "earlier.exe".into()),
+        (10, 4, "current.exe".into()),
+        (11, 3, "unrelated.exe".into()),
+    ];
+    let started = |pid| match pid {
+        9 => Some(99),
+        10 | 11 => Some(101),
+        _ => None,
+    };
+    assert_eq!(
+        super::first_child(processes, 4, 100, started).as_deref(),
+        Some("current.exe")
+    );
+}
+
 fn launched(program: &str, args: &[&str]) -> Pty {
     crate::testlog::init();
     let launch = Launch {

@@ -13,11 +13,13 @@ use crate::tty::{ChildEvent, EventedPty, EventedReadWrite, Options, Shell};
 mod blocking;
 mod child;
 mod conpty;
+mod startup;
 
 use blocking::{UnblockedReader, UnblockedWriter};
 use conpty::Conpty as Backend;
 use miow::pipe::{AnonRead, AnonWrite};
 use polling::{Event, Poller};
+use startup::Startup;
 
 pub const PTY_CHILD_EVENT_TOKEN: usize = 1;
 pub const PTY_READ_WRITE_TOKEN: usize = 2;
@@ -31,6 +33,7 @@ pub struct Pty {
     conin: WritePipe,
     child_watcher: ChildExitWatcher,
     spawned: bool,
+    startup: Option<Startup>,
 }
 
 pub fn new(config: &Options, window_size: WindowSize, _window_id: u64) -> Result<Pty> {
@@ -46,6 +49,7 @@ impl Pty {
         conin: impl Into<WritePipe>,
         child_watcher: ChildExitWatcher,
         spawned: bool,
+        startup: Option<Startup>,
     ) -> Self {
         Self {
             backend: Some(backend.into()),
@@ -53,6 +57,7 @@ impl Pty {
             conin: conin.into(),
             child_watcher,
             spawned,
+            startup,
         }
     }
 
@@ -63,10 +68,10 @@ impl Pty {
 
 impl Drop for Pty {
     fn drop(&mut self) {
-        // Keep the output pipe draining until closing the backend disconnects it.
         log::trace!("pty teardown: closing HPCON {:?}", self.child_watcher.pid());
-        self.conout.drain_on_close();
-        drop(self.backend.take());
+        if let Some(backend) = self.backend.take() {
+            backend.close(&mut self.conout, self.startup.take());
+        }
         log::trace!("pty teardown: joining pipe threads");
         self.conin.finish();
         self.conout.finish();

@@ -30,7 +30,8 @@
 | Runtime 元数据与 Shell 状态 | 基于启动与配置边界。按输出顺序迁移 Title、CWD、Shell Integration Reports、Command Status 与 Agent Status 的聚合。 | 无 App 可读取一致的终端状态。覆盖标题栈、目录、命令开始和结束、Reset、退出及通知消费。 |
 | Runtime 协议服务 | Runtime 在解析时按顺序回答颜色查询。Client 在启动及有效主题变化时提供默认 RGB。 | 真实 ConPTY 程序验证启动即查询、OSC 覆盖和重置顺序、更新默认值以及无事件消费者时的回复。 |
 | Runtime 历史维护 | Worker 按空闲期限分批处理待维护行。搜索、选区和 CLI 通过原 Grid 接口恢复历史。 | 真实 ConPTY 和 Unix PTY 在无事件消费者时压缩并恢复历史。覆盖环形存储、重排、Alternate Screen 和退出，使用原生构建审查滚动及搜索。 |
-| ConPTY 早停专项与 Headless 验收 | 在 User Daemon 前定位创建返回即停时管道辅助线程 Join 的长等待，并实施必要优化。现有 `through_conpty::lifecycle` 对照创建后即停、Shell 初始化中和就绪后停止。 | 先前 16 次创建即停中 14 次等待约 3 秒，后两种多在毫秒级。保留独立 Job 和进程、Handle、线程回收断言，复测延迟与资源后完成 Headless 链路验收。 |
+| ConPTY 早停修复 | OpenConsole 启动 DA1 握手由现有管道线程完成，bundled ConPTY 在关闭前限时等待回复写入。 | `through_conpty::lifecycle` 对照创建后即停、Shell 初始化中和就绪后停止。使用独立 Job，核对进程、Handle 和线程回收。 |
+| Headless Runtime 综合验收 | 以早停修复为基线，核对 Runtime 运行入口、图形边界及现有编译耦合。 | 在无 GUI 的真实 PTY 中组合验证启动、Shell Integration、协议、状态、历史维护、多 Runtime 隔离和退出。 |
 | 用户 Daemon 生命周期 | 依赖已通过验收的 Headless Runtime。实现按需启动、并发启动互斥、运行实例身份、显式 stop 和空闲退出。随后接登录自启入口。 | 无 GUI 保留真实 Shell 的状态，正常退出和强杀调用者后可重新连接。覆盖第二实例、启动失败、父 Job 约束、无工作资源空闲退出和 stop 回收。 |
 | 本地 IPC 与无 GUI Control CLI | 依赖 Runtime 和 Daemon。确定每用户 IPC、帧上限和身份，先实现可独立调用的 Terminal 创建、读写、退出与有序事件，再增加布局相关命令。 | 多 CLI 并发、错误和超时、慢读者、事件订阅与重连均有边界，PTY Drain 在背压下持续。真实无 GUI 创建并读写 Shell。 |
 | Surface 与原生 GUI Client | 依赖 IPC。采用小范围有界完整快照接回 ELY Frame/Paint，接入单活动 GUI 与 Detach；在相同版本上接入输入、焦点、IME、历史、选区和搜索。 | 真正的原生窗口 Attach、关闭、重连均看到同一工作进程，覆盖 CJK、Emoji、组合字、尺寸、终端模式、输入和选择位置。 |

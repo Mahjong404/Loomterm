@@ -150,6 +150,8 @@ Metadata 可以先于 Grid 反映对应的字节。两者的读取各有同步�
 
 Windows 关闭 HPCON 时继续排水，等管道线程结束后检查工作进程。若本 Runtime 创建的根进程在控制台关闭后仍未退出，只通过启动时取得的原始进程 Handle 终止该进程。Handoff 等待实际 console server，launcher 只用于描述会话。Unix 先释放用于检查前台的 master 副本，再挂断并关闭原始 master，短暂宽限后结束仍存活的工作进程并回收。主动脱离终端的独立子进程遵循各自的操作系统生命周期。
 
+对 Runtime 自建的 bundled ConPTY，现有管道线程直接完成 OpenConsole 启动 DA1 握手。关闭前限时等待启动回复写入，随后关闭 HPCON、继续排水并 join 管道线程。等待限时保证异常启动进入原有关闭流程，Runtime 完成结果仍以实际资源回收为准。程序后续发出的设备属性查询继续由常规协议路径回复。
+
 目标数据链路：
 
 ```text

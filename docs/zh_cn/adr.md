@@ -32,6 +32,8 @@ GUI 或自动化调用者的退出属于连接生命周期。Daemon 持有唯一
 
 固定 Alacritty 的 EventLoop 返回值还包含原始 PTY。由原有 I/O Worker 在退出后先析构返回的 EventLoop 和解析状态，再通知控制端并允许 join。这样关闭 Pane 和窗口不会把原生等待放到 GUI 线程，也无需为每个 Terminal 增加清理线程。Windows 启动句柄和管道修复直接应用于固定 Fork 的本地源码，保留终端协议与 Handoff 路径。[Runtime 与渲染](architecture.md#6-terminal-runtime-与渲染分离) · [上游来源](upstream.md)
 
+固定版 OpenConsole 启动时发出 DA1，并等待最多三秒。原生探针观察到早停时 HPCON 关闭调用先返回，输出管道与工作进程要等到握手超时才退出。由已有管道线程匹配启动序列并完成这一次回复，使其独立于可能已经停止的 EventLoop。关闭时限时等待回复写入，随后按原有语义回收资源。系统 ConPTY 回退和外部 Adopt 保持原有协议路径。[OpenConsole 启动源码](https://github.com/microsoft/terminal/blob/v1.24.12741.0/src/host/VtIo.cpp#L179-L218)
+
 ### 按值传入 Runtime 配置
 
 SettingsStore 在应用侧保存配置。Runtime 启动和实时更新共用只包含实际可调字段的快照。Alacritty 继续持有已应用的默认值，以字段比较判断是否更新。其专用入口沿用主屏历史容量调整，保留程序通过 VT 设置的光标和键盘模式，并避免重复派发标题事件或整屏重绘。使用 Term 和 Worker 的既有锁顺序，与 Resize、协议输出及 Stop 协调。[Runtime 与渲染](architecture.md#6-terminal-runtime-与渲染分离)
