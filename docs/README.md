@@ -25,7 +25,9 @@
 
 交付时在会话回复中用“重要文档变更”小节显著告知对 `architecture.md`、`adr.md`、`design.md`、`todo.md` 的实质性变更，包括条目的新增、修改、删除、合并、移动和替换。逐项写明文档、变更性质、主要内容、对当前设计和后续开发的影响，并链接对应文档。中英文可合并汇报。四类文档均无实质性变化时简洁说明。
 
-在 Quick Look 也保留独立的“重要文档变更”小节。项目阶段、交付、实现、验收、性能、问题和下一步按本轮实际需要组织。性能数据附负载、构建模式和测量口径。会话回复与 Quick Look 各自包含告知，重大设计及 TODO 变更仍须事先获得原规则要求的授权。
+在 Quick Look 也保留独立的“重要文档变更”小节。项目阶段、交付、实现、本地验收、各平台 CI、PR 状态、审查入口、性能、问题和下一步按本轮实际需要组织。性能数据附负载、构建模式和测量口径。会话回复与 Quick Look 各自包含告知，重大设计及 TODO 变更仍须事先获得原规则要求的授权。
+
+工程变更通过 GitHub Flow 和 Squash and Merge 交付。构建相关候选在 Ready PR 中接受多平台 CI，文档候选采用轻量检查。合并前报告最终候选的实现、CI 和验收限制，并等待用户许可。涉及可感知交互时，在用户 Windows 桌面打开隔离数据的实际构建供审查。PR 承载工程变更说明，Quick Look 仅更新当下状态。
 
 ## English
 
@@ -50,4 +52,6 @@ State the design, evidence, implementation, and consequences directly. Distingui
 
 At delivery, give substantive changes to `architecture.md`, `adr.md`, `design.md`, and `todo.md` a prominent “Important document changes” section in the session reply. Cover additions, edits, removals, merges, moves, and replacements. Name each document, describe the type and substance of the change, explain its effect on current design and future work, and link the document. Report paired translations together. State briefly when all four are substantively unchanged.
 
-Give Quick Look its own “Important document changes” section. Organize project stage, delivery, implementation, acceptance, performance, issues, and next work as the task warrants. Describe workload, build mode, and measurement boundaries for performance results. Include the notice in both places. Existing approval requirements for major design changes and TODO entries still apply.
+Give Quick Look its own “Important document changes” section. Organize project stage, delivery, implementation, local acceptance, per-platform CI, PR status, review access, performance, issues, and next work as the task warrants. Describe workload, build mode, and measurement boundaries for performance results. Include the notice in both places. Existing approval requirements for major design changes and TODO entries still apply.
+
+Use GitHub Flow and Squash and Merge. A ready PR runs multi-platform CI for build changes and lightweight validation for documentation. Before merging, report the final candidate's implementation, CI results, and acceptance limits, and wait for the user's approval. For changes to user-facing interaction, open the actual build with isolated data on the user's Windows desktop for review. Keep the engineering change description in the PR and the current status in Quick Look.

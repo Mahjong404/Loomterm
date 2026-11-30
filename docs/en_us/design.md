@@ -43,7 +43,7 @@ Develop each feature from the active `main`. After it passes acceptance, review 
 
 ## Core reply boundary
 
-The `through_conpty` test uses a PowerShell child to read device attributes, character dimensions, text area pixels, and cell pixels. The test receives the results from terminal titles and covers startup dimensions, a grid resize, and a pixel-only resize. See [Architecture](architecture.md#6-runtime-and-rendering) and the [ADR](adr.md#use-the-pty-input-channel-for-core-protocol-replies) for ownership and lock order.
+The `through_conpty` test uses a native console child to read device attributes, character dimensions, text area pixels, and cell pixels. The test receives the bytes read by the child through terminal titles and covers startup dimensions, a grid resize, and a pixel-only resize. The child uses the existing isolated Job cleanup. A separate scenario exercises PowerShell integration. See [Architecture](architecture.md#6-runtime-and-rendering) and the [ADR](adr.md#use-the-pty-input-channel-for-core-protocol-replies) for ownership and lock order.
 
 ## Open implementation decisions
 

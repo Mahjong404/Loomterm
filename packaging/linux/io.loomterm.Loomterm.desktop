@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=ELYTerminal
+Name=Loomterm
 Comment=A terminal on GPUI and Ely
-Exec=elyterminal
+Exec=loomterm
 X-TerminalArgDir=--working-directory
 X-TerminalArgExec=-e
-Icon=com.zacharyzhang.elyterminal
+Icon=io.loomterm.Loomterm
 Terminal=false
 Categories=System;TerminalEmulator;
-StartupWMClass=com.zacharyzhang.elyterminal
+StartupWMClass=io.loomterm.Loomterm

@@ -34,9 +34,9 @@ linux_init() {
         fi
         scripts/linux-build.sh
         linux_run \
-            -e LINUX_BINARY=/src/target/release/elyterminal \
+            -e LINUX_BINARY=/src/target/release/loomterm \
             -e LINUX_HOST_ARCH="$(uname -m)" \
-            elyterminal-release "scripts/$(basename "$0")"
+            loomterm-release "scripts/$(basename "$0")"
         exit
     fi
     linux_require readelf objdump
@@ -44,7 +44,7 @@ linux_init() {
     out=${LINUX_OUT_DIR:-"$PWD/target/release"}
     mkdir -p "$out"
     out=$(cd "$out" && pwd)
-    binary=${LINUX_BINARY:-"$PWD/target/release/elyterminal"}
+    binary=${LINUX_BINARY:-"$PWD/target/release/loomterm"}
     [ -x "$binary" ] || { echo "linux-packaging: no executable at $binary" >&2; exit 1; }
     binary=$(cd "$(dirname "$binary")" && pwd)/$(basename "$binary")
     machine=$(readelf -h "$binary" | sed -n 's/.*Machine: *//p')
@@ -63,7 +63,7 @@ linux_init() {
     [ "$newest" = 2.35 ] || {
         echo "linux-packaging: binary requires glibc $glibc, above the 2.35 baseline" >&2; exit 1
     }
-    id=com.zacharyzhang.elyterminal
+    id=io.loomterm.Loomterm
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     trap 'exit 1' HUP INT TERM
@@ -72,10 +72,10 @@ linux_init() {
 
 linux_stage() {
     dest=$1
-    install -Dm755 "$binary" "$dest/usr/bin/elyterminal"
+    install -Dm755 "$binary" "$dest/usr/bin/loomterm"
     install -Dm644 "packaging/linux/$id.desktop" "$dest/usr/share/applications/$id.desktop"
     install -Dm644 assets/icons/elyterminal.svg "$dest/usr/share/icons/hicolor/scalable/apps/$id.svg"
-    docs=$dest/usr/share/doc/elyterminal
+    docs=$dest/usr/share/doc/loomterm
     install -Dm644 LICENSE "$docs/copyright"
     install -m644 LICENSE-GHOSTTY "$docs/"
     install -m644 packaging/linux/FreeType-LICENSE.txt "$docs/"
@@ -83,5 +83,5 @@ linux_stage() {
     install -m644 assets/fonts/*LICENSE.txt "$docs/"
     install -m644 assets/themes/LICENSE "$docs/themes-LICENSE"
     install -d "$dest/usr/share/man/man1"
-    gzip -9 -n -c packaging/linux/elyterminal.1 > "$dest/usr/share/man/man1/elyterminal.1.gz"
+    gzip -9 -n -c packaging/linux/loomterm.1 > "$dest/usr/share/man/man1/loomterm.1.gz"
 }

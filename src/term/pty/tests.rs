@@ -45,16 +45,29 @@ fn run(script: &str, size: (usize, usize)) -> Ran {
         crate::term::TerminalPalette::default(),
     )
     .expect("sh starts");
-    let (folders, marks, statuses, asks, said, success) = futures::executor::block_on(async {
-        let (mut folders, mut marks, mut statuses, mut asks, mut said, mut success) = (
+    let (folders, marks, statuses, asks, said) = {
+        let (mut folders, mut marks, mut statuses, mut asks, mut said, mut exit) = (
             Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            false,
+            None,
         );
-        while let Some(event) = events.next().await {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "PTY timed out: {script}"
+            );
+            let event = match events.try_recv() {
+                Ok(event) => event,
+                Err(error) if error.is_empty() => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                }
+                Err(error) => panic!("PTY events disconnected ({error}): {script}"),
+            };
             match event {
                 PtyEvent::Folder(folder, None) => folders.push(folder),
                 PtyEvent::Folder(folder, Some(host)) => {
@@ -74,13 +87,24 @@ fn run(script: &str, size: (usize, usize)) -> Ran {
                     }
                     asks.push(ask);
                 }
-                PtyEvent::Term(Event::ChildExit(status)) => success = status.success(),
-                PtyEvent::Term(Event::Exit) => break,
-                PtyEvent::Term(_) | PtyEvent::Mouse(_) | PtyEvent::Closed(_) => {}
+                PtyEvent::Term(Event::ChildExit(status)) => exit = Some(status),
+                PtyEvent::Closed(ShutdownOutcome::Exited(status)) => {
+                    assert_eq!(exit, status, "PTY exit event: {script}");
+                    break (folders, marks, statuses, asks, said);
+                }
+                PtyEvent::Closed(outcome) => panic!("PTY closed ({outcome:?}): {script}"),
+                PtyEvent::Term(_)
+                | PtyEvent::Mouse(_)
+                | PtyEvent::Desktop(_, _)
+                | PtyEvent::Metadata(_) => {}
             }
         }
-        (folders, marks, statuses, asks, said, success)
-    });
+    };
+    let Some(ShutdownOutcome::Exited(Some(status))) =
+        pty.wait_for_shutdown(std::time::Duration::from_secs(5))
+    else {
+        panic!("PTY worker did not join after exit: {script}");
+    };
     let term = pty.term.lock();
     let row = &term.grid()[Line(0)];
     let text: String = (0..24).map(|column| row[Column(column)].c).collect();
@@ -97,7 +121,7 @@ fn run(script: &str, size: (usize, usize)) -> Ran {
         said,
         text: text.trim_end().to_string(),
         prompt: prompt.collect(),
-        success,
+        success: status.success(),
         pid: pty.pid,
         columns: term.columns(),
     }
@@ -182,10 +206,14 @@ fn osc_133_reaches_the_session_as_marks() {
 
 #[test]
 fn osc_7501_and_a_full_reset_reach_the_session_in_order() {
+    let reply_len = crate::term::status::REPLY.len();
     let ran = run(
-        "printf '\\033]7501;state=working:progress=40\\033\\\\\\033]7501;?\\007\\033cx'",
+        &format!(
+            r#"stty raw -echo min 0 time 10; printf '\033]7501;state=working:progress=40\033\\\033]7501;?\007'; reply=$(dd bs=1 count={reply_len} 2>/dev/null); [ "${{#reply}}" -eq {reply_len} ] || exit 1; printf '\033cx'"#
+        ),
         (40, 4),
     );
+    assert!(ran.success);
     let working = Record {
         state: State::Working,
         kind: None,
@@ -322,7 +350,7 @@ fn a_size_past_the_kernel_is_one_size_for_grid_and_program() {
     assert_eq!(ran.text, format!("8 {}", u16::MAX / 8));
 }
 
-/// Starts `script`, waits for it to print READY, closes it, and waits for the reap's log.
+/// Starts a shell, drops its PTY after READY, and waits for resource reclamation.
 fn close_after_ready(script: &str, reaped: &str) {
     crate::testlog::init();
     let launch = Launch {
@@ -353,14 +381,14 @@ fn close_after_ready(script: &str, reaped: &str) {
         }
     });
     let pid = pty.pid;
+    let worker = Arc::clone(&pty.worker);
     drop(pty);
+    assert_eq!(
+        worker.wait(std::time::Duration::from_secs(5)),
+        Some(ShutdownOutcome::Stopped)
+    );
     let hung_up = format!("pty {pid}: hung up, {reaped}");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !crate::testlog::logged(&hung_up) {
-        assert!(std::time::Instant::now() < deadline, "no `{hung_up}`");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(crate::testlog::logged(&format!("pty {pid}: closing")));
+    assert!(crate::testlog::logged(&hung_up), "{hung_up}");
     let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
     assert!(!alive, "the program was reaped");
 }

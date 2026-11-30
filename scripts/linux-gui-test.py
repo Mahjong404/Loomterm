@@ -69,7 +69,7 @@ def main():
     parent = os.environ.get("LINUX_TEST_OUTPUT")
     if parent:
         Path(parent).mkdir(parents=True, exist_ok=True)
-    base = Path(tempfile.mkdtemp(prefix="elyterminal-gui-", dir=parent))
+    base = Path(tempfile.mkdtemp(prefix="loomterm-gui-", dir=parent))
     shell = base / "smoke-shell.sh"
     proof = base / "shell-environment.txt"
     shell.write_text(
@@ -78,7 +78,7 @@ def main():
         + "\nsleep 25\n"
     )
     shell.chmod(0o755)
-    config = base / "config" / "ELYTerminal"
+    config = base / "config" / "Loomterm"
     config.mkdir(parents=True)
     (config / "settings.json").write_text(json.dumps({
         "shell": str(shell), "check_updates": False, "ely": False,

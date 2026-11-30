@@ -88,6 +88,18 @@ impl Run {
         install(&dir).expect("scripts install");
         let mut launch = launch(shell, &[], start.clone(), &dir).expect("a launch");
         launch.env.push(("HOME".into(), home.display().to_string()));
+        match Path::new(shell).file_name().and_then(|name| name.to_str()) {
+            Some("zsh") => {
+                // Keep the integration and user fixture while skipping the runner's global zshrc.
+                launch.program.as_mut().unwrap().1.push("-d".into());
+                launch.env.retain(|(key, _)| key != "ELY_ZSH_ZDOTDIR");
+            }
+            Some("fish") => launch.env.push((
+                "XDG_CONFIG_HOME".into(),
+                home.join(".config").display().to_string(),
+            )),
+            _ => {}
+        }
         launch.env.extend(env);
         let (pty, events) = spawn(
             &launch,
@@ -381,9 +393,22 @@ fn bash_says_why_it_marks_no_command_without_promptvars() {
 
 #[test]
 fn fish_loads_its_script_and_restores_its_data_dirs() {
-    let mut run = Run::start(&installed("fish"), &[]);
+    let previous = "/tmp/loomterm-fixture:/usr/share";
+    let prompt = "function fish_prompt
+        set -l result $status
+        if test $result -ne 0; printf '[%s]' $result; end
+        printf '> '
+    end";
+    let mut run = Run::with(
+        &installed("fish"),
+        &[
+            (".config/fish/functions/fish_prompt.fish", prompt),
+            // Fish prefers the user file to Ubuntu's vendor script of the same name.
+            (".config/fish/conf.d/snapd.fish", ""),
+        ],
+        vec![("ELY_FISH_XDG_DATA_DIRS".into(), previous.into())],
+    );
     run.walk("functions -q _ely_prompt; and echo ELY-LOAD''ED");
-    let previous = env::var("XDG_DATA_DIRS").unwrap_or_default();
     run.send(r#"echo "DIRS[$ELY_FISH_XDG_DATA_DIRS][$XDG_DATA_DIRS]""#);
     let restored = format!("DIRS[][{previous}]");
     run.until("restored dirs", |run| run.shows(&restored));

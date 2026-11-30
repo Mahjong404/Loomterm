@@ -6,72 +6,90 @@ use super::{
 };
 use crate::term::State;
 
-const SCRIPT: &str = r#"
-$ErrorActionPreference = 'Stop'
-Add-Type -Name K -Namespace W -MemberDefinition '
-[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int n);
-[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);'
-if (-not [W.K]::SetConsoleMode([W.K]::GetStdHandle(-10), 0x200)) { exit 31 }
-$e = [char]27
-$b = [char]7
-$st = "$e\"
-function Send([string]$sequence) { [Console]::Out.Write($sequence) }
-function Check([string]$payload, [string]$end = "$b") {
-    $reply = ''
-    for ($i = 0; $i -lt 64; $i++) {
-        $c = [Console]::In.Read()
-        if ($c -lt 0) { throw 'color reply ended early' }
-        $reply += [char]$c
-        if ($reply.EndsWith("$b") -or $reply.EndsWith($st)) { break }
+pub(super) fn child(console: &mut console_probe::Console, other: bool) -> i32 {
+    let initial = if other {
+        "4444/5555/6666"
+    } else {
+        "1111/2222/3333"
+    };
+    let check = |console: &mut console_probe::Console, expected: &str, end: &str| {
+        assert_eq!(
+            console.read_until(end.as_bytes()),
+            format!("\x1b]{expected}{end}")
+        );
+    };
+    let bel = "\x07";
+    let st = "\x1b\\";
+    let indexed = format!("4;1;rgb:{initial}");
+    console.send("\x1b]4;1;?;196;?;244;?\x07\x1b]10;?;?;?\x1b\\");
+    for expected in [
+        &indexed,
+        "4;196;rgb:ffff/0000/0000",
+        "4;244;rgb:8080/8080/8080",
+    ] {
+        check(console, expected, bel);
     }
-    if ($reply -cne "$($e)]$payload$end") {
-        throw "expected $payload, received $($reply.Replace("$e", '^'))"
+    for expected in [
+        "10;rgb:1212/3434/5656",
+        "11;rgb:2121/4343/6565",
+        "12;rgb:7777/8888/9999",
+    ] {
+        check(console, expected, st);
     }
+    console.title("color-ready");
+    console.send("COLOR_READY\r\n");
+    console.next();
+    if other {
+        for index in 0..512 {
+            console.send("\x1b]4;1;?\x07");
+            check(console, &indexed, bel);
+            if index == 0 {
+                console.send("COLOR_STOP_DURING_QUERIES\r\n");
+            }
+        }
+        console.next();
+        return 0;
+    }
+    console.send(concat!(
+        "\x1b]7501;state=done:id=colors\x07",
+        "\x1b]4;1;#abcdef\x07\x1b]4;1;?\x07\x1b]4;1;#010203\x07\x1b]4;1;?\x07",
+        "\x1b]104;1\x07\x1b]4;1;?\x07",
+        "\x1b]10;#223344\x07\x1b]11;#334455\x07\x1b]12;#445566\x07\x1b]10;?;?;?\x07",
+    ));
+    let overrides = [
+        "10;rgb:2222/3333/4444",
+        "11;rgb:3333/4444/5555",
+        "12;rgb:4444/5555/6666",
+    ];
+    for expected in ["4;1;rgb:abab/cdcd/efef", "4;1;rgb:0101/0202/0303", &indexed]
+        .into_iter()
+        .chain(overrides)
+    {
+        check(console, expected, bel);
+    }
+    console.send("COLOR_OVERRIDE\r\n");
+    console.next();
+    console.send("\x1b]10;?;?;?\x07\x1b]110\x07\x1b]111\x07\x1b]112\x07\x1b]10;?;?;?\x07");
+    for expected in overrides.into_iter().chain([
+        "10;rgb:aaaa/bbbb/cccc",
+        "11;rgb:2121/4343/6565",
+        "12;rgb:7777/8888/9999",
+    ]) {
+        check(console, expected, bel);
+    }
+    console.send("\x1b]4;1;");
+    std::thread::sleep(Duration::from_millis(100));
+    console.send("?\x1b\\");
+    check(console, "4;1;rgb:dddd/eeee/ffff", st);
+    console.send("COLOR_BURST\r\n");
+    for _ in 0..128 {
+        console.send("\x1b]4;1;?\x07");
+        check(console, "4;1;rgb:dddd/eeee/ffff", bel);
+    }
+    console.send("COLOR_FINAL\r\n");
+    console.next();
+    23
 }
-function Next-Stage { if ([Console]::In.Read() -ne [int][char]'g') { exit 32 } }
-Send "$($e)]4;1;?;196;?;244;?$b$($e)]10;?;?;?$st"
-Check "4;1;rgb:INITIAL"
-Check '4;196;rgb:ffff/0000/0000'
-Check '4;244;rgb:8080/8080/8080'
-Check '10;rgb:1212/3434/5656' $st
-Check '11;rgb:2121/4343/6565' $st
-Check '12;rgb:7777/8888/9999' $st
-[Console]::Title = 'color-ready'
-[Console]::Out.WriteLine('COLOR_READY')
-Next-Stage
-Send ("$($e)]7501;state=done:id=colors$b" +
-    "$($e)]4;1;#abcdef$b$($e)]4;1;?$b$($e)]4;1;#010203$b$($e)]4;1;?$b" +
-    "$($e)]104;1$b$($e)]4;1;?$b" +
-    "$($e)]10;#223344$b$($e)]11;#334455$b$($e)]12;#445566$b$($e)]10;?;?;?$b")
-Check '4;1;rgb:abab/cdcd/efef'
-Check '4;1;rgb:0101/0202/0303'
-Check "4;1;rgb:INITIAL"
-Check '10;rgb:2222/3333/4444'
-Check '11;rgb:3333/4444/5555'
-Check '12;rgb:4444/5555/6666'
-[Console]::Out.WriteLine('COLOR_OVERRIDE')
-Next-Stage
-Send "$($e)]10;?;?;?$b$($e)]110$b$($e)]111$b$($e)]112$b$($e)]10;?;?;?$b"
-Check '10;rgb:2222/3333/4444'
-Check '11;rgb:3333/4444/5555'
-Check '12;rgb:4444/5555/6666'
-Check '10;rgb:aaaa/bbbb/cccc'
-Check '11;rgb:2121/4343/6565'
-Check '12;rgb:7777/8888/9999'
-Send "$($e)]4;1;"
-[Console]::Out.Flush()
-Start-Sleep -Milliseconds 100
-Send "?$st"
-Check '4;1;rgb:dddd/eeee/ffff' $st
-[Console]::Out.WriteLine('COLOR_BURST')
-for ($i = 0; $i -lt 128; $i++) {
-    Send "$($e)]4;1;?$b"
-    Check '4;1;rgb:dddd/eeee/ffff'
-}
-[Console]::Out.WriteLine('COLOR_FINAL')
-Next-Stage
-exit 23
-"#;
 
 #[test]
 fn windows_headless_color_replies_follow_the_vt_stream() {
@@ -88,22 +106,10 @@ fn windows_headless_color_replies_follow_the_vt_stream() {
                 ..TerminalPalette::default()
             };
             first.ansi[1] = color(0x11, 0x22, 0x33);
-            let initial = SCRIPT.replace("INITIAL", "1111/2222/3333");
-            let (mut pty, mut events) = start_powershell_with_palette(&initial, size, cell, first);
+            let (mut pty, mut events) = console_probe::start("colors", size, cell, first);
             let mut other = first;
             other.ansi[1] = color(0x44, 0x55, 0x66);
-            let (startup, _) = SCRIPT.split_once("Next-Stage\nSend (").unwrap();
-            let alternate = startup.replace("INITIAL", "4444/5555/6666")
-                + r#"
-Next-Stage
-for ($i = 0; $i -lt 512; $i++) {
-    Send "$($e)]4;1;?$b"
-    Check '4;1;rgb:4444/5555/6666'
-    if ($i -eq 0) { [Console]::Out.WriteLine('COLOR_STOP_DURING_QUERIES') }
-}
-Next-Stage
-"#;
-            let (other, _) = start_powershell_with_palette(&alternate, size, cell, other);
+            let (other, _) = console_probe::start("colors-other", size, cell, other);
 
             until("the first color replies and the forwarded title", || {
                 while let Ok(event) = events.try_recv() {

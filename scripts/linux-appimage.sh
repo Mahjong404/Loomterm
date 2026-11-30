@@ -13,7 +13,7 @@ install -m755 packaging/linux/AppRun "$appdir/AppRun"
 ln -s "usr/share/applications/$id.desktop" "$appdir/$id.desktop"
 ln -s "usr/share/icons/hicolor/scalable/apps/$id.svg" "$appdir/$id.svg"
 ln -s "$id.svg" "$appdir/.DirIcon"
-mkdir -p "$appdir/usr/lib" "$appdir/usr/share/doc/elyterminal/bundled-libraries"
+mkdir -p "$appdir/usr/lib" "$appdir/usr/share/doc/loomterm/bundled-libraries"
 
 if ! ldd "$binary" > "$work/ldd" 2>&1 || grep -q 'not found' "$work/ldd"; then
     cat "$work/ldd" >&2
@@ -54,7 +54,7 @@ do
         exit 1
     fi
     install -m644 "$library" "$appdir/usr/lib/$soname"
-    install -m644 "$copyright" "$appdir/usr/share/doc/elyterminal/bundled-libraries/$package.copyright"
+    install -m644 "$copyright" "$appdir/usr/share/doc/loomterm/bundled-libraries/$package.copyright"
     patchelf --set-rpath "\$ORIGIN" "$appdir/usr/lib/$soname"
 done
 
@@ -73,7 +73,7 @@ for library in "$appdir"/usr/lib/*.so.*; do
         esac
     done < "$work/needed"
 done
-patchelf --set-rpath "\$ORIGIN/../lib" "$appdir/usr/bin/elyterminal"
+patchelf --set-rpath "\$ORIGIN/../lib" "$appdir/usr/bin/loomterm"
 
 cache=$out/../linux-tools
 mkdir -p "$cache"
@@ -104,7 +104,7 @@ download runtime-20251108-x86_64 \
     https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 \
     2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 
-artifact=$out/ELYTerminal-$version-linux-$arch.AppImage
+artifact=$out/Loomterm-$version-linux-$arch.AppImage
 ARCH=$arch "$cache/appimagetool-1.9.1-x86_64.AppImage" --appimage-extract-and-run \
     --runtime-file "$cache/runtime-20251108-x86_64" "$appdir" "$artifact"
 chmod 755 "$artifact"

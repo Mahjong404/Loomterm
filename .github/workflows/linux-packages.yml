@@ -2,14 +2,29 @@ name: Linux packages
 
 on:
   pull_request:
-  push:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+    paths:
+      - '.github/workflows/linux-packages.yml'
+      - 'scripts/linux*'
+      - 'packaging/linux/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'build.rs'
+      - 'assets/icons/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: linux-packages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   packages:
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -38,60 +53,59 @@ jobs:
         run: scripts/linux-packages.sh
       - name: Lint packaging scripts
         run: |
-          docker run --rm -v "$PWD:/src:ro" -w /src elyterminal-release \
+          docker run --rm -v "$PWD:/src:ro" -w /src loomterm-release \
             sh -c 'shellcheck -x scripts/linux-*.sh packaging/linux/AppRun'
       - name: Lint the DEB
         run: |
-          docker run --rm -v "$PWD/target/release:/packages:ro" elyterminal-release \
-            lintian --fail-on error "/packages/elyterminal_${PACKAGE_VERSION}_amd64.deb"
+          docker run --rm -v "$PWD/target/release:/packages:ro" loomterm-release \
+            lintian --fail-on error "/packages/loomterm_${PACKAGE_VERSION}_amd64.deb"
       - name: Verify package checksums
         run: |
           cd target/release
-          sha256sum -c "ELYTerminal-$PACKAGE_VERSION-linux-x86_64.sha256"
+          sha256sum -c "Loomterm-$PACKAGE_VERSION-linux-x86_64.sha256"
       - name: Validate the AppImage without FUSE
         run: |
           docker run --rm \
             -v "$PWD/target/release:/packages:ro" \
             -v "$PWD/scripts/linux-package-test.sh:/test.sh:ro" \
-            elyterminal-release sh /test.sh "/packages/ELYTerminal-$PACKAGE_VERSION-linux-x86_64.AppImage"
+            loomterm-release sh /test.sh "/packages/Loomterm-$PACKAGE_VERSION-linux-x86_64.AppImage"
       - name: Install, reinstall and remove the DEB on its target systems
         run: |
           for image in ubuntu:22.04 ubuntu:24.04 debian:12; do
             docker run --rm \
               -v "$PWD/target/release:/packages:ro" \
               -v "$PWD/scripts/linux-package-test.sh:/test.sh:ro" \
-              "$image" sh /test.sh "/packages/elyterminal_${PACKAGE_VERSION}_amd64.deb"
+              "$image" sh /test.sh "/packages/loomterm_${PACKAGE_VERSION}_amd64.deb"
           done
       - name: Install, reinstall and remove the RPM on Fedora
         run: |
           docker run --rm \
             -v "$PWD/target/release:/packages:ro" \
             -v "$PWD/scripts/linux-package-test.sh:/test.sh:ro" \
-            fedora:43 sh /test.sh "/packages/elyterminal-$PACKAGE_VERSION-1.x86_64.rpm"
+            fedora:43 sh /test.sh "/packages/loomterm-$PACKAGE_VERSION-1.x86_64.rpm"
       - name: Run the installed DEB and AppImage GUI on Ubuntu 22.04
         run: |
           docker build --build-arg TEST_UID="$(id -u)" \
-            -f packaging/linux/Dockerfile.test -t elyterminal-gui-test packaging/linux
+            -f packaging/linux/Dockerfile.test -t loomterm-gui-test packaging/linux
           mkdir -p target/linux-validation
-          for package in "elyterminal_${PACKAGE_VERSION}_amd64.deb" "ELYTerminal-$PACKAGE_VERSION-linux-x86_64.AppImage"; do
+          for package in "loomterm_${PACKAGE_VERSION}_amd64.deb" "Loomterm-$PACKAGE_VERSION-linux-x86_64.AppImage"; do
             docker run --rm --init -e LINUX_GUI_TEST=1 -e LINUX_TEST_OUTPUT=/validation \
               -v "$PWD/target/release:/packages:ro" -v "$PWD/scripts:/tests:ro" \
               -v "$PWD/target/linux-validation:/validation" \
-              elyterminal-gui-test sh /tests/linux-package-test.sh "/packages/$package"
+              loomterm-gui-test sh /tests/linux-package-test.sh "/packages/$package"
           done
       - name: Keep the packages for review
-        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ELYTerminal-linux-x86_64
+          name: Loomterm-linux-x86_64
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
           path: |
-            target/release/ELYTerminal-${{ env.PACKAGE_VERSION }}-linux-x86_64.tar.gz
-            target/release/elyterminal_${{ env.PACKAGE_VERSION }}_amd64.deb
-            target/release/ELYTerminal-${{ env.PACKAGE_VERSION }}-linux-x86_64.AppImage
-            target/release/elyterminal-${{ env.PACKAGE_VERSION }}-1.x86_64.rpm
-            target/release/ELYTerminal-${{ env.PACKAGE_VERSION }}-linux-x86_64.sha256
+            target/release/Loomterm-${{ env.PACKAGE_VERSION }}-linux-x86_64.tar.gz
+            target/release/loomterm_${{ env.PACKAGE_VERSION }}_amd64.deb
+            target/release/Loomterm-${{ env.PACKAGE_VERSION }}-linux-x86_64.AppImage
+            target/release/loomterm-${{ env.PACKAGE_VERSION }}-1.x86_64.rpm
+            target/release/Loomterm-${{ env.PACKAGE_VERSION }}-linux-x86_64.sha256
             target/linux-validation/**/app.log
             target/linux-validation/**/window.png
