@@ -75,7 +75,8 @@ pub(super) fn isolated(test: &str, run: fn()) {
         WAIT_OBJECT_0,
         "lifecycle probe exceeded its deadline"
     );
-    assert!(child.wait().unwrap().success(), "lifecycle probe failed");
+    let status = child.wait().expect("collect lifecycle probe exit status");
+    assert!(status.success(), "lifecycle probe exited with {status}");
 }
 
 struct Probe {
@@ -272,7 +273,8 @@ fn early_stops(launch: &Launch, during_initialization: bool, runs: usize) {
         assert_eq!(
             pty.wait_for_shutdown(TIMEOUT),
             Some(ShutdownOutcome::Stopped),
-            "early stop {lap}/{runs}, initialization={during_initialization}"
+            "early stop {lap}/{runs}, initialization={during_initialization}, child PID {}",
+            pty.pid
         );
         let joined = started.elapsed();
         if let Some(child) = child {
@@ -309,7 +311,10 @@ fn early_stops(launch: &Launch, during_initialization: bool, runs: usize) {
 fn run_lifecycle() {
     use alacritty_terminal::grid::Dimensions;
 
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("warn,alacritty_terminal::tty::windows=trace"),
+    )
+    .init();
     let launch = cmd();
     let mut initializing = launch.clone();
     initializing.program.as_mut().unwrap().1[3] =
