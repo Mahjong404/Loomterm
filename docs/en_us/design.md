@@ -52,7 +52,9 @@ The `through_conpty` test uses a native console child to read device attributes,
 
 On Windows, `through_conpty::readiness::windows_headless_runtime_combines_shell_protocol_history_and_shutdown` loads production shell integration in PowerShell and reads protocol replies through a native probe attached to its console. It verifies launch parameters, the working directory, shell and agent state, size and palette updates, and Unicode history compaction, recovery, and repacking. A second Runtime verifies state isolation and explicit stop. The first verifies natural exit and final state. Both use controlled work processes in an isolated Job, covering both paused event consumption and a dropped receiver.
 
-The early shutdown fix and this combined regression must each pass its PR checks and land before User Daemon work. The independent compilation target, IPC event queue, image transport, and default-terminal activation remain part of their respective features.
+The native probe saves the input and output console modes, restores them after reading protocol replies, and attempts restoration on early return through its destructor. Windows CI runs this scenario as a native test.
+
+After the early shutdown fix and combined regression land, the independent Runtime build target precedes the User Daemon lifecycle. The IPC event queue, image transport, and default-terminal activation remain part of their respective features.
 
 ## Open implementation decisions
 

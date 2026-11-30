@@ -52,7 +52,9 @@
 
 Windows 的 `through_conpty::readiness::windows_headless_runtime_combines_shell_protocol_history_and_shutdown` 用真实 PowerShell 加载 Shell Integration，并通过附着到该控制台的原生探针回读协议回复。用例核对启动参数、目录、Shell 和 Agent 状态、尺寸及配色更新，以及 Unicode 历史压缩、读取与再次维护。第二个 Runtime 验证状态隔离及主动退出，首个 Runtime 验证自然退出和最终状态。两个 Runtime 使用独立 Job 中的受控工作进程，分别覆盖事件暂停消费和释放。
 
-进入 User Daemon 前，早停修复和此综合回归均需通过各自的 PR 验收并合入主线。独立编译目标、IPC 事件队列、图像传输和系统默认 Terminal 激活按对应 Feature 实施。
+原生探针保存输入和输出控制台模式，协议回读后显式恢复，异常返回时由析构路径补做恢复。正式 CI 通过 Windows 原生测试执行此用例。
+
+早停修复和综合回归合入后，依次建立 Runtime 的独立编译目标和 User Daemon 生命周期。IPC 事件队列、图像传输和系统默认 Terminal 激活按对应 Feature 实施。
 
 ## 当前待定设计
 
