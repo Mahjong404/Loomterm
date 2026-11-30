@@ -11,6 +11,9 @@ publish = false
 [lib]
 name = "elyterminal"
 
+[workspace]
+members = ["crates/runtime"]
+
 [dependencies]
 gpui-kit = { git = "https://github.com/longbridge/gpui-kit.git", rev = "c61937007769b0d09158b4c175368a392489e637", default-features = false, features = ["component", "assets"] }
 alacritty_terminal = { version = "=0.26.0", default-features = false }
@@ -28,6 +31,7 @@ gpui = { package = "gpui-pre", version = "=0.3.8", default-features = false }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.8", features = ["font-kit", "wayland", "x11"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
+loomterm-runtime = { path = "crates/runtime" }
 memchr = "2.8"
 polling = "3"
 serde = { version = "1", features = ["derive"] }

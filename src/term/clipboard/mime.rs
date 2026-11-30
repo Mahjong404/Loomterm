@@ -8,7 +8,7 @@ use std::{
 use gpui::{ClipboardEntry, ClipboardItem, ClipboardString, ExternalPaths, Image, ImageFormat};
 
 use super::Fail;
-use crate::term::tap::folder::file_uri;
+use crate::term::file_uri;
 
 pub(in crate::term) const TEXT: &str = "text/plain";
 pub(in crate::term) const FILES: &str = "text/uri-list";

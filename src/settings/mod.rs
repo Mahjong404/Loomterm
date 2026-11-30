@@ -470,7 +470,7 @@ fn within<T: PartialOrd + std::fmt::Display>(
     Ok(())
 }
 
-mod program;
+use loomterm_runtime::term::program;
 
 #[cfg(test)]
 use program::{find, program};

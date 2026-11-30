@@ -5,8 +5,6 @@ mod click;
 mod clipboard;
 mod control;
 mod drop;
-#[cfg(windows)]
-pub(crate) mod env;
 mod find;
 mod fonts;
 pub mod frame;
@@ -18,45 +16,32 @@ pub mod keys;
 mod links;
 #[cfg(target_os = "macos")]
 pub mod mac;
-mod marks;
-pub mod mouse;
-mod notify;
 mod paint;
-mod palette;
 mod pointer;
-#[cfg(windows)]
-mod procs;
 mod prompts;
-mod pty;
 mod reports;
 mod scrollbar;
-pub mod shell;
 pub mod ssh;
-mod status;
-mod tap;
-mod titles;
-#[cfg(unix)]
-mod unix;
 mod view;
 mod wheel;
 #[cfg(windows)]
 mod win32;
 pub mod zoom;
 
-pub use drop::Quote;
 pub use fonts::{ICONS, MONO, load_font};
-pub use palette::TerminalPalette;
-#[cfg(all(windows, test))]
-pub(crate) use pty::beside_test;
-pub use pty::{
-    ConfigUpdate, Events, Launch, Listener, Metadata, MetadataChange, Pty, PtyEvent, RuntimeConfig,
-    Shell, ShutdownOutcome, fit, spawn,
+#[cfg(unix)]
+pub(crate) use loomterm_runtime::term::unix;
+pub use loomterm_runtime::term::{
+    ConfigUpdate, Events, Kind, Launch, Listener, Metadata, MetadataChange, Pty, PtyEvent, Quote,
+    Record, Records, RuntimeConfig, Shell, ShutdownOutcome, State, TerminalPalette, fit, mouse,
+    shell, spawn,
 };
 #[cfg(windows)]
-pub use pty::{Raw, adopt};
-pub(crate) use pty::{stop_all, wait_all};
-pub use status::{Kind, Record, Records, State};
-pub(crate) use tap::folder::file_uri;
+pub use loomterm_runtime::term::{Raw, adopt};
+#[cfg(windows)]
+pub(crate) use loomterm_runtime::term::{env, procs};
+pub(crate) use loomterm_runtime::term::{file_uri, pty::stop_all};
+pub(crate) use loomterm_runtime::term::{marks, notify, palette, pty, status};
 pub use view::{BLINK, TerminalEvent, TerminalView};
 #[cfg(windows)]
 pub use wheel::keep as keep_wheel;
