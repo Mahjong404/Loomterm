@@ -188,7 +188,14 @@ pub(super) fn cmd() -> Launch {
 }
 
 fn start(launch: &Launch) -> (Pty, Events, OwnedHandle, OwnedHandle) {
-    let (pty, events) = spawn(launch, (80, 24), (8, 16), RuntimeConfig::default()).unwrap();
+    let (pty, events) = spawn(
+        launch,
+        (80, 24),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .unwrap();
     let child = process_handle(pty.pid);
     let server = latest_console().expect("one OpenConsole belongs to this test process");
     (pty, events, child, server)
@@ -236,8 +243,14 @@ fn early_stops(launch: &Launch, during_initialization: bool, runs: usize) {
     let mut timings = Vec::new();
     for lap in 1..=runs {
         let started = Instant::now();
-        let (pty, events) = spawn(launch, (80, 24), (8, 16), RuntimeConfig::default())
-            .expect("start early-stop probe");
+        let (pty, events) = spawn(
+            launch,
+            (80, 24),
+            (8, 16),
+            RuntimeConfig::default(),
+            crate::term::TerminalPalette::default(),
+        )
+        .expect("start early-stop probe");
         let launched = started.elapsed();
         let initializing = during_initialization.then(|| {
             until("shell blocked in initialization", || {
@@ -418,7 +431,16 @@ fn run_lifecycle() {
     let before = counts();
     eprintln!("Runtime lifecycle: failed starts");
     for _ in 0..5 {
-        assert!(spawn(&bad, (80, 24), (8, 16), RuntimeConfig::default()).is_err());
+        assert!(
+            spawn(
+                &bad,
+                (80, 24),
+                (8, 16),
+                RuntimeConfig::default(),
+                crate::term::TerminalPalette::default()
+            )
+            .is_err()
+        );
     }
     assert!(counts().0 <= before.0 + 2, "failed starts retained handles");
     eprintln!("Runtime lifecycle: stop during startup");
@@ -439,7 +461,14 @@ fn run_lifecycle() {
     eprintln!("Runtime lifecycle: 50 starts and stops");
     for lap in 1..=50 {
         let started = Instant::now();
-        let (pty, events) = spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).unwrap();
+        let (pty, events) = spawn(
+            &launch,
+            (80, 24),
+            (8, 16),
+            RuntimeConfig::default(),
+            crate::term::TerminalPalette::default(),
+        )
+        .unwrap();
         start_us.push(started.elapsed().as_micros());
         let child = process_handle(pty.pid);
         drop(events);

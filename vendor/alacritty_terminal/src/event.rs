@@ -34,7 +34,7 @@ pub enum Event {
     ///
     /// The attached function is a formatter which will correctly transform the RGB color into the
     /// expected escape sequence format.
-    ColorRequest(usize, Arc<dyn Fn(Rgb) -> String + Sync + Send + 'static>),
+    ColorRequest(usize, ColorReply),
 
     /// Write some text to the PTY.
     PtyWrite(String),
@@ -99,9 +99,16 @@ pub trait OnResize {
     fn on_resize(&mut self, window_size: WindowSize);
 }
 
+pub type ColorReply = Arc<dyn Fn(Rgb) -> String + Sync + Send + 'static>;
+
 /// Event Loop for notifying the renderer about terminal events.
 pub trait EventListener {
     fn send_event(&self, _event: Event) {}
+
+    /// The override is captured while parsing the query, before later VT sequences change it.
+    fn color_request(&self, index: usize, _override_color: Option<Rgb>, reply: ColorReply) {
+        self.send_event(Event::ColorRequest(index, reply));
+    }
 }
 
 /// Null sink for events.

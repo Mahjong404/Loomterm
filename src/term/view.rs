@@ -23,7 +23,7 @@ use gpui::{
 };
 
 use super::{
-    clipboard,
+    TerminalPalette, clipboard,
     find::Finder,
     fonts::look,
     frame::frame,
@@ -118,6 +118,7 @@ pub struct TerminalView {
     _herdr: Task<()>,
     _focus: [Subscription; 3],
     _settings: Subscription,
+    _palette: Subscription,
     _zoom: Subscription,
 }
 
@@ -188,6 +189,12 @@ impl TerminalView {
                     }
                 }
                 cx.notify();
+            }),
+            _palette: cx.observe_global::<TerminalPalette>(|view, cx| {
+                if view.pty.update_palette(*cx.global::<TerminalPalette>()) == ConfigUpdate::Applied
+                {
+                    cx.notify();
+                }
             }),
             _zoom: cx.observe_global::<zoom::Enlarged>(|_, cx| cx.notify()),
         }

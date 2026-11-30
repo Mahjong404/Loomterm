@@ -22,8 +22,14 @@ fn launched(program: &str, args: &[&str]) -> Pty {
             Quote::Posix
         },
     };
-    let (pty, _events) =
-        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("the shell starts");
+    let (pty, _events) = spawn(
+        &launch,
+        (80, 24),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .expect("the shell starts");
     pty
 }
 
@@ -118,8 +124,14 @@ fn login() -> (Pty, std::path::PathBuf) {
         reports: false,
         quote: Quote::Posix,
     };
-    let (pty, _events) =
-        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("login starts");
+    let (pty, _events) = spawn(
+        &launch,
+        (80, 24),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .expect("login starts");
     thread::sleep(Duration::from_secs(2));
     (pty, dotdir)
 }

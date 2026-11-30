@@ -37,8 +37,14 @@ fn run(script: &str, size: (usize, usize)) -> Ran {
         reports: false,
         quote: Quote::Posix,
     };
-    let (pty, mut events) =
-        spawn(&launch, size, (8, 16), RuntimeConfig::default()).expect("sh starts");
+    let (pty, mut events) = spawn(
+        &launch,
+        size,
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .expect("sh starts");
     let (folders, marks, statuses, asks, said, success) = futures::executor::block_on(async {
         let (mut folders, mut marks, mut statuses, mut asks, mut said, mut success) = (
             Vec::new(),
@@ -290,8 +296,14 @@ fn the_foreground_is_the_program_s_own_group() {
         reports: false,
         quote: Quote::Posix,
     };
-    let (pty, _events) =
-        spawn(&launch, (20, 4), (8, 16), RuntimeConfig::default()).expect("sh starts");
+    let (pty, _events) = spawn(
+        &launch,
+        (20, 4),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .expect("sh starts");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while pty.foreground().ok().flatten() != Some(pty.pid as i32) {
         assert!(
@@ -320,8 +332,14 @@ fn close_after_ready(script: &str, reaped: &str) {
         reports: false,
         quote: Quote::Posix,
     };
-    let (pty, mut events) =
-        spawn(&launch, (20, 4), (8, 16), RuntimeConfig::default()).expect("sh starts");
+    let (pty, mut events) = spawn(
+        &launch,
+        (20, 4),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .expect("sh starts");
     futures::executor::block_on(async {
         while let Some(event) = events.next().await {
             let term = pty.term.lock();
@@ -367,9 +385,15 @@ fn a_missing_folder_stops_the_start() {
         reports: false,
         quote: Quote::Posix,
     };
-    let error = spawn(&launch, (20, 4), (8, 16), RuntimeConfig::default())
-        .err()
-        .expect("a missing folder is an error");
+    let error = spawn(
+        &launch,
+        (20, 4),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .err()
+    .expect("a missing folder is an error");
     assert!(error.to_string().contains("/nonexistent/ely"));
 }
 
@@ -386,7 +410,13 @@ fn a_folder_that_cannot_be_entered_stops_the_start() {
         reports: false,
         quote: Quote::Posix,
     };
-    let started = spawn(&launch, (20, 4), (8, 16), RuntimeConfig::default());
+    let started = spawn(
+        &launch,
+        (20, 4),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    );
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).expect("700");
     std::fs::remove_dir(&folder).expect("the temp folder goes");
     let error = started.err().expect("a folder it cannot enter is an error");
@@ -405,8 +435,14 @@ fn sizes_hold_at_least_two_by_one_and_cap_at_the_kernel() {
 
 /// Whether `launch`'s program ended well, once its pty closes.
 fn ended_well(launch: &Launch) -> Option<bool> {
-    let (_pty, mut events) =
-        spawn(launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("it starts");
+    let (_pty, mut events) = spawn(
+        launch,
+        (80, 24),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .expect("it starts");
     futures::executor::block_on(async {
         let mut ended = None;
         while let Some(event) = events.next().await {

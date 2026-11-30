@@ -172,6 +172,7 @@ pub fn open(
         (80, 24),
         (8, 16),
         SettingsStore::get(cx).runtime_config(),
+        themes::runtime_palette(cx),
     )?;
     open_started((pty, events, launch), program, cx)
 }
@@ -180,7 +181,11 @@ pub fn open(
 #[cfg(windows)]
 pub fn adopt(handoff: crate::defterm::Handoff, cx: &mut App) -> anyhow::Result<()> {
     let title = handoff.title.clone();
-    let started = crate::term::adopt(handoff, SettingsStore::get(cx).runtime_config())?;
+    let started = crate::term::adopt(
+        handoff,
+        SettingsStore::get(cx).runtime_config(),
+        themes::runtime_palette(cx),
+    )?;
     let main = cx
         .windows()
         .into_iter()

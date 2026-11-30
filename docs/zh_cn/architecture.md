@@ -126,7 +126,7 @@ Tab、Group、Pane 和 Terminal 使用独立于 GPUI EntityId 和 OS PID 的业�
 | Clipboard、系统通知 | Client 提供 OS 交互，Daemon 负责终端协议语义 | 无 Client 的处理策略需明确；不得绕过用户授权 |
 | 持久化 | 按配置／Domain 所有权明确单写者 | 避免两个进程覆盖同一配置或状态 |
 
-Daemon 负责无 GUI 时继续处理 PTY I/O、VT 解析、Shell/Agent 状态、进程退出及必要的终端查询。ELYTerminal 当前 GUI 处理的颜色、文本区域尺寸、PTY 回写等事件需要移入合适的 Runtime 边界；Clipboard 等依赖桌面交互的事件需要明确转发、拒绝或超时策略。无 GUI 不得导致协议永久挂起。
+Daemon 中的 Runtime 负责无 GUI 时的 PTY I/O、VT 解析、Shell/Agent 状态、进程退出、颜色与尺寸查询及其他基础回写。Clipboard 等依赖桌面交互的请求需有明确的转发、拒绝或超时策略。
 
 ## 6. Terminal Runtime 与渲染分离
 
@@ -136,7 +136,9 @@ Daemon 负责无 GUI 时继续处理 PTY I/O、VT 解析、Shell/Agent 状态、
 
 `RuntimeConfig` 只包含回滚行数及默认光标形状和闪烁状态。GUI 的 SettingsStore 负责应用配置及持久化，调用边界按值转换这三个字段。创建和实时更新均可脱离 GPUI 使用。更新与解析、Resize 共用 Term 锁，并在停止边界内提交。运行中的终端保留程序设置的光标、Kitty Keyboard Flags 和标题。相同配置直接返回，无关 GUI 设置只刷新视图。
 
-当前 Loomterm 的 `Pty` Listener 通过同一个 EventLoop 输入通道回复 `PtyWrite` 和 `TextAreaSizeRequest`。启动尺寸来自 PTY 的拟合结果。Resize 在 Term 锁内发布网格和像素尺寸并排队平台调整，随后解析的查询使用这一尺寸。颜色查询、桌面交互和绘制仍由 `TerminalView` 适配。
+当前 Loomterm 的 `Pty` Listener 通过同一个 EventLoop 输入通道处理基础回写、尺寸及颜色查询。启动尺寸来自 PTY 的拟合结果。Resize 在 Term 锁内发布网格和像素尺寸并排队平台调整，随后解析的查询使用这一尺寸。
+
+Spawn 与 Adopt 接收显式的 `TerminalPalette`，其中包含 16 个 ANSI 默认 RGB 和前景、背景、光标颜色。Client 在启动前解析实际主题，将变化后的颜色发布给活动和隐藏 Terminal。Headless 调用方提供自己的快照。Alacritty 在解析每个查询时读取当时的 OSC 覆盖，Listener 用默认快照补足颜色并直接回写。Palette 更新与解析、Resize 共享 Term 锁，在 Worker 的停止边界内提交。重置后查询使用届时有效的默认值。Xterm 扩展色规则与 Renderer 共用，透明度、选区、Dim 和桌面交互由 Client 处理。
 
 Runtime 在 `Tapped` 识别完整序列时按字节流顺序更新 Metadata，并通过同一个输入通道回复 OSC 7501 查询。通过 `Pty::with_metadata` 可读标题、启动目录、Shell 报告的目录与远程主机、报告次数、提示与输入状态、命令开始时间、退出码和耗时以及聚合后的 Agent Records。显式用户与 Control CLI 输入确认已完成状态，自动协议回写保持原状态。Worker 结束后仍可读取最后解析的状态。Shell 命令退出码与根进程的 `ShutdownOutcome` 属于各自的生命周期。
 

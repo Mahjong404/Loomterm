@@ -26,6 +26,8 @@ GUI and automation caller exit are connection lifecycle events. The Daemon owns 
 
 Handling core writes and pixel-size replies in the Runtime Listener keeps them available while the View event pump is paused or absent. Startup and resize use the same fitted dimensions. The Listener runs during parsing and reads a size snapshot updated by resize, avoiding a second acquisition of the Term lock. The existing EventLoop input channel preserves reply order without another thread. [Runtime and rendering](architecture.md#6-runtime-and-rendering)
 
+Color queries also receive replies during parsing. Alacritty passes the OSC override visible to each query to the Runtime Listener, so sets, queries, and resets take effect in stream order within a single output batch. The Listener uses the RGB snapshot when there is no override. Palette updates share the Term lock with parsing, and replies reuse the existing input channel. Alacritty's default callback still emits the existing color request event for other consumers. [Runtime and rendering](architecture.md#6-runtime-and-rendering)
+
 ### Release the PTY on the Worker before publishing completion
 
 The pinned Alacritty EventLoop returns ownership of the raw PTY. Use the existing I/O Worker to drop the returned EventLoop and parser state before signalling completion and making a join available. Pane and window closure stay free of native blocking waits, with no extra cleanup thread per Terminal. Apply Windows startup handle and pipe fixes to the pinned fork source while retaining its terminal protocol and Handoff path. [Runtime and rendering](architecture.md#6-runtime-and-rendering) · [Upstream provenance](upstream.md)

@@ -4,6 +4,7 @@ use alacritty_terminal::{
 };
 use gpui::{Hsla, Rgba};
 
+use super::palette::extended;
 use crate::themes::TerminalTheme;
 
 /// The colors a terminal paints with: its theme, under any a program set by OSC 4, 10, 11 or 12.
@@ -66,42 +67,10 @@ impl Ink {
         if let Some(spec) = set[index] {
             return hsla(spec);
         }
-        match index {
-            0..16 => self.ansi[index],
-            16..232 => {
-                let step = |level: usize| if level == 0 { 0 } else { 55 + 40 * level as u8 };
-                let cube = index - 16;
-                hsla(Rgb {
-                    r: step(cube / 36),
-                    g: step(cube / 6 % 6),
-                    b: step(cube % 6),
-                })
-            }
-            _ => {
-                let gray = 8 + 10 * (index - 232) as u8;
-                hsla(Rgb {
-                    r: gray,
-                    g: gray,
-                    b: gray,
-                })
-            }
-        }
-    }
-
-    /// Color `index` as an answer to a program's query: 0–255, then 256 text, 257 ground, 258 cursor.
-    pub fn query(&self, index: usize, set: &Colors) -> Rgb {
-        let color = match index {
-            256 => self.fg,
-            257 => self.bg,
-            258 => self.cursor,
-            index => self.indexed(index.min(255), set),
-        };
-        let rgba = color.to_rgb();
-        let byte = |channel: f32| (channel * 255.0).round() as u8;
-        Rgb {
-            r: byte(rgba.r),
-            g: byte(rgba.g),
-            b: byte(rgba.b),
+        if let Some(color) = self.ansi.get(index) {
+            *color
+        } else {
+            hsla(extended(index))
         }
     }
 }
@@ -131,12 +100,11 @@ mod tests {
 
     #[test]
     fn indexed_colors_follow_the_xterm_cube_and_ramp() {
-        let set = Colors::default();
-        let ink = ink(&set);
-        assert_eq!(ink.query(196, &set), Rgb { r: 255, g: 0, b: 0 });
-        assert_eq!(ink.query(16, &set), Rgb { r: 0, g: 0, b: 0 });
+        let palette = themes::find("catppuccin-mocha").unwrap().runtime_palette();
+        assert_eq!(palette.color(196), Rgb { r: 255, g: 0, b: 0 });
+        assert_eq!(palette.color(16), Rgb { r: 0, g: 0, b: 0 });
         assert_eq!(
-            ink.query(244, &set),
+            palette.color(244),
             Rgb {
                 r: 128,
                 g: 128,
@@ -144,7 +112,7 @@ mod tests {
             }
         );
         assert_eq!(
-            ink.query(1, &set),
+            palette.color(1),
             Rgb {
                 r: 0xf3,
                 g: 0x8b,
@@ -153,13 +121,41 @@ mod tests {
             "the theme's red"
         );
         assert_eq!(
-            ink.query(257, &set),
+            palette.color(257),
             Rgb {
                 r: 0x1e,
                 g: 0x1e,
                 b: 0x2e
             }
         );
+    }
+
+    #[test]
+    fn rendering_and_query_share_indexed_and_named_colors() {
+        let mut set = Colors::default();
+        for theme in themes::all() {
+            let palette = theme.runtime_palette();
+            for with_overrides in [false, true] {
+                for index in [1, 16, 244, 256, 257, 258] {
+                    set[index] = with_overrides.then_some(Rgb { r: 1, g: 2, b: 3 });
+                }
+                let ink = Ink::new(theme, &set);
+                for index in 0..=258 {
+                    let rendered = match index {
+                        256 => ink.fg,
+                        257 => ink.bg,
+                        258 => ink.cursor,
+                        index => ink.resolve(Color::Indexed(index as u8), &set),
+                    };
+                    assert_eq!(
+                        themes::rgb(rendered),
+                        set[index].unwrap_or_else(|| palette.color(index)),
+                        "{} color {index}",
+                        theme.id
+                    );
+                }
+            }
+        }
     }
 
     #[test]

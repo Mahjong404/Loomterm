@@ -60,7 +60,14 @@ exit 19
         ("LOOMTERM_TEST_VALUE".into(), "old".into()),
         ("loomterm_test_value".into(), "effective".into()),
     ];
-    let (pty, _) = spawn(&launch, (71, 17), (7, 13), RuntimeConfig::default()).unwrap();
+    let (pty, _) = spawn(
+        &launch,
+        (71, 17),
+        (7, 13),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .unwrap();
     let Some(ShutdownOutcome::Exited(Some(status))) = pty.wait_for_shutdown(DEADLINE) else {
         panic!("explicit headless program did not exit");
     };
@@ -82,7 +89,14 @@ fn integrated_shell(powershell: &std::path::Path, data: &std::path::Path) {
     .unwrap();
     assert!(launch.reports);
     assert_eq!(launch.quote, Quote::PowerShell);
-    let (pty, mut events) = spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).unwrap();
+    let (pty, mut events) = spawn(
+        &launch,
+        (80, 24),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .unwrap();
     let expected = data.canonicalize().unwrap();
     until("PowerShell integration folder report", || {
         let mut found = false;
@@ -121,8 +135,15 @@ fn update_running_terminals() {
             blinking: true,
         },
     };
-    let (mut first, _) = spawn(&cmd(), (79, 8), (8, 16), settings).unwrap();
-    let (second, _) = spawn(&cmd(), (80, 8), (8, 16), other).unwrap();
+    let (mut first, _) = spawn(
+        &cmd(),
+        (79, 8),
+        (8, 16),
+        settings,
+        TerminalPalette::default(),
+    )
+    .unwrap();
+    let (second, _) = spawn(&cmd(), (80, 8), (8, 16), other, TerminalPalette::default()).unwrap();
     for pty in [&first, &second] {
         until("cmd ready for configuration", || {
             grid_contains(pty, "RUNTIME_READY")

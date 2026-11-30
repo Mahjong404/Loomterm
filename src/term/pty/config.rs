@@ -4,6 +4,7 @@ use alacritty_terminal::{
 };
 
 use super::Pty;
+use crate::term::TerminalPalette;
 
 /// Terminal defaults a caller can supply at launch and change while it runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +44,22 @@ pub enum ConfigUpdate {
 }
 
 impl Pty {
+    /// Changes the query defaults between parsing turns, without touching OSC overrides.
+    pub fn update_palette(&self, palette: TerminalPalette) -> ConfigUpdate {
+        let _term = self.term.lock();
+        self.worker
+            .while_running(|_| {
+                let mut current = self.palette.lock().expect("pty: palette");
+                if *current == palette {
+                    ConfigUpdate::Unchanged
+                } else {
+                    *current = palette;
+                    ConfigUpdate::Applied
+                }
+            })
+            .unwrap_or(ConfigUpdate::Stopping)
+    }
+
     /// Applies defaults in the same Term lock order as parsing and resize.
     pub fn update_config(&self, config: RuntimeConfig) -> ConfigUpdate {
         let mut term = self.term.lock();

@@ -234,8 +234,14 @@ fn git_bash_s_sh_reports_its_folder_as_windows_names_it() {
     let launch = launch(sh.to_str().expect("text"), &[], start.clone(), &dir).expect("a launch");
     let args = launch.program.as_ref().map(|(_, args)| args.clone());
     assert_eq!(args.expect("arguments")[0], "--rcfile");
-    let (pty, mut events) =
-        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("Git Bash starts");
+    let (pty, mut events) = spawn(
+        &launch,
+        (80, 24),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .expect("Git Bash starts");
     let first = next_folder(&mut events);
     pty.write(&b"cd 'in ner'\r"[..]);
     let second = next_folder(&mut events);
@@ -269,8 +275,14 @@ fn msys2_fish_loads_its_script_and_reports_its_folder_as_windows_names_it() {
     std::fs::create_dir_all(start.join("in ner")).expect("the folders");
     install(&dir).expect("the scripts");
     let launch = launch(&fish, &[], start.clone(), &dir).expect("a launch");
-    let (pty, mut events) =
-        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("fish starts");
+    let (pty, mut events) = spawn(
+        &launch,
+        (80, 24),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .expect("fish starts");
     let first = next_folder(&mut events);
     pty.write(&b"cd 'in ner'\r"[..]);
     let second = next_folder(&mut events);
@@ -328,8 +340,14 @@ fn cmd_marks_its_prompts_and_reports_its_folder() {
     install(&dir).expect("the scripts");
     let launch = launch("cmd", &[], start.clone(), &dir).expect("a launch");
     assert!(launch.reports);
-    let (pty, mut events) =
-        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("cmd starts");
+    let (pty, mut events) = spawn(
+        &launch,
+        (80, 24),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .expect("cmd starts");
     let first = next_folder(&mut events);
     // A name like a percent escape stays as it stands.
     let odd = start.join("rel%20one");
@@ -367,8 +385,14 @@ fn a_bare_cmd_typed_in_powershell_marks_its_prompts() {
     // A user's prompt cmd would run, parsed as a command.
     let hostile = super::cmd::prompt(Some("$P & echo INJECTED & rem $G"), false);
     launch.env.push(("ELY_CMD_PROMPT".into(), hostile));
-    let (pty, mut events) =
-        spawn(&launch, (80, 24), (8, 16), RuntimeConfig::default()).expect("PowerShell starts");
+    let (pty, mut events) = spawn(
+        &launch,
+        (80, 24),
+        (8, 16),
+        RuntimeConfig::default(),
+        crate::term::TerminalPalette::default(),
+    )
+    .expect("PowerShell starts");
     let shell = next_folder(&mut events);
     pty.write(&b"cmd\r"[..]);
     let (cmd, entered) = until_folder(&mut events);

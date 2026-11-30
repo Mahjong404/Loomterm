@@ -12,7 +12,11 @@ use gpui::{App, Global, Hsla, Rgba, SharedString, WindowAppearance};
 pub use chrome::{apply, palette};
 pub use custom::{CustomTheme, PREFIX, SLOTS, forget, wear};
 
-use crate::settings::Settings;
+use crate::{
+    settings::{Settings, SettingsStore},
+    term::TerminalPalette,
+};
+use alacritty_terminal::vte::ansi::Rgb;
 
 /// What a terminal paints with. Ely's own themes keep Ely's palette for the chrome.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +37,31 @@ pub struct TerminalTheme {
 impl TerminalTheme {
     pub fn is_dark(&self) -> bool {
         self.background.l < 0.5
+    }
+
+    pub(crate) fn runtime_palette(&self) -> TerminalPalette {
+        TerminalPalette {
+            ansi: self.ansi.map(rgb),
+            foreground: rgb(self.foreground),
+            background: rgb(self.background),
+            cursor: rgb(self.cursor),
+        }
+    }
+}
+
+impl Global for TerminalPalette {}
+
+pub(crate) fn runtime_palette(cx: &App) -> TerminalPalette {
+    active(SettingsStore::get(cx), cx.window_appearance(), cx).runtime_palette()
+}
+
+pub(crate) fn rgb(color: Hsla) -> Rgb {
+    let rgba = color.to_rgb();
+    let byte = |channel: f32| (channel * 255.0).round() as u8;
+    Rgb {
+        r: byte(rgba.r),
+        g: byte(rgba.g),
+        b: byte(rgba.b),
     }
 }
 

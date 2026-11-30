@@ -16,6 +16,7 @@ use alacritty_terminal::{
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 
 use super::{
+    TerminalPalette,
     clipboard::Packet,
     drop::Quote,
     graphics::{Graphics, Shared},
@@ -87,6 +88,7 @@ pub struct Pty {
     pub graphics: Arc<Mutex<Shared>>,
     worker: Arc<Worker>,
     reply_size: Arc<Mutex<WindowSize>>,
+    palette: Arc<Mutex<TerminalPalette>>,
     metadata: Arc<Mutex<Metadata>>,
     #[cfg(unix)]
     master: Arc<Mutex<Option<std::fs::File>>>,
@@ -120,6 +122,7 @@ pub fn spawn(
     (columns, lines): (usize, usize),
     cell: (u16, u16),
     config: RuntimeConfig,
+    palette: TerminalPalette,
 ) -> anyhow::Result<(Pty, Events)> {
     // Windows reads the registry afresh, so a folder added since this process opened still reaches a session.
     #[cfg(windows)]
@@ -164,10 +167,10 @@ pub fn spawn(
     let (mut pty, events) = run(
         raw,
         pid,
-        launch.quote,
+        launch,
         size,
         config,
-        launch.cwd.clone(),
+        palette,
         #[cfg(windows)]
         None,
     )?;
@@ -183,6 +186,7 @@ pub fn spawn(
 pub fn adopt(
     handoff: crate::defterm::Handoff,
     config: RuntimeConfig,
+    palette: TerminalPalette,
 ) -> anyhow::Result<(Pty, Events, Launch)> {
     let crate::defterm::Handoff {
         pty: raw,
@@ -209,10 +213,10 @@ pub fn adopt(
     let (pty, events) = run(
         raw,
         pid,
-        launch.quote,
+        &launch,
         fit(80, 24, (8, 16)),
         config,
-        launch.cwd.clone(),
+        palette,
         Some(launcher),
     )?;
     Ok((pty, events, launch))
@@ -222,10 +226,10 @@ pub fn adopt(
 fn run(
     raw: Raw,
     pid: u32,
-    quote: Quote,
+    launch: &Launch,
     size: WindowSize,
     config: RuntimeConfig,
-    cwd: PathBuf,
+    palette: TerminalPalette,
     #[cfg(windows)] launcher: Option<std::os::windows::io::OwnedHandle>,
 ) -> anyhow::Result<(Pty, Events)> {
     #[cfg(unix)]
@@ -238,11 +242,13 @@ fn run(
     let launcher_ref = launcher.as_ref().map(Arc::downgrade);
     let (sender, events) = unbounded();
     let reply_size = Arc::new(Mutex::new(size));
+    let palette = Arc::new(Mutex::new(palette));
     let worker = Arc::new(Worker::default());
-    let metadata = Arc::new(Mutex::new(Metadata::new(cwd)));
+    let metadata = Arc::new(Mutex::new(Metadata::new(launch.cwd.clone())));
     let listener = Listener {
         sender: sender.clone(),
         reply_size: reply_size.clone(),
+        palette: palette.clone(),
         worker: Arc::downgrade(&worker),
         pid,
     };
@@ -280,10 +286,11 @@ fn run(
         Pty {
             term,
             pid,
-            quote,
+            quote: launch.quote,
             graphics: shared,
             worker,
             reply_size,
+            palette,
             metadata,
             #[cfg(unix)]
             master,

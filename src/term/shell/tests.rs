@@ -89,8 +89,14 @@ impl Run {
         let mut launch = launch(shell, &[], start.clone(), &dir).expect("a launch");
         launch.env.push(("HOME".into(), home.display().to_string()));
         launch.env.extend(env);
-        let (pty, events) =
-            spawn(&launch, (100, 30), (8, 16), RuntimeConfig::default()).expect("the shell starts");
+        let (pty, events) = spawn(
+            &launch,
+            (100, 30),
+            (8, 16),
+            RuntimeConfig::default(),
+            crate::term::TerminalPalette::default(),
+        )
+        .expect("the shell starts");
         Self {
             shell: shell.into(),
             pty,

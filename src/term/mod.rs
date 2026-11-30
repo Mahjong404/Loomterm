@@ -22,6 +22,7 @@ mod marks;
 pub mod mouse;
 mod notify;
 mod paint;
+mod palette;
 mod pointer;
 #[cfg(windows)]
 mod procs;
@@ -44,6 +45,7 @@ pub mod zoom;
 
 pub use drop::Quote;
 pub use fonts::{ICONS, MONO, load_font};
+pub use palette::TerminalPalette;
 #[cfg(all(windows, test))]
 pub(crate) use pty::beside_test;
 pub use pty::{

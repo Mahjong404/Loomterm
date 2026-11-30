@@ -1932,15 +1932,16 @@ impl<T: EventListener> Handler for Term<T> {
         trace!("Requested write of escape sequence for color code {prefix}: color[{index}]");
 
         let terminator = terminator.to_owned();
-        self.event_proxy.send_event(Event::ColorRequest(
+        self.event_proxy.color_request(
             index,
+            self.colors[index],
             Arc::new(move |color| {
                 format!(
                     "\x1b]{};rgb:{1:02x}{1:02x}/{2:02x}{2:02x}/{3:02x}{3:02x}{4}",
                     prefix, color.r, color.g, color.b, terminator
                 )
             }),
-        ));
+        );
     }
 
     /// Reset the indexed color to original value.

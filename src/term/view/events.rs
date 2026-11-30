@@ -110,6 +110,7 @@ impl TerminalView {
             | Event::ResetTitle
             | Event::ChildExit(_)
             | Event::TextAreaSizeRequest(_)
+            | Event::ColorRequest(..)
             | Event::PtyWrite(_) => {}
             Event::Bell => {
                 log::debug!("terminal {}: a bell, kept silent", self.pty.pid);
@@ -123,13 +124,6 @@ impl TerminalView {
                 "terminal {}: a clipboard read arrived though OSC 52 reads are off",
                 self.pty.pid
             ),
-            Event::ColorRequest(index, reply) => {
-                let theme = themes::active(SettingsStore::get(cx), cx.window_appearance(), cx);
-                let term = self.pty.term.lock();
-                let rgb = Ink::new(&theme, term.colors()).query(index, term.colors());
-                drop(term);
-                self.pty.write(reply(rgb).into_bytes());
-            }
             Event::Exit => log::debug!("terminal {}: the grid closed", self.pty.pid),
         }
     }

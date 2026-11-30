@@ -154,6 +154,7 @@ impl Workspace {
             (80, 24),
             (8, 16),
             SettingsStore::get(cx).runtime_config(),
+            crate::themes::runtime_palette(cx),
         )?;
         Ok((pty, events, launch))
     }

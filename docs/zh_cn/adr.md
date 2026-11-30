@@ -26,6 +26,8 @@ GUI 或自动化调用者的退出属于连接生命周期。Daemon 持有唯一
 
 将基础回写与像素尺寸回复放在 Runtime Listener，可在 View 事件泵暂停或缺席时继续应答。启动和 Resize 使用同一个拟合后的尺寸。Listener 在解析期间调用，使用随 Resize 更新的尺寸快照，避免重复获取 Term 锁。复用 EventLoop 写入通道保留回复顺序，无需新增线程。[Runtime 与渲染](architecture.md#6-terminal-runtime-与渲染分离)
 
+颜色查询也在解析时回复。Alacritty 将该条查询看到的 OSC 覆盖传给 Runtime Listener，使同一批输出内的 Set、Query 和 Reset 各自按序生效。Listener 仅在没有覆盖时使用 RGB 默认快照。默认值更新与解析共用 Term 锁，回复复用原输入通道。Alacritty 的默认回调仍向其他使用方发送原有颜色请求事件。[Runtime 与渲染](architecture.md#6-terminal-runtime-与渲染分离)
+
 ### Worker 在报告完成前释放 PTY
 
 固定 Alacritty 的 EventLoop 返回值还包含原始 PTY。由原有 I/O Worker 在退出后先析构返回的 EventLoop 和解析状态，再通知控制端并允许 join。这样关闭 Pane 和窗口不会把原生等待放到 GUI 线程，也无需为每个 Terminal 增加清理线程。Windows 启动句柄和管道修复直接应用于固定 Fork 的本地源码，保留终端协议与 Handoff 路径。[Runtime 与渲染](architecture.md#6-terminal-runtime-与渲染分离) · [上游来源](upstream.md)

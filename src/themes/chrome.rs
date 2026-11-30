@@ -77,6 +77,7 @@ pub fn palette(theme: &TerminalTheme, opacity: f32) -> Palette {
 pub fn apply(cx: &mut App) {
     let settings = SettingsStore::get(cx);
     let theme = active(settings, cx.window_appearance(), cx);
+    let terminal = theme.runtime_palette();
     // A picture grounds the window; the columns leave it as it is.
     let opacity = if settings.background_image.is_empty() {
         settings.background_opacity
@@ -90,5 +91,8 @@ pub fn apply(cx: &mut App) {
     };
     Theme::set_palette(mode, Some(palette(&theme, opacity)), cx);
     Theme::set_mode_now(mode, cx);
+    if cx.try_global::<crate::term::TerminalPalette>() != Some(&terminal) {
+        cx.set_global(terminal);
+    }
     log::info!("theme: {} in {mode:?}, glass at {opacity}", theme.id);
 }

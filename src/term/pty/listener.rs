@@ -1,15 +1,20 @@
 use std::sync::{Arc, Mutex, Weak};
 
-use alacritty_terminal::event::{Event, EventListener, WindowSize};
+use alacritty_terminal::{
+    event::{ColorReply, Event, EventListener, WindowSize},
+    vte::ansi::Rgb,
+};
 use futures::channel::mpsc::UnboundedSender;
 
 use super::{PtyEvent, shutdown::Worker};
+use crate::term::TerminalPalette;
 
 /// Answers core protocol queries and forwards the remaining grid events to the session.
 #[derive(Clone)]
 pub struct Listener {
     pub(super) sender: UnboundedSender<PtyEvent>,
     pub(super) reply_size: Arc<Mutex<WindowSize>>,
+    pub(super) palette: Arc<Mutex<TerminalPalette>>,
     pub(super) worker: Weak<Worker>,
     pub(super) pid: u32,
 }
@@ -33,6 +38,12 @@ impl EventListener for Listener {
             }
         };
         self.write(reply.into_bytes());
+    }
+
+    fn color_request(&self, index: usize, override_color: Option<Rgb>, reply: ColorReply) {
+        let color = override_color
+            .unwrap_or_else(|| self.palette.lock().expect("pty: palette").color(index));
+        self.write(reply(color).into_bytes());
     }
 }
 

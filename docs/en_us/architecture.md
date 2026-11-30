@@ -83,7 +83,7 @@ The Daemon resolves TerminalId to the sole working Runtime, with its Term and PT
 | Clipboard and system notifications | Client provides desktop interaction. Daemon owns protocol handling and gives detached requests a defined rejection or timeout path. Preserve user consent. |
 | Persistence | Assign one writer according to ownership of configuration or domain data. |
 
-Process output, VT parsing, shell and Agent state, work exit, and engine query replies continue in a headless Runtime. Extract the existing GUI callbacks for PTY writes, size and color queries where the runtime can answer them. Desktop interaction remains a Client request with a defined failure path.
+The headless Runtime in the Daemon handles PTY I/O, VT parsing, shell and Agent state, process exit, core writes, and size and color queries. Requests that require desktop interaction, including clipboard access, need a defined forwarding, rejection, or timeout path.
 
 ## 6. Runtime and rendering
 
@@ -93,7 +93,9 @@ Callers provide the program, arguments, working directory, environment overrides
 
 `RuntimeConfig` holds scrollback capacity and the default cursor shape and blink state. The GUI SettingsStore owns application settings and persistence and passes these values by copy. Launch and live updates work independently of GPUI. Updates share the Term lock with parsing and resize and are gated against stop. Program-set cursor style, Kitty Keyboard flags, and titles stay active. An identical snapshot leaves the engine untouched, and unrelated GUI settings refresh only the view.
 
-Loomterm's `Pty` Listener handles `PtyWrite` and `TextAreaSizeRequest` through the same EventLoop input channel. Initial dimensions come from the fitted PTY size. Resize publishes the grid and pixel dimensions and queues the platform resize under the Term lock. Subsequent queries use those dimensions. TerminalView still adapts color queries, desktop interactions, and painting.
+Loomterm's `Pty` Listener handles core writes and size and color queries through the same EventLoop input channel. Initial dimensions come from the fitted PTY size. Resize publishes the grid and pixel dimensions and queues the platform resize under the Term lock. Subsequent queries use those dimensions.
+
+Spawn and Adopt take an explicit `TerminalPalette` with 16 ANSI RGB defaults and foreground, background, and cursor colors. The Client resolves the effective theme before launch and publishes changed colors to visible and hidden Terminals. Headless callers supply their own snapshot. Alacritty captures the OSC override while parsing each query. The Listener fills in defaults from the palette and writes the reply directly. Palette updates share the Term lock with parsing and resize and are gated against Worker stop. A query after reset uses the defaults currently in effect. The Renderer shares the Xterm extended-color rules. The Client handles opacity, selection, dimming, and desktop interaction.
 
 The Runtime updates metadata in byte-stream order when `Tapped` recognizes a complete sequence and answers OSC 7501 through the existing input channel. `Pty::with_metadata` exposes title, launch folder, shell-reported local or remote location, report count, prompt and input state, command start, status and duration, and aggregated agent records. Explicit user and Control CLI input acknowledge finished records. Automatic replies preserve them. The last parsed state stays readable after the Worker stops. A shell command's status and the root process's `ShutdownOutcome` have separate lifecycles.
 
