@@ -46,6 +46,10 @@ Reuse `Tapped` for protocol recognition and holder detection. Apply shell and ag
 
 Reuse the EventLoop and two-second idle policy so headless sessions can compact their history. Each grid tracks pending bits by physical ring slot. Scrolling marks rows entering history, and decoding marks slots with newly materialized copies. Resize, reflow, and storage layout changes rebuild the index against the new bounds. Maintenance tries the fair Term lock without blocking and examines up to 64 rows per batch, with smaller batches for wider grids. This preserves the PackedRow encoding, viewport protection, and on-demand recovery while shortening individual lock holds for long histories. When both grids have no eligible work, the Worker waits for PTY or history activity. [Runtime and rendering](architecture.md#6-runtime-and-rendering)
 
+### Compile the Terminal Runtime independently
+
+Put the terminal engine that already runs without a GPUI Application in `loomterm-runtime`. The GUI and Daemon both depend directly on this implementation. A separate package lets CI verify the actual dependency closure against the workspace lockfile. Shell quoting, prompt marks, clipboard protocol data, and logical graphics belong to the Runtime. Drag and drop, navigation, permission UI, and GPU textures belong to the Client.
+
 ### Reuse tabs and splits with separate Pane and Terminal identities
 
 Preserve optional grouping and split layout while separating work identity from layout leaves and GPUI entities. Move, group, and rename operations retain the Terminal. The product uses one active GUI and a shared control and events boundary for multiple CLI callers. [Domain model](architecture.md#4-domain-model)

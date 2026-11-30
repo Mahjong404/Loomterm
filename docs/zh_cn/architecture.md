@@ -235,7 +235,9 @@ Windows 为首要实现与原生验收平台；平台抽象保持 macOS、Linux 
 
 Windows 首选构建路径已通过 Rust 1.95.0 MSVC 原生构建、测试与启动 Smoke。Windows GNU 路径也已有原生构建与启动证据。Windows 物理键盘、鼠标、中文 IME 及完整桌面交互仍有待验收项。macOS/Linux 只有静态审查。真实系统 Handoff 专项验收仍待完成。各项待验收工作由相应 Feature 承接。
 
-物理 Crate 划分、Runtime 并发、IPC Transport/序列化、Surface 格式、资源预算、超时、空闲退出时长、持久化格式和 CLI 命令规范随实现验证确定。空闲退出条件仍依据第 7 节，时长没有独立确认值。
+`loomterm-runtime` 是独立的 Cargo Library。它提供 PTY、启动与配置、Shell Integration、状态、历史维护和逻辑图像，并负责按目标平台准备 bundled ConPTY。Loomterm GUI 和后续 Daemon 使用同一个 Runtime。GPUI、Ely 组件、GPU 纹理及系统剪贴板留在 Client。CI 单独检查 Runtime 的 Cargo 依赖闭包。
+
+Runtime 并发、IPC Transport/序列化、Surface 格式、资源预算、超时、空闲退出时长、持久化格式和 CLI 命令规范随实现验证确定。空闲退出条件仍依据第 7 节，时长没有独立确认值。
 
 
 ## 14. 源码证据索引

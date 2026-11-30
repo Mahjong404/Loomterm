@@ -171,6 +171,8 @@ Retain Files, Git, Diff, Settings, and shell integration. Extend Agent features 
 
 ## 13. Current implementation and open work
 
+`loomterm-runtime` is a standalone Cargo library. It provides PTY ownership, launch and configuration, shell integration, metadata, history maintenance, and logical graphics. Its build script stages the target's bundled ConPTY files. The GUI and Daemon share this Runtime. GPUI, Ely components, GPU textures, and system clipboard integration belong to the Client. CI checks the Runtime dependency closure independently.
+
 | Preflight evidence | Result |
 | --- | --- |
 | Same-window GUI, Daemon lifecycle, and minimal cross-process Surface (V01, V04, V05) | Passed within POC scope. |
