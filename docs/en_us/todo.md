@@ -11,6 +11,14 @@
 - Interactive attachment to a single Terminal.
 - Simplified commands. The user will design the details later.
 
+## Tab
+
+- Improve Agent detection and display in tabs and refine the presentation of Agent status.
+
+## GUI
+
+- Revisit the temporarily disabled pet module after Client and Daemon separation.
+
 ## Maintenance
 
 - Group future feature ideas by function.

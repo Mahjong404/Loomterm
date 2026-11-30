@@ -136,6 +136,7 @@ Linux 和 macOS 参考现有平台脚本及 Upstream。发布前核对继承的�
 ## 9. 文档管理
 
 修改、移动、创建或删除 `docs/` 文件前，先阅读 [文档入口](docs/README.md)。
+交付时按[重要文档变更](docs/README.md#重要文档变更)规则，在会话回复和 Quick Look 显著告知。
 优先维护现有章节，中文优先，英文同步技术语义。普通实现变更由 Git Commit 记录。
 
 - Architecture 描述正式设计，Design 描述当前实施和待定问题。
