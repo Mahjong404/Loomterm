@@ -107,6 +107,8 @@ An explicit stop request is idempotent and prevents further input or platform re
 
 Windows continues draining output during HPCON closure, joins the pipe threads, and checks the work process. If a root process created by this Runtime remains after the console closes, the Runtime terminates it through the original process handle. Handoff waits for the console server, while the launcher describes the session. Unix closes the foreground inspection copy before hanging up and closing the master, then ends and reaps a work process still running after a short grace period. Independently detached child processes retain their OS-defined lifetimes.
 
+For bundled ConPTY sessions created by the Runtime, the existing pipe threads complete OpenConsole's startup DA1 handshake. Teardown waits with a deadline for the startup reply to be written, closes HPCON, drains output, and joins the pipe threads. The deadline lets an incomplete startup proceed into the existing shutdown path. The Runtime still reports completion after resource reclamation. Subsequent device-attribute queries from the work process use the regular protocol path.
+
 ```text
 PTY bytes -> existing VT and graphics engine -> authoritative terminal state
           -> serializable Surface, metadata, and resources -> Client cache

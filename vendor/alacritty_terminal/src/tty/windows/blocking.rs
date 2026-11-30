@@ -4,6 +4,7 @@
 use std::io::prelude::*;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::JoinHandle;
@@ -12,6 +13,8 @@ use std::{io, thread};
 use piper::{Reader, Writer, pipe};
 use polling::os::iocp::{CompletionPacket, PollerIocpExt};
 use polling::{Event, PollMode, Poller};
+
+use super::startup::{self, Reply};
 
 struct Registration {
     interest: Mutex<Option<Interest>>,
@@ -54,7 +57,11 @@ pub struct UnblockedReader<R> {
 
 impl<R: Read + Send + 'static> UnblockedReader<R> {
     /// Spawn a new unblocked reader.
-    pub fn new(mut source: R, pipe_capacity: usize) -> io::Result<Self> {
+    pub(super) fn new(
+        mut source: R,
+        pipe_capacity: usize,
+        startup: Option<Sender<()>>,
+    ) -> io::Result<Self> {
         // Create a new pipe.
         let (reader, mut writer) = pipe(pipe_capacity);
         let interest = Arc::new(Registration {
@@ -68,6 +75,15 @@ impl<R: Read + Send + 'static> UnblockedReader<R> {
         let worker = thread::Builder::new().name("alacritty-tty-reader-thread".into()).spawn(move || {
             let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
             let mut context = Context::from_waker(&waker);
+            if let Some(request) = startup {
+                let mut prefix = [0; startup::PREFIX_LEN];
+                let len = startup::read_prefix(&mut source, &mut prefix, request);
+                if len != 0 {
+                    // The empty buffer can hold the entire prefix unless teardown closed it.
+                    debug_assert!(pipe_capacity >= len);
+                    let _ = writer.poll_fill_bytes(&mut context, &prefix[..len]);
+                }
+            }
 
             loop {
                 // Read from the reader into the pipe.
@@ -187,7 +203,11 @@ pub struct UnblockedWriter<W> {
 
 impl<W: Write + Send + 'static> UnblockedWriter<W> {
     /// Spawn a new unblocked writer.
-    pub fn new(mut sink: W, pipe_capacity: usize) -> io::Result<Self> {
+    pub(super) fn new(
+        mut sink: W,
+        pipe_capacity: usize,
+        startup: Option<Reply>,
+    ) -> io::Result<Self> {
         // Create a new pipe.
         let (mut reader, writer) = pipe(pipe_capacity);
         let interest = Arc::new(Registration {
@@ -197,6 +217,9 @@ impl<W: Write + Send + 'static> UnblockedWriter<W> {
 
         // Spawn the writer thread.
         let worker = thread::Builder::new().name("alacritty-tty-writer-thread".into()).spawn(move || {
+            if let Some(startup) = startup {
+                startup.write(&mut sink);
+            }
             let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
             let mut context = Context::from_waker(&waker);
 
