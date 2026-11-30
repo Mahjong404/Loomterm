@@ -11,7 +11,7 @@ pub fn path(pid: i32) -> io::Result<PathBuf> {
 
 /// `path` without the ` (deleted)` an update leaves.
 #[cfg(target_os = "linux")]
-pub(crate) fn installed(path: PathBuf) -> PathBuf {
+pub fn installed(path: PathBuf) -> PathBuf {
     use std::os::unix::ffi::OsStrExt;
     match path.as_os_str().as_bytes().strip_suffix(b" (deleted)") {
         Some(kept) => PathBuf::from(std::ffi::OsStr::from_bytes(kept)),
@@ -129,7 +129,7 @@ pub fn launch(pid: i32) -> io::Result<Invocation> {
 
 /// `KERN_PROCARGS2`: argc, path, NUL padding, arguments, then variables.
 #[cfg(target_os = "macos")]
-pub(crate) fn procargs(buffer: &[u8]) -> io::Result<Invocation> {
+pub fn procargs(buffer: &[u8]) -> io::Result<Invocation> {
     let invalid =
         |what: &str| io::Error::new(io::ErrorKind::InvalidData, format!("KERN_PROCARGS2 {what}"));
     let (count, rest) = buffer

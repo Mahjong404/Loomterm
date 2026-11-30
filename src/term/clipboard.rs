@@ -1,9 +1,9 @@
 //! kitty's clipboard protocol, OSC 5522: its packets and answers.
 
 use gpui::ClipboardItem;
-use loomterm_runtime::term::clipboard::{LIST, Packet, Place, Read, answer, answers};
 #[cfg(test)]
-use loomterm_runtime::term::clipboard::{Pass, long, read};
+use loomterm_runtime::term::clipboard::{BODY, Pass, long, read};
+use loomterm_runtime::term::clipboard::{LIST, Packet, Place, Read, answer, answers};
 
 /// One write's most bytes, the least kitty's spec allows.
 #[cfg(not(test))]

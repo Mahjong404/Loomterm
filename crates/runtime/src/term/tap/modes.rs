@@ -3,6 +3,10 @@
 use super::PARAMS;
 use crate::term::mouse::MouseMode;
 
+/// DEC private mode ConPTY requests for Windows key records.
+#[cfg(windows)]
+const WIN32_INPUT_MODE: u32 = 9001;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Csi {
     #[default]
@@ -84,7 +88,7 @@ impl Modes {
                     for &mode in &self.params {
                         self.mode.apply(mode, byte == b'h');
                         #[cfg(windows)]
-                        if mode == 9001 {
+                        if mode == WIN32_INPUT_MODE {
                             self.win32 = byte == b'h';
                         }
                     }

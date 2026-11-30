@@ -33,7 +33,6 @@ impl Pictures {
     ) -> (Vec<Shown>, Vec<Arc<RenderImage>>) {
         let shown = shared
             .shown(runs, offset, size)
-            .into_iter()
             .map(|shown| Shown {
                 layer: shown.layer,
                 picture: self.texture(shown.picture),

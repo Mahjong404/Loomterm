@@ -160,7 +160,7 @@ fn a_cut_stays_in_source_pixels_whatever_the_cell() {
     s.term.resize(TermSize::new(10, 6));
     assert_eq!(s.placed(), [(1, 0, 1, 0, (20, 20))]);
     let shared = s.shared.lock().unwrap();
-    let shown = shared.shown(&runs(&s.term), 0, (10, 6));
+    let shown: Vec<_> = shared.shown(&runs(&s.term), 0, (10, 6)).collect();
     // Twenty source rows show in two 10-pixel rows.
     assert_eq!(
         (shown[0].clip.size.height, shown[0].whole.origin.y),
@@ -177,7 +177,7 @@ fn a_cut_keeps_the_part_of_a_source_pixel_a_row_shows() {
     ));
     s.feed("\x1b[2;1H\x1bM");
     let shared = s.shared.lock().unwrap();
-    let shown = shared.shown(&runs(&s.term), 0, (10, 5));
+    let shown: Vec<_> = shared.shown(&runs(&s.term), 0, (10, 5)).collect();
     // Half the pixel shows in line 3; half is cut.
     let drawn = (
         shown[0].clip.origin.y,
@@ -328,7 +328,7 @@ fn drawing_takes_the_layer_the_cuts_the_view_and_the_screen() {
         s.feed(&format!("\x1b[2;{column}H\x1b_Ga=p,i=1,C=1{z}\x1b\\"));
     }
     let shared = s.shared.lock().unwrap();
-    let shown = shared.shown(&runs(&s.term), 0, (10, 5));
+    let shown: Vec<_> = shared.shown(&runs(&s.term), 0, (10, 5)).collect();
     let layers: Vec<Layer> = shown.iter().map(|shown| shown.layer).collect();
     assert_eq!(layers, [Layer::Under, Layer::Between, Layer::Over]);
     assert_eq!(shared.image_versions().count(), 1);
@@ -339,11 +339,11 @@ fn drawing_takes_the_layer_the_cuts_the_view_and_the_screen() {
     // The lowest starts on the last column; its second goes.
     assert_eq!(clips, [(9., 1.), (3., 2.), (0., 2.)]);
     // Scrolled back a line, it shows a line lower.
-    let shown = shared.shown(&runs(&s.term), 1, (10, 5));
+    let shown: Vec<_> = shared.shown(&runs(&s.term), 1, (10, 5)).collect();
     assert_eq!(shown[0].clip.origin.y, 2.);
     drop(shared);
     s.feed("\x1b_Ga=d,d=A\x1b\\");
     let shared = s.shared.lock().unwrap();
-    assert!(shared.shown(&runs(&s.term), 0, (10, 5)).is_empty());
+    assert!(shared.shown(&runs(&s.term), 0, (10, 5)).next().is_none());
     assert_eq!(shared.image_versions().count(), 0);
 }

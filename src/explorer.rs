@@ -3,11 +3,11 @@
 use std::{ffi::OsString, path::Path};
 
 use anyhow::Context as _;
-use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_EXPAND_SZ};
+use windows_sys::Win32::System::Registry::REG_EXPAND_SZ;
 
 use crate::{
     registry::{self, set},
-    term::env::{Env, expand},
+    term::env::{self, Env, Hive, expand},
 };
 
 /// The user's own file classes and variables.
@@ -139,7 +139,7 @@ fn folder(exe: &Path) -> anyhow::Result<&str> {
 
 /// The user's own `PATH` as written, and its kind; empty and expandable when unset.
 fn user_path(keys: &Keys) -> anyhow::Result<(String, u32)> {
-    let values = crate::term::env::read(HKEY_CURRENT_USER, keys.environment)?;
+    let values = env::read(Hive::CurrentUser, keys.environment)?;
     let path = values
         .into_iter()
         .find(|(name, ..)| name.eq_ignore_ascii_case("Path"));

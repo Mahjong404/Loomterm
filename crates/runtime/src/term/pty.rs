@@ -336,8 +336,12 @@ pub(super) fn beside_test() -> std::io::Result<()> {
         .get_or_init(|| {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             for file in ["conpty.dll", "OpenConsole.exe", "OpenConsoleProxy.dll"] {
+                let destination = exe.with_file_name(file);
+                if destination.is_file() {
+                    continue;
+                }
                 let from = std::path::Path::new(env!("ELY_CONPTY")).join(file);
-                std::fs::copy(&from, exe.with_file_name(file)).map_err(|e| {
+                std::fs::copy(&from, destination).map_err(|e| {
                     format!("pty: {} not copied beside the test: {e}", from.display())
                 })?;
             }

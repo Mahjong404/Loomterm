@@ -49,7 +49,10 @@ impl TerminalTheme {
     }
 }
 
-impl Global for TerminalPalette {}
+#[derive(PartialEq)]
+pub(crate) struct ActivePalette(pub TerminalPalette);
+
+impl Global for ActivePalette {}
 
 pub(crate) fn runtime_palette(cx: &App) -> TerminalPalette {
     active(SettingsStore::get(cx), cx.window_appearance(), cx).runtime_palette()

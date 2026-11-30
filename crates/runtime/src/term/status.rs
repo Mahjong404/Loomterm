@@ -17,7 +17,7 @@ pub enum State {
 }
 
 impl State {
-    pub(super) fn notifies(self) -> bool {
+    pub fn notifies(self) -> bool {
         matches!(self, Self::Blocked | Self::Done | Self::Error)
     }
 }
@@ -64,7 +64,7 @@ const SEGMENT: usize = 32;
 const LEVELS: usize = 8;
 
 /// The ids herdr's agents take, one by pane: no OSC 7501 id holds a colon, so none is taken for theirs.
-pub(super) const HERDR: &str = "herdr:";
+pub const HERDR: &str = "herdr:";
 
 /// Records a terminal keeps; past them, the one updated longest ago goes.
 pub const RECORDS: usize = 256;

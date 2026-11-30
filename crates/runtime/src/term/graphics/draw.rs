@@ -57,7 +57,10 @@ impl CellBounds {
         let top = self.origin.y.max(other.origin.y);
         let right = (self.origin.x + self.size.width).min(other.origin.x + other.size.width);
         let bottom = (self.origin.y + self.size.height).min(other.origin.y + other.size.height);
-        Self::new(point(left, top), size(right - left, bottom - top))
+        Self::new(
+            point(left, top),
+            size((right - left).max(0.), (bottom - top).max(0.)),
+        )
     }
 }
 
@@ -88,12 +91,12 @@ pub struct Shown<'a> {
 
 impl Shared {
     /// Returns visible placements in paint order for the given viewport.
-    pub fn shown(
-        &self,
+    pub fn shown<'a>(
+        &'a self,
         runs: &[Run],
         offset: usize,
         (columns, lines): (usize, usize),
-    ) -> Vec<Shown<'_>> {
+    ) -> impl Iterator<Item = Shown<'a>> + use<'a> {
         let screen = &self.screens[usize::from(self.alt)];
         let cell = self.cell;
         let grid = CellBounds::new(point(0., 0.), size(columns as f32, lines as f32));
@@ -159,7 +162,6 @@ impl Shared {
                 whole,
                 clip,
             })
-            .collect()
     }
 
     /// Versions still in either screen's image store, including hidden images.

@@ -13,14 +13,29 @@ use windows_sys::Win32::{
 };
 
 /// The keys Windows reads a user's variables from, in its order.
-const KEYS: [(HKEY, &str); 3] = [
+const KEYS: [(Hive, &str); 3] = [
     (
-        HKEY_LOCAL_MACHINE,
+        Hive::LocalMachine,
         "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
     ),
-    (HKEY_CURRENT_USER, "Environment"),
-    (HKEY_CURRENT_USER, "Volatile Environment"),
+    (Hive::CurrentUser, "Environment"),
+    (Hive::CurrentUser, "Volatile Environment"),
 ];
+
+#[derive(Clone, Copy)]
+pub enum Hive {
+    CurrentUser,
+    LocalMachine,
+}
+
+impl Hive {
+    fn raw(self) -> HKEY {
+        match self {
+            Self::CurrentUser => HKEY_CURRENT_USER,
+            Self::LocalMachine => HKEY_LOCAL_MACHINE,
+        }
+    }
+}
 
 /// Variables whose names match as Windows matches them, ignoring case.
 #[derive(Debug, Default)]
@@ -184,11 +199,11 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 /// Each text value `root\key` holds, with its kind, as written.
-pub fn read(root: HKEY, key: &str) -> anyhow::Result<Vec<(String, u32, String)>> {
+pub fn read(root: Hive, key: &str) -> anyhow::Result<Vec<(String, u32, String)>> {
     let mut handle: HKEY = std::ptr::null_mut();
     let wide: Vec<u16> = key.encode_utf16().chain([0]).collect();
     // SAFETY: `wide` outlives the call.
-    let status = unsafe { RegOpenKeyExW(root, wide.as_ptr(), 0, KEY_READ, &mut handle) };
+    let status = unsafe { RegOpenKeyExW(root.raw(), wide.as_ptr(), 0, KEY_READ, &mut handle) };
     if status == ERROR_FILE_NOT_FOUND {
         return Ok(Vec::new());
     }
@@ -202,11 +217,11 @@ pub fn read(root: HKEY, key: &str) -> anyhow::Result<Vec<(String, u32, String)>>
 }
 
 /// The names of `root\key`'s subkeys; none when it is not there.
-pub fn subkeys(root: HKEY, key: &str) -> anyhow::Result<Vec<String>> {
+pub fn subkeys(root: Hive, key: &str) -> anyhow::Result<Vec<String>> {
     let mut handle: HKEY = std::ptr::null_mut();
     let wide: Vec<u16> = key.encode_utf16().chain([0]).collect();
     // SAFETY: `wide` outlives the call.
-    let status = unsafe { RegOpenKeyExW(root, wide.as_ptr(), 0, KEY_READ, &mut handle) };
+    let status = unsafe { RegOpenKeyExW(root.raw(), wide.as_ptr(), 0, KEY_READ, &mut handle) };
     if status == ERROR_FILE_NOT_FOUND {
         return Ok(Vec::new());
     }

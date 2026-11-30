@@ -2,8 +2,6 @@
 
 use std::path::Path;
 
-use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-
 use super::Found;
 use crate::{
     settings,
@@ -54,7 +52,7 @@ pub fn detected() -> Vec<Found> {
 
 /// Git for Windows' bash, where its installer recorded it.
 fn git_bash() -> anyhow::Result<Option<String>> {
-    for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+    for root in [env::Hive::LocalMachine, env::Hive::CurrentUser] {
         let values = env::read(root, r"SOFTWARE\GitForWindows")?;
         let install = values.into_iter().find(|(name, ..)| name == "InstallPath");
         if let Some((_, _, install)) = install {
@@ -71,8 +69,8 @@ fn git_bash() -> anyhow::Result<Option<String>> {
 /// Each distribution WSL lists, Docker Desktop's own passed by, as Windows Terminal passes them.
 fn distributions() -> anyhow::Result<Vec<String>> {
     let mut names = Vec::new();
-    for key in env::subkeys(HKEY_CURRENT_USER, LXSS)? {
-        let values = env::read(HKEY_CURRENT_USER, &format!(r"{LXSS}\{key}"))?;
+    for key in env::subkeys(env::Hive::CurrentUser, LXSS)? {
+        let values = env::read(env::Hive::CurrentUser, &format!(r"{LXSS}\{key}"))?;
         let name = values
             .into_iter()
             .find(|(name, ..)| name == "DistributionName");

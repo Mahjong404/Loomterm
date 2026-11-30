@@ -70,12 +70,12 @@ pub(super) fn foreground(master: &File) -> io::Result<Option<i32>> {
 }
 
 mod process;
-#[cfg(all(test, target_os = "linux"))]
-pub(super) use process::installed;
+#[cfg(target_os = "linux")]
+pub use process::installed;
 #[cfg(target_os = "macos")]
 pub use process::parent;
-#[cfg(all(test, target_os = "macos"))]
-pub(super) use process::procargs;
+#[cfg(target_os = "macos")]
+pub use process::procargs;
 pub use process::{args, inner, launch, lone, name, owner, path};
 
 /// Starts `program`, or the login shell, in `cwd` on a new pty of `size`.

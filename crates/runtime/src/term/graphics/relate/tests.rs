@@ -12,7 +12,7 @@ fn clips(s: &Screen) -> Vec<(f32, f32, f32, f32)> {
         let (at, size) = (shown.clip.origin, shown.clip.size);
         (at.x, at.y, size.width, size.height)
     };
-    shown.iter().map(clip).collect()
+    shown.map(|shown| clip(&shown)).collect()
 }
 
 fn ok(keys: &str) -> String {
@@ -126,7 +126,7 @@ fn a_virtual_placement_shows_fitted_in_its_placeholders() {
     ));
     assert_eq!(clips(&s), [(2., 1., 2., 1.), (2., 2., 2., 1.)]);
     let shared = s.shared.lock().unwrap();
-    let shown = shared.shown(&runs(&s.term), 0, (10, 5));
+    let shown: Vec<_> = shared.shown(&runs(&s.term), 0, (10, 5)).collect();
     // 2 by 4 in 4 by 2: height fits, centred.
     let whole = shown[0].whole;
     let at = (

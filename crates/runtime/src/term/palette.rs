@@ -25,7 +25,7 @@ impl Default for TerminalPalette {
 }
 
 impl TerminalPalette {
-    pub(super) fn color(&self, index: usize) -> Rgb {
+    pub fn color(&self, index: usize) -> Rgb {
         match index {
             0..16 => self.ansi[index],
             256 => self.foreground,

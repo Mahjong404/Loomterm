@@ -26,7 +26,6 @@ fn a_reused_parent_id_does_not_hide_the_shells_child() {
 }
 
 fn launched(program: &str, args: &[&str]) -> Pty {
-    crate::testlog::init();
     let launch = Launch {
         program: Some((
             program.into(),
@@ -129,7 +128,6 @@ fn a_shell_waiting_for_a_line_runs_nothing() {
 /// The login shell through macOS's `login`, in an empty `ZDOTDIR` it keeps no history in.
 #[cfg(target_os = "macos")]
 fn login() -> (Pty, std::path::PathBuf) {
-    crate::testlog::init();
     static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dotdir = std::env::temp_dir().join(format!("ely-login-{}-{made}", std::process::id()));
