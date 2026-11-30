@@ -300,6 +300,16 @@ pub fn inner(leader: i32) -> io::Result<Option<i32>> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn reads_the_current_process_name() {
+        let executable = std::env::current_exe().expect("current test executable");
+        let file = executable.file_name().expect("test executable filename");
+        let name = super::name(std::process::id() as i32).expect("current process name");
+        let name = name.as_os_str().as_encoded_bytes();
+        // The OS can truncate a process name before the executable's full basename.
+        assert!(!name.is_empty() && file.as_encoded_bytes().starts_with(name));
+    }
+
+    #[test]
     fn a_process_s_owner_is_the_user_it_runs_as() {
         let (own, uid) = (std::process::id() as i32, unsafe { libc::getuid() });
         assert_eq!(super::owner(own).expect("our own process"), uid);

@@ -354,8 +354,6 @@ mod tests {
         assert!(options(Path::new("/bin/sleep")).is_none());
         assert!(crate::term::shell::relays(Path::new("/usr/bin/ssh")));
         assert!(!crate::term::shell::relays(Path::new("/bin/zsh")));
-        let own = crate::term::unix::name(std::process::id() as i32).expect("its own name");
-        assert!(own.to_string_lossy().starts_with("elyterminal"), "{own:?}");
     }
 
     #[cfg(unix)]
