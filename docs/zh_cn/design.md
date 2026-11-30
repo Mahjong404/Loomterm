@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 工作进程、PTY 与 Grid | `term/pty` 使用 `term/unix` 或固定 Windows ConPTY。Worker 持有 EventLoop、原始 PTY 及解析器。控制端可以停止、等待资源释放及 join。Windows Adopt 走同一 Worker。 | Daemon 复用该退出契约及平台 PTY 路径。 |
 | 启动与配置 | `term/shell` 根据显式脚本目录准备 `Launch`。`Pty` 接收启动尺寸和 `RuntimeConfig`，并提供实时配置更新。 | Headless 调用方可复用相同入口。SettingsStore 的持久化及 GUI 配置留在应用侧。 |
-| 终端协议与元数据 | `Tapped` 在 VTE 前读取标题、目录、提示符、状态和输入模式。`Pty` 已处理基础回写和尺寸查询。View 通过 `PtyEvent` 处理颜色查询、聚合状态、执行通知及剪贴板交互。 | 继续迁移有序元数据、颜色和维护调度。GPUI 处理桌面通知及剪贴板许可，Daemon 处理协议和超时。 |
+| 终端协议与元数据 | `Tapped` 在 VTE 前识别输出，Runtime 聚合标题、目录、Shell 状态和 Agent Records，并回复基础尺寸与 OSC 7501 查询。View 处理颜色查询、桌面通知及剪贴板交互。 | 迁移可以脱离 GUI 的颜色查询及其他协议服务。Client 继续处理桌面通知及剪贴板许可。 |
 | 滚动历史与图形 | `view/events` 按输出和滚动空闲时间压缩历史。`graphics` 保存逻辑图像、布局和动画，View 在绘制时推进动画并管理 RenderImage。 | 把压缩和逻辑动画推进交给 Runtime。保留 `term → graphics` 锁顺序。客户端持有 RenderImage、字体和 GPU 缓存。 |
 | 布局、数据与控件 | `workspace`、`sessions` 和 `settings` 在 GPUI 进程内控制 Pane、分组、恢复和写入。`control` 的本地请求也发给 Workspace。 | 复用 Split、窗口、Files、Git、设置、输入和绘制。共享实体及持久化单写者移入 Daemon。Control CLI 走同一控制边界。 |
 | Windows 系统接收 | `defterm/com` 接收 COM Handoff，经 `defterm`、`app`、`pty::adopt` 形成 GUI Pane。 | 保留 Handoff 和 Adopt 主体。用真实系统激活验证首个资源所有者、同步回调、launcher 先退出及 GUI 激活。 |
@@ -28,8 +28,10 @@
 | Runtime 所有权与退出 | 基于基础协议。Worker 退出、平台资源关闭和完成结果使用独立于 View 的生命周期。 | 无 App 验证真实 ConPTY 主动停止、自然状态、重复和并发退出、回收以及重复启停。应用正常退出等待 Runtime 收尾。 |
 | Runtime 启动与配置快照 | 基于独立退出契约。统一 Spawn/Adopt 的配置转换，提取历史容量及默认光标的更新。 | 无 App 使用真实 ConPTY 启动进程、安装 Shell Integration、更新已运行的终端，并与 Resize、Stop 和输出交错。 |
 | Runtime 元数据与 Shell 状态 | 基于启动与配置边界。按输出顺序迁移 Title、CWD、Shell Integration Reports、Command Status 与 Agent Status 的聚合。 | 无 App 可读取一致的终端状态。覆盖标题栈、目录、命令开始和结束、Reset、退出及通知消费。 |
-| Runtime 协议服务与历史维护 | 接续元数据提取，迁移配置相关协议回复及历史调度。 | 无 App 提供配置相关查询回复。空闲压缩后可恢复，回归 CLI 读取和桌面许可。 |
-| 用户 Daemon 生命周期 | 依赖可独立启停的 Runtime。实现按需启动、并发启动互斥、运行实例身份、显式 stop 和空闲退出。随后接登录自启入口。 | 无 GUI 保留真实 Shell 的状态，正常退出和强杀调用者后可重新连接。覆盖第二实例、启动失败、父 Job 约束、无工作资源空闲退出和 stop 回收。 |
+| Runtime 协议服务 | 接续 Metadata，提取颜色查询及其他可独立处理的协议回复。 | 无 App 提供配置相关查询回复，回归桌面请求。 |
+| Runtime 历史维护 | 基于独立 Runtime，迁移空闲 History 压缩调度。 | 压缩后可恢复，回归 CLI、滚动和 Search。 |
+| ConPTY 早停专项与 Headless 验收 | 在 User Daemon 前定位创建返回即停时管道辅助线程 Join 的长等待，并实施必要优化。现有 `through_conpty::lifecycle` 对照创建后即停、Shell 初始化中和就绪后停止。 | 先前 16 次创建即停中 14 次等待约 3 秒，后两种多在毫秒级。保留独立 Job 和进程、Handle、线程回收断言，复测延迟与资源后完成 Headless 链路验收。 |
+| 用户 Daemon 生命周期 | 依赖已通过验收的 Headless Runtime。实现按需启动、并发启动互斥、运行实例身份、显式 stop 和空闲退出。随后接登录自启入口。 | 无 GUI 保留真实 Shell 的状态，正常退出和强杀调用者后可重新连接。覆盖第二实例、启动失败、父 Job 约束、无工作资源空闲退出和 stop 回收。 |
 | 本地 IPC 与无 GUI Control CLI | 依赖 Runtime 和 Daemon。确定每用户 IPC、帧上限和身份，先实现可独立调用的 Terminal 创建、读写、退出与有序事件，再增加布局相关命令。 | 多 CLI 并发、错误和超时、慢读者、事件订阅与重连均有边界，PTY Drain 在背压下持续。真实无 GUI 创建并读写 Shell。 |
 | Surface 与原生 GUI Client | 依赖 IPC。采用小范围有界完整快照接回 ELY Frame/Paint，接入单活动 GUI 与 Detach；在相同版本上接入输入、焦点、IME、历史、选区和搜索。 | 真正的原生窗口 Attach、关闭、重连均看到同一工作进程，覆盖 CJK、Emoji、组合字、尺寸、终端模式、输入和选择位置。 |
 | Kitty 图像与桌面协议 | 依赖 Runtime 和 Surface。同步逻辑 Image/Placement/动画，客户端管理 GPU 资源。接入剪贴板授权、等待窗口和系统通知。 | 图像创建、替换、删除、动画和断线重抓；资源限额与释放；有/无活动 Client 时剪贴板授权、拒绝和超时。 |
@@ -45,6 +47,7 @@
 
 ## 当前待定设计
 
+- 现有进程内事件通道会为仍存活但读取缓慢的 Receiver 保留待处理消息。Headless 只读状态时可释放 Receiver。IPC Feature 决定队列上限，以及重连时的状态刷新、绘制唤醒合并和桌面副作用对应的交付策略。
 - Daemon 端点 ACL、就绪及实例标识由生命周期和 IPC Feature 验证。可评估 Windows Named Pipe、Unix Domain Socket。
 - 空闲退出仍按 [架构](architecture.md) 定义的无 Terminal、任务与 Client 条件触发。时长随实际启动成本和常驻资源数据确定。
 - Surface 编码和事件队列容量以满负载 Drain、重连和最新视口可见性决定。首个版本采用有界完整快照。

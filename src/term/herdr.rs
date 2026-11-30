@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use super::{
     status::{HERDR, Record, State},
-    view::{TerminalEvent, TerminalView},
+    view::TerminalView,
 };
 
 #[cfg(unix)]
@@ -40,12 +40,13 @@ use super::procs::Invocation;
 pub fn follow(cx: &mut Context<TerminalView>) -> Task<()> {
     cx.spawn(async move |view, cx| {
         let mut seen: Option<Program> = None;
-        let (mut socket, mut shown, mut retry, mut failed) = (None, None, false, String::new());
+        let (mut socket, mut retry, mut failed) = (None, false, String::new());
         let mut states: Vec<(String, State)> = Vec::new();
         loop {
             cx.background_executor().timer(CHECK).await;
             let Ok((pid, lead, reports)) = view.update(cx, |view, _| {
-                (view.pty.pid, leader(&view.pty), view.reports)
+                let reports = view.pty.with_metadata(|state| state.folder_reports);
+                (view.pty.pid, leader(&view.pty), reports)
             }) else {
                 break;
             };
@@ -68,7 +69,6 @@ pub fn follow(cx: &mut Context<TerminalView>) -> Task<()> {
             };
             if program != seen {
                 seen = program.clone();
-                shown = None;
                 retry = true;
                 failed.clear();
                 if socket.take().is_some() {
@@ -78,7 +78,9 @@ pub fn follow(cx: &mut Context<TerminalView>) -> Task<()> {
                     states.clear();
                     let left = view.update(cx, |view, cx| {
                         view.herdr = false;
-                        view.agents(&[], cx);
+                        if let Some(change) = view.pty.update_herdr(None, None, &[]) {
+                            view.metadata_changed(change, cx);
+                        }
                     });
                     if left.is_err() {
                         break;
@@ -125,21 +127,20 @@ pub fn follow(cx: &mut Context<TerminalView>) -> Task<()> {
                 }
             };
             failed.clear();
-            let report = folder.filter(|folder| shown.as_ref() != Some(folder));
             // The shell reports only once herdr has left; its folder then stands.
-            let Ok(still) = view.update(cx, |view, cx| {
-                let still = view.reports == reports;
-                if still {
-                    view.agents(&agents, cx);
-                    if let Some(folder) = report.clone() {
-                        cx.emit(TerminalEvent::Folder(folder, None));
-                    }
-                }
-                still
+            let Ok(changed) = view.update(cx, |view, cx| {
+                let Some(change) = view
+                    .pty
+                    .update_herdr(Some(reports), folder.clone(), &agents)
+                else {
+                    return false;
+                };
+                view.metadata_changed(change, cx);
+                true
             }) else {
                 break;
             };
-            if !still {
+            if !changed {
                 continue;
             }
             let now: Vec<(String, State)> = agents
@@ -150,12 +151,11 @@ pub fn follow(cx: &mut Context<TerminalView>) -> Task<()> {
                 log::info!("terminal {pid}: herdr's agents are {now:?}");
                 states = now;
             }
-            if let Some(folder) = report {
+            if let Some(folder) = folder {
                 log::info!(
                     "terminal {pid}: herdr's focused pane is in {}",
                     folder.display()
                 );
-                shown = Some(folder);
             }
         }
     })

@@ -29,6 +29,9 @@ mod config;
 pub use config::{ConfigUpdate, RuntimeConfig};
 mod listener;
 pub use listener::Listener;
+mod metadata;
+pub(crate) use metadata::MetadataNotice;
+pub use metadata::{Metadata, MetadataChange, Shell};
 mod shutdown;
 pub use shutdown::ShutdownOutcome;
 use shutdown::Worker;
@@ -40,6 +43,8 @@ pub enum PtyEvent {
     Closed(ShutdownOutcome),
     /// A folder, and the host it lies on when another.
     Folder(PathBuf, Option<String>),
+    #[cfg(not(test))]
+    FolderChanged,
     Mouse(MouseMode),
     /// An OSC 133 mark, and who held the terminal then.
     Mark(Mark, Holder),
@@ -47,8 +52,10 @@ pub enum PtyEvent {
     Status(Status, Option<i32>),
     /// OSC 9, 777 or 99, with the terminal's group then.
     Ask(Ask, Option<i32>),
+    Desktop(Ask, Arc<str>),
+    Metadata(MetadataChange),
     /// A title a program set, in the output's order: OSC 0 or 2, or the title stack's pop.
-    Title(String),
+    Title(Arc<str>),
     /// A full reset, `ESC c`.
     Reset,
     /// kitty's clipboard protocol, OSC 5522.
@@ -80,6 +87,7 @@ pub struct Pty {
     pub graphics: Arc<Mutex<Shared>>,
     worker: Arc<Worker>,
     reply_size: Arc<Mutex<WindowSize>>,
+    metadata: Arc<Mutex<Metadata>>,
     #[cfg(unix)]
     master: Arc<Mutex<Option<std::fs::File>>>,
     /// macOS's `login` runs it, whose child is the session's shell.
@@ -158,8 +166,8 @@ pub fn spawn(
         pid,
         launch.quote,
         size,
-        cell,
         config,
+        launch.cwd.clone(),
         #[cfg(windows)]
         None,
     )?;
@@ -203,8 +211,8 @@ pub fn adopt(
         pid,
         launch.quote,
         fit(80, 24, (8, 16)),
-        (8, 16),
         config,
+        launch.cwd.clone(),
         Some(launcher),
     )?;
     Ok((pty, events, launch))
@@ -216,8 +224,8 @@ fn run(
     pid: u32,
     quote: Quote,
     size: WindowSize,
-    cell: (u16, u16),
     config: RuntimeConfig,
+    cwd: PathBuf,
     #[cfg(windows)] launcher: Option<std::os::windows::io::OwnedHandle>,
 ) -> anyhow::Result<(Pty, Events)> {
     #[cfg(unix)]
@@ -231,6 +239,7 @@ fn run(
     let (sender, events) = unbounded();
     let reply_size = Arc::new(Mutex::new(size));
     let worker = Arc::new(Worker::default());
+    let metadata = Arc::new(Mutex::new(Metadata::new(cwd)));
     let listener = Listener {
         sender: sender.clone(),
         reply_size: reply_size.clone(),
@@ -239,11 +248,21 @@ fn run(
     };
     let grid = TermSize::new(size.num_cols.into(), size.num_lines.into());
     let mut term = Term::new(config.engine(), &grid, listener.clone());
-    let graphics = Graphics::new(pid, (size.num_cols.into(), size.num_lines.into()), cell);
+    let graphics = Graphics::new(
+        pid,
+        (size.num_cols.into(), size.num_lines.into()),
+        (size.cell_width, size.cell_height),
+    );
     let shared = graphics.shared();
     term.set_graphics(Box::new(graphics));
     let term = Arc::new(FairMutex::new(term));
-    let tapped = Tapped::new(raw, sender.clone(), pid);
+    let tapped = Tapped::new(
+        raw,
+        sender.clone(),
+        pid,
+        metadata.clone(),
+        Some(listener.clone()),
+    );
     #[cfg(unix)]
     let tapped = tapped.holding(super::unix::TapMaster(master.clone()));
     let event_loop = EventLoop::new(term.clone(), listener, tapped, true, false)?;
@@ -265,6 +284,7 @@ fn run(
             graphics: shared,
             worker,
             reply_size,
+            metadata,
             #[cfg(unix)]
             master,
             #[cfg(target_os = "macos")]

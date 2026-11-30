@@ -119,7 +119,7 @@ impl Run {
             );
             match self.events.try_recv() {
                 Ok(PtyEvent::Folder(folder, _)) => self.folders.push(folder),
-                Ok(PtyEvent::Title(title)) => self.titles.push(title),
+                Ok(PtyEvent::Title(title)) => self.titles.push(title.to_string()),
                 Ok(PtyEvent::Mark(mark, _)) => self.marks.push(mark),
                 Ok(PtyEvent::Term(Event::ChildExit(status))) => {
                     panic!("{} ended, {status}:\n{}", self.shell, self.screen())

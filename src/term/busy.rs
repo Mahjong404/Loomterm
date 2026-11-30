@@ -102,9 +102,11 @@ impl TerminalView {
                 return Some(format!("process {}", self.pty.pid));
             }
         }
-        let (id, record) = self.records.shown()?;
-        matches!(record.state, State::Working | State::Blocked)
-            .then(|| self.records.app(id).unwrap_or(&self.title).to_string())
+        self.pty.with_metadata(|state| {
+            let (id, record) = state.records.shown()?;
+            matches!(record.state, State::Working | State::Blocked)
+                .then(|| state.records.app(id).unwrap_or(&state.title).to_string())
+        })
     }
 }
 

@@ -93,6 +93,12 @@ fn integrated_shell(powershell: &std::path::Path, data: &std::path::Path) {
         }
         found
     });
+    pty.with_metadata(|state| {
+        let (folder, host) = state.reported_folder().unwrap();
+        assert!(host.is_none());
+        assert_eq!(folder.canonicalize().unwrap(), expected);
+        assert!(state.folder_reports >= 1);
+    });
     pty.write(&b"exit 0\r"[..]);
     let Some(ShutdownOutcome::Exited(Some(status))) = pty.wait_for_shutdown(DEADLINE) else {
         panic!("integrated shell did not exit");

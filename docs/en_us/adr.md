@@ -34,6 +34,10 @@ The pinned Alacritty EventLoop returns ownership of the raw PTY. Use the existin
 
 SettingsStore persists application settings. Runtime launch and live updates share a snapshot of the fields users can change. Alacritty continues to own the applied defaults and compares fields before updating them. The dedicated update path reuses primary-grid history handling, preserves VT-controlled cursor and keyboard state, and avoids repeated title events or redraws. The existing Term and Worker lock order coordinates it with resize, protocol output, and stop. [Runtime and rendering](architecture.md#6-runtime-and-rendering)
 
+### Aggregate metadata during the output scan
+
+Reuse `Tapped` for protocol recognition and holder detection. Apply shell and agent state as the Worker reads each complete sequence. Metadata has its own lock, while ordinary text follows the existing scanner and VTE path. The Client coalesces display changes and retains the title, state, or command duration associated with notification triggers. Borrowing fields on demand preserves the existing record capacity and allows headless callers to read state with no event consumer. [Runtime and rendering](architecture.md#6-runtime-and-rendering)
+
 ### Reuse tabs and splits with separate Pane and Terminal identities
 
 Preserve optional grouping and split layout while separating work identity from layout leaves and GPUI entities. Move, group, and rename operations retain the Terminal. The product uses one active GUI and a shared control and events boundary for multiple CLI callers. [Domain model](architecture.md#4-domain-model)

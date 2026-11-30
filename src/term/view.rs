@@ -1,6 +1,5 @@
 use std::{
     collections::HashMap,
-    path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -24,7 +23,6 @@ use gpui::{
 };
 
 use super::{
-    click::Shell,
     clipboard,
     find::Finder,
     fonts::look,
@@ -32,14 +30,13 @@ use super::{
     graphics::{Pictures, runs},
     ink::Ink,
     input::{self, Clear, Find, Held, NextPrompt, PreviousPrompt, Went},
-    marks::Mark,
     mouse::MouseMode,
     paint,
     pointer::Pointer,
-    pty::{ConfigUpdate, Events, Pty, PtyEvent, ShutdownOutcome, fit},
+    pty::{ConfigUpdate, Events, Metadata, MetadataChange, Pty, PtyEvent, ShutdownOutcome, fit},
     reports::Notices,
     scrollbar::{self, Span},
-    status::{Records, State},
+    status::State,
     zoom,
 };
 use crate::{settings::SettingsStore, themes};
@@ -53,13 +50,12 @@ const GLIDE: Duration = Duration::from_millis(90);
 /// What a terminal tells its owner.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TerminalEvent {
-    Title(String),
-    Folder(PathBuf, Option<String>),
+    Metadata {
+        folder_report: bool,
+    },
     Bell,
     /// The state its row shows changed, to this one.
     Shows(Option<State>),
-    /// Its last command's status changed, to this one.
-    Ended(Option<i32>),
     Closed(ShutdownOutcome),
     /// A Files node's drag landed on it: the node's tree key.
     Dragged(SharedString),
@@ -92,24 +88,12 @@ pub struct TerminalView {
     pub(super) held: HashMap<Held, Went>,
     pub(super) finder: Option<Finder>,
     pub(super) size: (usize, usize),
-    /// How many folders the program has reported.
-    pub(super) reports: u64,
-    /// What programs say they are doing, OSC 7501.
-    pub(super) records: Records,
-    /// The status its shell's last command ended with; none before one, or when it gave none.
-    pub(super) ended: Option<i32>,
-    /// A command started, as OSC 133 C says, since the last one ended, at the moment C came.
-    pub(super) ran: Option<Instant>,
-    /// Where the shell stands, as its OSC 133 marks say.
-    pub(super) shell: Shell,
     /// The system notifications it posted.
     pub(super) notices: Notices,
     /// kitty's clipboard protocol: its write, grants and read asking.
     pub(super) clips: clipboard::Session,
     /// A paste that waits for the user's word.
     pub(super) pasting: Option<String>,
-    /// The program's title; empty while it names none.
-    pub(super) title: String,
     /// It is the session shown.
     pub(super) front: bool,
     /// Its window is active.
@@ -177,15 +161,9 @@ impl TerminalView {
             held: HashMap::new(),
             finder: None,
             size,
-            reports: 0,
-            records: Records::default(),
-            ended: None,
-            ran: None,
-            shell: Shell::Busy,
             notices: Notices::default(),
             clips: clipboard::Session::default(),
             pasting: None,
-            title: String::new(),
             front: true,
             active: false,
             cell: (8, 16),
@@ -248,14 +226,8 @@ impl TerminalView {
         self.target = target;
     }
 
-    /// What programs in this terminal say they are doing.
-    pub fn records(&self) -> &Records {
-        &self.records
-    }
-
-    /// The last command's status; none while a command runs.
-    pub fn ended(&self) -> Option<i32> {
-        self.ended
+    pub fn with_metadata<T>(&self, read: impl FnOnce(&Metadata) -> T) -> T {
+        self.pty.with_metadata(read)
     }
 
     /// Whether it is the session shown: one shown in an active window posts no notification.

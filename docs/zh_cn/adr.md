@@ -34,6 +34,10 @@ GUI 或自动化调用者的退出属于连接生命周期。Daemon 持有唯一
 
 SettingsStore 在应用侧保存配置。Runtime 启动和实时更新共用只包含实际可调字段的快照。Alacritty 继续持有已应用的默认值，以字段比较判断是否更新。其专用入口沿用主屏历史容量调整，保留程序通过 VT 设置的光标和键盘模式，并避免重复派发标题事件或整屏重绘。使用 Term 和 Worker 的既有锁顺序，与 Resize、协议输出及 Stop 协调。[Runtime 与渲染](architecture.md#6-terminal-runtime-与渲染分离)
 
+### 在输出扫描时聚合 Metadata
+
+复用 `Tapped` 已经完成的协议识别与 Holder 判断，在 Worker 读到完整序列时更新 Shell 和 Agent 状态。Metadata 独立加锁，普通文本由现有扫描和 VTE 路径处理。Client 合并展示变化，通知保留触发时的标题、状态或命令耗时。按需借用字段保留了现有 Records 容量限制，也让 Headless 调用方在没有事件消费者时读取状态。[Runtime 与渲染](architecture.md#6-terminal-runtime-与渲染分离)
+
 ### 复用 Tab 和 Split，分离 Pane 与 Terminal
 
 保留上游可选分组与分割布局，把工作身份从布局叶节点和 GPUI Entity 中分离。移动、分组与重命名沿用同一 Terminal。产品采用单活动 GUI，多个 CLI 调用通过共享的控制与事件边界访问 Daemon。[对象关系](architecture.md#4-domain-与对象关系)

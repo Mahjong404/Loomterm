@@ -32,8 +32,14 @@ impl EventListener for Listener {
                 return;
             }
         };
+        self.write(reply.into_bytes());
+    }
+}
+
+impl Listener {
+    pub(crate) fn write(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
         if let Some(worker) = self.worker.upgrade() {
-            worker.write(reply.into_bytes());
+            worker.write(bytes);
         }
     }
 }

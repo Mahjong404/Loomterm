@@ -14,30 +14,9 @@ use super::{
     marks::Click,
     mouse::Tracking,
     prompts::{Part, part, prompted, start},
+    pty::Shell,
     view::TerminalView,
 };
-
-/// Where the shell stands, as its OSC 133 marks say.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Shell {
-    /// A command runs, or nothing said otherwise.
-    #[default]
-    Busy,
-    /// Its prompt draws; the line after it takes a click so.
-    Prompting(Click),
-    /// It reads a line, which takes a click so.
-    Reading(Click),
-}
-
-impl Shell {
-    /// The shell after B: it reads the line its prompt started, which takes arrows without one.
-    pub fn reads(self) -> Self {
-        match self {
-            Self::Prompting(click) | Self::Reading(click) => Self::Reading(click),
-            Self::Busy => Self::Reading(Click::Arrows),
-        }
-    }
-}
 
 /// Arrows from the cursor to `click`, right positive; none when `click` lies off the input after the cursor's prompt, soft wraps joined.
 pub fn arrows<T>(term: &Term<T>, click: Point) -> Option<i32> {
@@ -155,7 +134,7 @@ impl TerminalView {
     /// Moves the shell's cursor to `click` while it reads a line: arrows, each pressed and let go, or the press where the shell takes clicks.
     pub(super) fn click_to_move(&mut self, click: Point, cx: &mut Context<Self>) {
         let pid = self.pty.pid;
-        let Shell::Reading(takes) = self.shell else {
+        let Shell::Reading(takes) = self.pty.with_metadata(|metadata| metadata.shell) else {
             log::debug!("terminal {pid}: a click at {click:?}, no line read");
             return;
         };

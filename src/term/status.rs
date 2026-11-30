@@ -16,6 +16,12 @@ pub enum State {
     Error,
 }
 
+impl State {
+    pub(super) fn notifies(self) -> bool {
+        matches!(self, Self::Blocked | Self::Done | Self::Error)
+    }
+}
+
 /// What a blocked program waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

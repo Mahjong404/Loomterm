@@ -1,0 +1,378 @@
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use alacritty_terminal::event_loop::Msg;
+use futures::channel::mpsc::UnboundedSender;
+
+use super::{Listener, Pty, PtyEvent};
+use crate::term::{
+    marks::{Click, Mark},
+    notify::Ask,
+    status::{self, Holder, Record, Records, State, Status},
+};
+
+/// Where the shell stands, as its OSC 133 marks say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shell {
+    #[default]
+    Busy,
+    Prompting(Click),
+    Reading(Click),
+}
+
+impl Shell {
+    pub(crate) fn reads(self) -> Self {
+        match self {
+            Self::Prompting(click) | Self::Reading(click) => Self::Reading(click),
+            Self::Busy => Self::Reading(Click::Arrows),
+        }
+    }
+}
+
+/// Ordered terminal state, which can be read after the worker has joined.
+#[derive(Default)]
+pub struct Metadata {
+    pub title: Arc<str>,
+    pub launch_folder: PathBuf,
+    local: Option<PathBuf>,
+    remote: Option<(String, PathBuf)>,
+    external: Option<PathBuf>,
+    pub folder_reports: u64,
+    pub shell: Shell,
+    pub started_at: Option<Instant>,
+    pub ended: Option<i32>,
+    pub command_duration: Option<Duration>,
+    pub records: Records,
+}
+
+#[derive(Debug, Default)]
+pub struct MetadataChange {
+    pub(crate) blocked: bool,
+    pub(crate) notice: Option<MetadataNotice>,
+}
+
+#[derive(Debug)]
+pub(crate) enum MetadataNotice {
+    Agent {
+        title: Arc<str>,
+        app: Option<String>,
+        record: Record,
+    },
+    Command {
+        title: Arc<str>,
+        status: Option<i32>,
+        elapsed: Duration,
+    },
+}
+
+impl Metadata {
+    pub(super) fn new(launch_folder: PathBuf) -> Self {
+        Self {
+            launch_folder,
+            ..Self::default()
+        }
+    }
+
+    /// The last shell report, with a remote host when one was named.
+    pub fn reported_folder(&self) -> Option<(&Path, Option<&str>)> {
+        self.remote
+            .as_ref()
+            .map(|(host, path)| (path.as_path(), Some(host.as_str())))
+            .or_else(|| self.local.as_deref().map(|path| (path, None)))
+    }
+
+    pub fn external_folder(&self) -> Option<&Path> {
+        self.external.as_deref()
+    }
+
+    /// The local folder and optional remote location that Files and Git follow.
+    pub fn effective_folder(&self) -> (&Path, Option<(&str, &Path)>) {
+        if let Some(path) = self.external_folder() {
+            return (path, None);
+        }
+        (
+            self.local.as_deref().unwrap_or(&self.launch_folder),
+            self.remote
+                .as_ref()
+                .map(|(host, path)| (host.as_str(), path.as_path())),
+        )
+    }
+
+    fn folder(&mut self, folder: PathBuf, host: Option<String>) {
+        self.folder_reports += 1;
+        self.external = None;
+        match host {
+            Some(host) => self.remote = Some((host, folder)),
+            None => {
+                self.local = Some(folder);
+                self.remote = None;
+            }
+        }
+    }
+
+    fn restate(&mut self, observe: bool) -> MetadataChange {
+        let mut change = MetadataChange::default();
+        if self.records.restate() {
+            change.blocked = self.records.shows() == Some(State::Blocked);
+            if observe
+                && let Some((id, record)) = self.records.shown()
+                && record.state.notifies()
+            {
+                change.notice = Some(MetadataNotice::Agent {
+                    title: self.title.clone(),
+                    app: self.records.app(id).map(str::to_owned),
+                    record: record.clone(),
+                });
+            }
+        }
+        change
+    }
+
+    fn mark(
+        &mut self,
+        mark: Mark,
+        holder: Holder,
+        now: Instant,
+        observe: bool,
+    ) -> Option<MetadataChange> {
+        self.records.mark(&mark, holder);
+        match mark {
+            Mark::Prompt(click) => {
+                self.shell = Shell::Prompting(click);
+                Some(self.restate(observe))
+            }
+            Mark::Input => {
+                self.shell = self.shell.reads();
+                None
+            }
+            Mark::Output => {
+                self.started_at = Some(now);
+                self.shell = Shell::Busy;
+                self.ended.take().map(|_| MetadataChange::default())
+            }
+            Mark::Done(status) => {
+                let changed = self.ended != status;
+                self.ended = status;
+                self.command_duration = self
+                    .started_at
+                    .take()
+                    .map(|start| now.duration_since(start));
+                let notice = self.command_duration.filter(|_| observe).map(|elapsed| {
+                    MetadataNotice::Command {
+                        title: self.title.clone(),
+                        status,
+                        elapsed,
+                    }
+                });
+                (changed || notice.is_some()).then_some(MetadataChange {
+                    blocked: false,
+                    notice,
+                })
+            }
+        }
+    }
+
+    /// Applies only parsed events. Ordinary text never enters this path.
+    pub(in crate::term) fn publish(
+        shared: &Mutex<Self>,
+        listener: Option<&Listener>,
+        events: &UnboundedSender<PtyEvent>,
+        event: PtyEvent,
+    ) {
+        let observed = !events.is_closed();
+        let send = |event| {
+            let _ = events.unbounded_send(event);
+        };
+        let metadata = || shared.lock().expect("pty: metadata");
+        let change = match event {
+            PtyEvent::Title(title) => {
+                metadata().title.clone_from(&title);
+                send(PtyEvent::Title(title));
+                return;
+            }
+            PtyEvent::Folder(path, host) => {
+                #[cfg(test)]
+                let event = PtyEvent::Folder(path.clone(), host.clone());
+                metadata().folder(path, host);
+                #[cfg(test)]
+                send(event);
+                #[cfg(not(test))]
+                send(PtyEvent::FolderChanged);
+                return;
+            }
+            PtyEvent::Mark(mark, holder) => {
+                let change = metadata().mark(mark, holder, Instant::now(), observed);
+                #[cfg(test)]
+                send(PtyEvent::Mark(mark, holder));
+                change
+            }
+            PtyEvent::Status(status, owner) => {
+                #[cfg(test)]
+                let observed_event = PtyEvent::Status(status.clone(), owner);
+                let change = match status {
+                    Status::Query => {
+                        if let Some(listener) = listener {
+                            listener.write(status::REPLY.as_bytes());
+                        }
+                        None
+                    }
+                    status => {
+                        let mut metadata = metadata();
+                        match status {
+                            Status::Report(id, record) => {
+                                metadata.records.report(id, record, owner)
+                            }
+                            Status::Clear(id) => metadata.records.clear(id.as_deref()),
+                            Status::Query => unreachable!(),
+                        }
+                        Some(metadata.restate(observed))
+                    }
+                };
+                #[cfg(test)]
+                send(observed_event);
+                change
+            }
+            PtyEvent::Ask(Ask::Progress(progress), owner) => {
+                #[cfg(test)]
+                send(PtyEvent::Ask(Ask::Progress(progress), owner));
+                let mut metadata = metadata();
+                metadata.records.progress(progress, owner);
+                Some(metadata.restate(observed))
+            }
+            PtyEvent::Ask(ask, _owner) => {
+                if observed {
+                    let title = if matches!(ask, Ask::Show(_)) {
+                        metadata().title.clone()
+                    } else {
+                        Arc::default()
+                    };
+                    #[cfg(test)]
+                    send(PtyEvent::Ask(ask.clone(), _owner));
+                    send(PtyEvent::Desktop(ask, title));
+                }
+                None
+            }
+            PtyEvent::Reset => {
+                let mut metadata = metadata();
+                metadata.title = Arc::default();
+                metadata.records.reset();
+                let change = metadata.restate(observed);
+                drop(metadata);
+                #[cfg(test)]
+                send(PtyEvent::Reset);
+                Some(change)
+            }
+            event => {
+                send(event);
+                None
+            }
+        };
+        if observed && let Some(change) = change {
+            send(PtyEvent::Metadata(change));
+        }
+    }
+}
+
+impl Pty {
+    /// Read only what the caller needs. The callback must not acquire another Runtime lock.
+    pub fn with_metadata<T>(&self, read: impl FnOnce(&Metadata) -> T) -> T {
+        read(&self.metadata.lock().expect("pty: metadata"))
+    }
+
+    /// Application/CLI input acknowledges finished records. Automatic replies use write instead.
+    pub fn user_input(&self, bytes: impl Into<Cow<'static, [u8]>>) -> Option<MetadataChange> {
+        let mut metadata = self.metadata.lock().expect("pty: metadata");
+        let bytes = bytes.into();
+        // The scanner can hold Term. Metadata precedes Worker when both are held.
+        self.worker
+            .while_running(|channel| {
+                if !bytes.is_empty() && channel.send(Msg::Input(bytes)).is_err() {
+                    return None;
+                }
+                metadata.records.seen().then(|| metadata.restate(true))
+            })
+            .flatten()
+    }
+
+    /// Publishes a Herdr result only while its shell report count is current.
+    /// None for the count clears the external integration on departure.
+    pub(in crate::term) fn update_herdr(
+        &self,
+        observed_at: Option<u64>,
+        folder: Option<PathBuf>,
+        agents: &[(String, Record)],
+    ) -> Option<MetadataChange> {
+        let mut metadata = self.metadata.lock().expect("pty: metadata");
+        self.worker
+            .while_running(|_| {
+                if observed_at.is_some_and(|count| count != metadata.folder_reports) {
+                    return None;
+                }
+                let mut changed = metadata.records.herdr(agents);
+                if let Some(folder) = folder {
+                    if metadata.external.as_ref() != Some(&folder) {
+                        metadata.external = Some(folder);
+                        changed = true;
+                    }
+                } else if observed_at.is_none() {
+                    changed |= metadata.external.take().is_some();
+                }
+                changed.then(|| metadata.restate(true))
+            })
+            .flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queued_desktop_effects_keep_their_event_time_title_and_record() {
+        let metadata = Mutex::new(Metadata::default());
+        let (sender, mut events) = futures::channel::mpsc::unbounded();
+        let report = |event| Metadata::publish(&metadata, None, &sender, event);
+        let blocked = Record {
+            state: State::Blocked,
+            kind: None,
+            progress: None,
+            app: Some("agent".into()),
+            title: None,
+            msg: Some("waiting".into()),
+        };
+        report(PtyEvent::Title("first".into()));
+        report(PtyEvent::Status(
+            Status::Report("job".into(), blocked.clone()),
+            Some(10),
+        ));
+        report(PtyEvent::Title("second".into()));
+        report(PtyEvent::Status(
+            Status::Clear(Some("job".into())),
+            Some(10),
+        ));
+
+        let state = metadata.lock().unwrap();
+        assert_eq!(&*state.title, "second");
+        assert_eq!(state.records.shows(), None);
+        drop(state);
+        let mut changes = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let PtyEvent::Metadata(change) = event {
+                changes.push(change);
+            }
+        }
+        assert_eq!(changes.len(), 2);
+        assert!(changes[0].blocked);
+        let Some(MetadataNotice::Agent { title, app, record }) = &changes[0].notice else {
+            panic!("expected the queued agent notification");
+        };
+        assert_eq!(&**title, "first");
+        assert_eq!(app.as_deref(), Some("agent"));
+        assert_eq!(record, &blocked);
+        assert!(changes[1].notice.is_none());
+    }
+}

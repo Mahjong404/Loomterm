@@ -19,24 +19,32 @@ impl Workspace {
         let session = &mut self.sessions[index];
         let pane = &mut session.panes[at];
         match event {
-            TerminalEvent::Title(title) => {
-                log::debug!(
-                    "app: pane {} of session {} is named {title:?}",
-                    at + 1,
-                    index + 1
-                );
-                pane.title.clone_from(title);
-            }
-            TerminalEvent::Folder(folder, host) => {
-                match host {
-                    Some(host) => pane.there = Some((host.clone(), folder.clone())),
-                    None => {
-                        pane.folder.clone_from(folder);
-                        pane.there = None;
+            TerminalEvent::Metadata { folder_report } => {
+                let terminal = pane.terminal.clone();
+                let folder_changed = terminal.read(cx).with_metadata(|state| {
+                    if pane.title != state.title.as_ref() {
+                        pane.title.clear();
+                        pane.title.push_str(&state.title);
                     }
-                }
-                pane.reports = true;
-                if shown {
+                    let reports = pane.reports
+                        || state.folder_reports != 0
+                        || state.external_folder().is_some();
+                    let (folder, remote) = state.effective_folder();
+                    let was_remote = pane
+                        .there
+                        .as_ref()
+                        .map(|(host, path)| (host.as_str(), path.as_path()));
+                    let changed =
+                        pane.folder != folder || was_remote != remote || pane.reports != reports;
+                    if changed {
+                        pane.folder = folder.to_path_buf();
+                        pane.there =
+                            remote.map(|(host, path)| (host.to_owned(), path.to_path_buf()));
+                        pane.reports = reports;
+                    }
+                    changed
+                });
+                if shown && (folder_changed || *folder_report) {
                     self.show_folder(cx);
                 }
             }
@@ -52,7 +60,7 @@ impl Workspace {
                 log::debug!("app: hidden session {} waits", index + 1);
                 session.waiting = true;
             }
-            TerminalEvent::Shows(_) | TerminalEvent::Ended(_) => {}
+            TerminalEvent::Shows(_) => {}
             TerminalEvent::Dragged(key) => {
                 if index != self.active {
                     return;

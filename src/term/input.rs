@@ -34,9 +34,8 @@ impl TerminalView {
             log::debug!("terminal {}: input clears the selection", self.pty.pid);
         }
         drop(term);
-        self.pty.write(bytes);
-        if self.records.seen() {
-            self.restate(cx);
+        if let Some(change) = self.pty.user_input(bytes) {
+            self.metadata_changed(change, cx);
         }
         cx.notify();
     }

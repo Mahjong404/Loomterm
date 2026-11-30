@@ -34,58 +34,35 @@ impl TerminalView {
         let drawn = events
             .iter()
             .any(|event| matches!(event, PtyEvent::Term(Event::Wakeup)));
+        let mut metadata = false;
+        let mut folder_report = false;
+        let mut closed = None;
         for event in events {
-            if let PtyEvent::Mark(mark, holder) = &event {
-                self.records.mark(mark, *holder);
-            }
             match event {
-                PtyEvent::Closed(outcome) => cx.emit(TerminalEvent::Closed(outcome)),
-                PtyEvent::Folder(folder, host) => {
-                    self.reports += 1;
-                    cx.emit(TerminalEvent::Folder(folder, host));
-                }
+                PtyEvent::Closed(outcome) => closed = Some(outcome),
+                PtyEvent::Folder(..) => folder_report = true,
+                PtyEvent::Title(_) => metadata = true,
+                #[cfg(not(test))]
+                PtyEvent::FolderChanged => folder_report = true,
                 PtyEvent::Term(event) => self.term_event(event, cx),
                 PtyEvent::Mouse(mode) => self.mouse = mode,
                 #[cfg(windows)]
                 PtyEvent::Win32(on) => self.win32 = on,
-                PtyEvent::Mark(Mark::Done(status), _) => self.finished(status, cx),
-                PtyEvent::Mark(Mark::Prompt(click), _) => {
-                    self.shell = Shell::Prompting(click);
-                    self.restate(cx);
+                PtyEvent::Metadata(change) => {
+                    self.metadata_effects(change, cx);
+                    metadata = true;
                 }
-                PtyEvent::Mark(Mark::Output, _) => {
-                    self.ran = Some(Instant::now());
-                    self.shell = Shell::Busy;
-                    // A command running has not failed, whatever the last did.
-                    if let Some(code) = self.ended.take() {
-                        log::info!(
-                            "terminal {}: a command starts; the last one's {code} clears",
-                            self.pty.pid
-                        );
-                        cx.emit(TerminalEvent::Ended(None));
-                    }
-                }
-                PtyEvent::Mark(Mark::Input, _) => self.shell = self.shell.reads(),
-                PtyEvent::Status(status, owner) => {
-                    self.status(status, owner);
-                    self.restate(cx);
-                }
-                PtyEvent::Ask(ask, owner) => {
-                    self.ask(ask, owner, cx);
-                    self.restate(cx);
-                }
-                PtyEvent::Title(title) => {
-                    self.title.clone_from(&title);
-                    cx.emit(TerminalEvent::Title(title));
+                PtyEvent::Desktop(ask, title) => self.ask(ask, &title, cx),
+                PtyEvent::Mark(..) | PtyEvent::Status(..) | PtyEvent::Ask(..) | PtyEvent::Reset => {
                 }
                 PtyEvent::Clipboard(packet) => self.clipboard(packet, cx),
-                PtyEvent::Reset => {
-                    self.records.reset();
-                    self.title.clear();
-                    cx.emit(TerminalEvent::Title(String::new()));
-                    self.restate(cx);
-                }
             }
+        }
+        if metadata || folder_report {
+            cx.emit(TerminalEvent::Metadata { folder_report });
+        }
+        if let Some(outcome) = closed {
+            cx.emit(TerminalEvent::Closed(outcome));
         }
         if drawn {
             self.stirred = Instant::now();
@@ -100,6 +77,27 @@ impl TerminalView {
             self.search(false, cx);
         }
         cx.notify();
+    }
+
+    pub(in crate::term) fn metadata_changed(
+        &mut self,
+        change: MetadataChange,
+        cx: &mut Context<Self>,
+    ) {
+        self.metadata_effects(change, cx);
+        cx.emit(TerminalEvent::Metadata {
+            folder_report: false,
+        });
+        cx.notify();
+    }
+
+    fn metadata_effects(&mut self, change: MetadataChange, cx: &mut Context<Self>) {
+        if change.blocked {
+            cx.emit(TerminalEvent::Shows(Some(State::Blocked)));
+        }
+        if let Some(notice) = change.notice {
+            self.metadata_notice(notice, cx);
+        }
     }
 
     fn term_event(&mut self, event: Event, cx: &mut Context<Self>) {

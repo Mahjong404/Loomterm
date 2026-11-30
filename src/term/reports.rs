@@ -5,8 +5,8 @@ use gpui::{Context, SharedString, SystemNotification};
 
 use super::{
     notify::{self, Ask, CLOSES, Notice},
-    status::{self, Record, State, Status},
-    view::{TerminalEvent, TerminalView},
+    pty::MetadataNotice,
+    view::TerminalView,
 };
 use crate::{
     sessions::{line, plain},
@@ -102,88 +102,40 @@ impl Notices {
 }
 
 impl TerminalView {
-    /// Keeps a program's report, drops what it clears, and answers its query.
-    pub(super) fn status(&mut self, status: Status, owner: Option<i32>) {
-        match status {
-            Status::Report(id, record) => self.records.report(id, record, owner),
-            Status::Clear(id) => self.records.clear(id.as_deref()),
-            Status::Query => self.pty.write(status::REPLY.as_bytes().to_vec()),
-        }
-    }
-
-    /// Maps progress, answers the query and alive in order, and posts and closes notifications.
-    pub(super) fn ask(&mut self, ask: Ask, owner: Option<i32>, cx: &mut Context<Self>) {
+    /// Desktop operations stay with the Client, which owns the posted notifications.
+    pub(super) fn ask(&mut self, ask: Ask, title: &str, cx: &mut Context<Self>) {
         match ask {
-            Ask::Progress(progress) => self.records.progress(progress, owner),
             Ask::Query(id) => self.pty.write(notify::answer(&id).into_bytes()),
             Ask::Alive(id) => {
                 let alive = self.notices.alive();
                 log::debug!("pty {}: notifications alive: {alive:?}", self.pty.pid);
                 self.pty.write(notify::alive(&id, &alive).into_bytes());
             }
-            Ask::Show(notice) => self.post(said(&notice), Some(&notice), cx),
+            Ask::Show(notice) => self.post(title, said(&notice), Some(&notice), cx),
             Ask::Close(id) => self.close(&id, cx),
+            Ask::Progress(_) => unreachable!("progress is handled by the Runtime"),
         }
     }
 
-    /// Notes the state its row shows; a change goes to the owner, and one to waiting, done or error posts.
-    pub(super) fn restate(&mut self, cx: &mut Context<Self>) {
-        if self.records.restate() {
-            let state = self.records.shows();
-            log::info!("terminal {}: its row shows {state:?}", self.pty.pid);
-            cx.emit(TerminalEvent::Shows(state));
-            self.tell_state(cx);
-        }
-    }
-
-    /// herdr's agents in place of the last ones; an open hover reads them, so the view draws again.
-    pub(super) fn agents(&mut self, agents: &[(String, Record)], cx: &mut Context<Self>) {
-        if self.records.herdr(agents) {
-            self.restate(cx);
-            cx.notify();
-        }
-    }
-
-    /// Posts the state its row shows when it turned to waiting, done or error.
-    fn tell_state(&mut self, cx: &mut Context<Self>) {
-        let body = match self.records.shown() {
-            Some((id, record)) if tells(record.state) => {
-                line(&self.records, id, record, cx.global::<I18n>())
+    pub(super) fn metadata_notice(&mut self, notice: MetadataNotice, cx: &mut Context<Self>) {
+        match notice {
+            MetadataNotice::Agent { title, app, record } => {
+                let body = line(app.as_deref(), &record, cx.global::<I18n>());
+                self.post(&title, body, None, cx);
             }
-            _ => return,
-        };
-        self.post(body, None, cx);
-    }
-
-    /// A command the shell ran ended with `status`, which a notification tells.
-    pub(super) fn finished(&mut self, status: Option<i32>, cx: &mut Context<Self>) {
-        if self.ended != status {
-            let ended = status.map_or("with no status".into(), |code| format!("with {code}"));
-            log::info!("terminal {}: its last command ended {ended}", self.pty.pid);
-            self.ended = status;
-            cx.emit(TerminalEvent::Ended(status));
-        }
-        // Only a command C started posts its end, so a prompt bash 3.2 draws again posts nothing.
-        if let Some(start) = std::mem::take(&mut self.ran) {
-            let now = Instant::now();
-            if ran_long(start, now) {
-                self.post(finished(status, cx.global::<I18n>()), None, cx);
-            } else {
-                log::debug!(
-                    "terminal {}: a command under {RAN_FOR:?} ran, so its end, {status:?}, posts nothing",
-                    self.pty.pid
-                );
+            MetadataNotice::Command {
+                title,
+                status,
+                elapsed,
+            } if ran_long(elapsed) => {
+                self.post(&title, finished(status, cx.global::<I18n>()), None, cx);
             }
-        } else {
-            log::debug!(
-                "terminal {}: an end without its start posts nothing",
-                self.pty.pid
-            );
+            MetadataNotice::Command { .. } => {}
         }
     }
 
     /// Posts `body` while the window is not active or the session hidden, one every 3 seconds at most.
-    fn post(&mut self, body: String, asked: Option<&Notice>, cx: &mut Context<Self>) {
+    fn post(&mut self, title: &str, body: String, asked: Option<&Notice>, cx: &mut Context<Self>) {
         let pid = self.pty.pid;
         if !unseen(self.front, self.active) {
             log::debug!("terminal {pid}: in view, so it posts no {body:?}");
@@ -194,11 +146,7 @@ impl TerminalView {
             return;
         };
         // Its title names the session, so no program speaks as another.
-        let title = plain(if self.title.is_empty() {
-            TITLE
-        } else {
-            &self.title
-        });
+        let title = plain(if title.is_empty() { TITLE } else { title });
         log::info!("terminal {pid}: posts {}: {title:?}, {body:?}", posted.tag);
         // Linux's notification daemons read the body as markup.
         let body = if cfg!(target_os = "linux") {
@@ -296,11 +244,6 @@ fn unseen(front: bool, active: bool) -> bool {
     !(front && active)
 }
 
-/// Whether the row's turn to `state` posts: waiting, done and error do.
-fn tells(state: State) -> bool {
-    matches!(state, State::Blocked | State::Done | State::Error)
-}
-
 /// Whether program `pid`'s session posted notification `tag`: its own, `PID`, else `PID:ID` or `PID#N`.
 fn owns(pid: u32, tag: &str) -> bool {
     tag.strip_prefix(&pid.to_string())
@@ -315,8 +258,8 @@ fn escape(text: &str) -> String {
 }
 
 /// Whether a command that ran from `start` to `now` ran long enough to post its end.
-fn ran_long(start: Instant, now: Instant) -> bool {
-    now.duration_since(start) >= RAN_FOR
+fn ran_long(elapsed: Duration) -> bool {
+    elapsed >= RAN_FOR
 }
 
 /// What a command's end says: it finished, or the status it failed with.

@@ -356,7 +356,7 @@ impl Chunks {
             dry: 0,
             sink: io::sink(),
         };
-        Tapped::new(pty, sender, 1)
+        Tapped::new(pty, sender, 1, Arc::default(), None)
     }
 }
 
@@ -417,6 +417,42 @@ fn a_read_passes_nothing_only_once_its_pty_ran_dry() {
 }
 
 #[test]
+fn metadata_follows_split_sequences_and_resets_in_output_order() {
+    use crate::term::{Shell, State};
+
+    let mut tap = Chunks::tapped(std::iter::empty());
+    let mut buffer = [0; 512];
+    let mut write = |bytes: &[u8]| {
+        buffer[..bytes.len()].copy_from_slice(bytes);
+        tap.pass(&mut buffer, bytes.len());
+    };
+    write(b"\x1b]2;first\x07\x1b[22t\x1b]0;second");
+    write(b"\x07\x1b[23t\x1b]7501;state=invalid\x07\x1b]7501;state=blocked:id=a/b\x07");
+    write(b"\x1b]133;A;click_events=1\x07\x1b]133;B\x07");
+    let state = tap.metadata.lock().unwrap();
+    assert_eq!(&*state.title, "first");
+    assert_eq!(
+        state.records.shows(),
+        None,
+        "a prompt cleared the live record"
+    );
+    assert_eq!(state.shell, Shell::Reading(marks::Click::Absolute));
+    drop(state);
+
+    let bytes = b"\x1b]7501;state=blocked:id=a/b\x07\x1b]7501;state=clear:id=a\x07\x1bc\x1b[23t\x1b]9;4;1;25\x07";
+    buffer[..bytes.len()].copy_from_slice(bytes);
+    tap.pass(&mut buffer, bytes.len());
+    let state = tap.metadata.lock().unwrap();
+    assert!(
+        state.title.is_empty(),
+        "RIS clears the saved titles as well"
+    );
+    assert_eq!(state.records.shows(), Some(State::Working));
+    assert_eq!(state.records.iter().count(), 1);
+    assert_eq!(state.records.shown().unwrap().1.progress, Some(25));
+}
+
+#[test]
 fn an_escape_held_at_a_full_read_goes_on_with_the_next_full_one() {
     let mut buf = vec![0; 1 << 20];
     let take = (buf.len() - prompts::SLACK) / prompts::GROWTH;
@@ -471,7 +507,7 @@ fn only_the_session_s_own_named_prompt_names_its_shell() {
         let found = Found::Osc(body, body.len());
         report(
             found,
-            &events,
+            |event| events.unbounded_send(event).unwrap(),
             10,
             &mut last,
             (&mut kitty, &mut titles, named),

@@ -11,6 +11,7 @@ use crate::term::{
 
 mod launch_config;
 mod lifecycle;
+mod metadata;
 
 fn start_powershell(script: &str, size: (usize, usize), cell: (u16, u16)) -> (Pty, Events) {
     crate::testlog::init();
@@ -126,7 +127,7 @@ fn expect_reply_title(events: &mut Events, expected: &str) {
     while Instant::now() < deadline {
         match events.try_recv() {
             Ok(PtyEvent::Title(title)) if title.starts_with("runtime-") => {
-                assert_eq!(title, expected);
+                assert_eq!(&*title, expected);
                 return;
             }
             Ok(PtyEvent::Term(Event::ChildExit(status))) => {

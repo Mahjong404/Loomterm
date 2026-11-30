@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 /// The titles alacritty saves before it drops the oldest.
 const SAVED: usize = 4096;
 
@@ -11,19 +13,19 @@ pub(super) const LONGEST: usize = 65536;
 #[derive(Default)]
 pub(crate) struct Titles {
     /// Empty while the program names none.
-    title: String,
-    saved: Vec<String>,
+    title: Arc<str>,
+    saved: Vec<Arc<str>>,
 }
 
 impl Titles {
     /// Sets the title from an OSC 0 or 2 body past its number, as vte splits it and alacritty joins it.
-    pub fn set(&mut self, rest: &[u8]) -> String {
+    pub fn set(&mut self, rest: &[u8]) -> Arc<str> {
         let parts: Vec<&str> = rest
             .split(|&byte| byte == b';')
             .take(PARTS)
             .filter_map(|part| std::str::from_utf8(part).ok())
             .collect();
-        self.title = parts.join(";").trim().to_owned();
+        self.title = parts.join(";").trim().into();
         self.title.clone()
     }
 
@@ -36,7 +38,7 @@ impl Titles {
     }
 
     /// Brings the last title saved back: CSI 23 t; none when none was saved.
-    pub fn pop(&mut self) -> Option<String> {
+    pub fn pop(&mut self) -> Option<Arc<str>> {
         let title = self.saved.pop()?;
         self.title.clone_from(&title);
         Some(title)
@@ -44,7 +46,7 @@ impl Titles {
 
     /// A full reset empties the title and those saved.
     pub fn reset(&mut self) {
-        self.title.clear();
+        self.title = Arc::default();
         self.saved.clear();
     }
 }
@@ -56,16 +58,16 @@ mod tests {
     #[test]
     fn a_title_reads_as_alacritty_joins_it() {
         let mut titles = Titles::default();
-        assert_eq!(titles.set(b"  a;b  "), "a;b");
+        assert_eq!(&*titles.set(b"  a;b  "), "a;b");
         assert_eq!(
-            titles.set(b"a;\xff;b"),
+            &*titles.set(b"a;\xff;b"),
             "a;b",
             "a part not in UTF-8 passes by"
         );
-        assert_eq!(titles.set(b""), "");
+        assert_eq!(&*titles.set(b""), "");
         let parts: Vec<String> = (1..=17).map(|at| at.to_string()).collect();
         assert_eq!(
-            titles.set(parts.join(";").as_bytes()),
+            &*titles.set(parts.join(";").as_bytes()),
             parts[..PARTS].join(";"),
             "vte keeps 16 parameters, the number among them"
         );
@@ -88,6 +90,6 @@ mod tests {
             titles.push();
         }
         assert_eq!(titles.saved.len(), SAVED);
-        assert_eq!(titles.saved[0], "1", "the oldest went");
+        assert_eq!(&*titles.saved[0], "1", "the oldest went");
     }
 }

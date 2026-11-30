@@ -1,4 +1,8 @@
-use std::{io, path::PathBuf, sync::Arc};
+use std::{
+    io,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use alacritty_terminal::{
     event::{OnResize, WindowSize},
@@ -12,7 +16,7 @@ use super::{
     marks::{self, Mark},
     notify::{self, Kitty},
     prompts::{self, Prompts},
-    pty::PtyEvent,
+    pty::{Listener, Metadata, PtyEvent},
     status::{self, Holder},
     titles::{self, Titles},
 };
@@ -36,6 +40,8 @@ pub(crate) struct Tapped<P> {
     kitty: Kitty,
     titles: Titles,
     events: UnboundedSender<PtyEvent>,
+    metadata: Arc<Mutex<Metadata>>,
+    listener: Option<Listener>,
     pid: u32,
     last: Option<PathBuf>,
     /// The session's own shell names its prompts.
@@ -49,7 +55,13 @@ pub(crate) struct Tapped<P> {
 }
 
 impl<P> Tapped<P> {
-    pub fn new(inner: P, events: UnboundedSender<PtyEvent>, pid: u32) -> Self {
+    pub fn new(
+        inner: P,
+        events: UnboundedSender<PtyEvent>,
+        pid: u32,
+        metadata: Arc<Mutex<Metadata>>,
+        listener: Option<Listener>,
+    ) -> Self {
         Self {
             inner,
             scanner: Osc::default(),
@@ -58,6 +70,8 @@ impl<P> Tapped<P> {
             kitty: Kitty::default(),
             titles: Titles::default(),
             events,
+            metadata,
+            listener,
             pid,
             last: None,
             named: false,
@@ -138,7 +152,7 @@ impl<P: EventedReadWrite> Tapped<P> {
         self.scanner.feed(read, &mut |found| {
             report(
                 found,
-                events,
+                |event| Metadata::publish(&self.metadata, self.listener.as_ref(), events, event),
                 pid,
                 last,
                 (kitty, titles, named),
@@ -202,7 +216,7 @@ impl<P: EventedReadWrite> Tapped<P> {
 /// Sends the session what the scanner found, with `holder`'s group.
 fn report(
     found: Found,
-    events: &UnboundedSender<PtyEvent>,
+    emit: impl FnOnce(PtyEvent),
     pid: u32,
     last: &mut Option<PathBuf>,
     (kitty, titles, named): (&mut Kitty, &mut Titles, &mut bool),
@@ -268,9 +282,7 @@ fn report(
             }
         }
     };
-    if events.unbounded_send(event).is_err() {
-        log::debug!("pty {pid}: an event after its session closed");
-    }
+    emit(event);
 }
 
 impl<P: EventedReadWrite> EventedReadWrite for Tapped<P> {

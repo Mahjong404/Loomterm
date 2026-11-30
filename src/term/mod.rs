@@ -47,8 +47,8 @@ pub use fonts::{ICONS, MONO, load_font};
 #[cfg(all(windows, test))]
 pub(crate) use pty::beside_test;
 pub use pty::{
-    ConfigUpdate, Events, Launch, Listener, Pty, PtyEvent, RuntimeConfig, ShutdownOutcome, fit,
-    spawn,
+    ConfigUpdate, Events, Launch, Listener, Metadata, MetadataChange, Pty, PtyEvent, RuntimeConfig,
+    Shell, ShutdownOutcome, fit, spawn,
 };
 #[cfg(windows)]
 pub use pty::{Raw, adopt};

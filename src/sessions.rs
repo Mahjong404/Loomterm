@@ -76,8 +76,10 @@ impl Session {
     /// The look its mark takes from its terminal now.
     pub fn looks(&self, cx: &App) -> Option<Look> {
         let view = self.terminal().read(cx);
-        let failed = view.ended().is_some_and(|code| code != 0);
-        look(view.records().shown().map(|(_, record)| record), failed)
+        view.with_metadata(|state| {
+            let failed = state.ended.is_some_and(|code| code != 0);
+            look(state.records.shown().map(|(_, record)| record), failed)
+        })
     }
 
     /// Notes the look its mark takes `now`; true while the mark moves.
@@ -242,8 +244,11 @@ fn mark(session: &Session, now: Instant, cx: &App) -> Option<AnyElement> {
     let tip = Tooltip::rich(move |window, cx| {
         let lines = watched.upgrade().map_or_else(Vec::new, |terminal| {
             let view = terminal.read(cx);
-            let failed = view.ended().filter(|&code| code != 0);
-            hover(view.records(), failed, cx.global::<I18n>())
+            let words = cx.global::<I18n>();
+            view.with_metadata(|state| {
+                let failed = state.ended.filter(|&code| code != 0);
+                hover(&state.records, failed, words)
+            })
         });
         let room = window.viewport_size().height - rems(3.).to_pixels(window.rem_size());
         div()
@@ -274,7 +279,7 @@ pub fn hover(records: &Records, failed: Option<i32>, words: &I18n) -> Vec<Shared
     let mut lines: Vec<SharedString> = records
         .iter()
         .take(LISTED)
-        .map(|(id, record)| line(records, id, record, words).into())
+        .map(|(id, record)| line(records.app(id), record, words).into())
         .collect();
     let more = records.iter().count().saturating_sub(LISTED);
     if more > 0 {
@@ -287,12 +292,8 @@ pub fn hover(records: &Records, failed: Option<i32>, words: &I18n) -> Vec<Shared
 }
 
 /// A record as hover and notifications say it: its state, then its app, title and message.
-pub fn line(records: &Records, id: &str, record: &Record, words: &I18n) -> String {
-    let parts = [
-        records.app(id),
-        record.title.as_deref(),
-        record.msg.as_deref(),
-    ];
+pub fn line(app: Option<&str>, record: &Record, words: &I18n) -> String {
+    let parts = [app, record.title.as_deref(), record.msg.as_deref()];
     let said: Vec<String> = parts.into_iter().flatten().map(plain).collect();
     let state = label(record, words);
     if said.is_empty() {

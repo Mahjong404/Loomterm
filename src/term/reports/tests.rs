@@ -89,13 +89,13 @@ fn a_notification_says_its_text_as_text() {
 #[test]
 fn a_command_posts_its_end_once_it_ran_5_seconds() {
     let start = Instant::now();
-    assert!(!ran_long(start, start), "no time ran");
+    assert!(!ran_long(Duration::ZERO), "no time ran");
     let under = start + Duration::from_secs(5) - Duration::from_nanos(1);
-    assert!(!ran_long(start, under), "just under stays quiet");
     assert!(
-        ran_long(start, start + Duration::from_secs(5)),
-        "the boundary tells"
+        !ran_long(under.duration_since(start)),
+        "just under stays quiet"
     );
+    assert!(ran_long(Duration::from_secs(5)), "the boundary tells");
 }
 
 #[test]
@@ -108,6 +108,7 @@ fn a_session_posts_unless_it_is_the_one_shown_in_an_active_window() {
 
 #[test]
 fn waiting_done_and_error_post_and_work_and_rest_do_not() {
+    use crate::term::State;
     for (state, posts) in [
         (State::Blocked, true),
         (State::Done, true),
@@ -115,7 +116,7 @@ fn waiting_done_and_error_post_and_work_and_rest_do_not() {
         (State::Working, false),
         (State::Idle, false),
     ] {
-        assert_eq!(tells(state), posts, "{state:?}");
+        assert_eq!(state.notifies(), posts, "{state:?}");
     }
 }
 

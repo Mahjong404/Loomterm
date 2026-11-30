@@ -9,7 +9,7 @@ use alacritty_terminal::{
 };
 use gpui::Context;
 
-use super::{click::Shell, graphics::PLACEHOLDER, prompts, view::TerminalView};
+use super::{graphics::PLACEHOLDER, prompts, pty::Shell, view::TerminalView};
 
 /// Drops the history and the screen's rows above `top`, its images too; the lines dropped, none on the alternate screen.
 fn clear<T: EventListener>(term: &mut Term<T>, top: usize) -> Option<usize> {
@@ -60,7 +60,11 @@ impl TerminalView {
         let top = if cfg!(windows) {
             0
         } else {
-            top(&term, self.shell != Shell::Busy)
+            top(
+                &term,
+                self.pty
+                    .with_metadata(|metadata| metadata.shell != Shell::Busy),
+            )
         };
         let dropped = clear(&mut term, top);
         drop(term);
