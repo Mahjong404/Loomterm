@@ -10,18 +10,14 @@ use alacritty_terminal::{
     },
 };
 use ely_gpui_component::{
-    editor::{FindOptions, FindWidget, find_all},
+    editor::{FindOptions, find_all},
     forms::{InputEvent, TextInput},
 };
-use gpui::{
-    AppContext, Context, Entity, Focusable, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Subscription, Window, div,
-};
+use gpui::{AppContext, Context, Entity, Focusable, Hsla, SharedString, Subscription, Window};
 
-use super::{
-    input::{FIND, FindNewer},
-    view::{TerminalEvent, TerminalView},
-};
+use super::view::{TerminalEvent, TerminalView};
+
+mod widget;
 
 /// An open find: its query and options, the matches oldest first, the one stepped to.
 pub struct Finder {
@@ -261,7 +257,6 @@ impl TerminalView {
                 let input = cx.subscribe_in(&query, window, |view, _, event, _, cx| match event {
                     InputEvent::Changed => view.search(true, cx),
                     InputEvent::Submit => view.step(false, cx),
-                    // It may draw past a narrow pane.
                     InputEvent::Focus => cx.emit(TerminalEvent::Focused),
                     InputEvent::Blur => {}
                 });
@@ -364,35 +359,6 @@ impl TerminalView {
             finder.options = options;
             self.search(true, cx);
         }
-    }
-
-    /// The find box over the grid; Shift-Enter steps to a newer match.
-    pub(super) fn find_box(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let finder = self.finder.as_ref()?;
-        let (flip, step, close, back) = (cx.entity(), cx.entity(), cx.entity(), cx.entity());
-        let total = finder.found.hits.len();
-        let widget = FindWidget::new(
-            ("find", cx.entity_id()),
-            &finder.query,
-            finder.current,
-            total,
-        )
-        .options(finder.options)
-        .on_options(move |options, _, cx| flip.update(cx, |view, cx| view.set_options(options, cx)))
-        .on_step(move |newer, _, cx| step.update(cx, |view, cx| view.step(newer, cx)))
-        .on_close(move |window, cx| close.update(cx, |view, cx| view.close_find(window, cx)));
-        let widget = match &finder.error {
-            Some(error) => widget.error(error.clone()),
-            None => widget,
-        };
-        Some(
-            div()
-                .key_context(FIND)
-                .on_action(move |_: &FindNewer, _, cx| {
-                    back.update(cx, |view, cx| view.step(true, cx))
-                })
-                .child(widget),
-        )
     }
 }
 
