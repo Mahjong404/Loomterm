@@ -72,11 +72,20 @@ impl Drop for Pty {
         if let Some(backend) = self.backend.take() {
             backend.close(&mut self.conout, self.startup.take());
         }
-        log::trace!("pty teardown: joining pipe threads");
+        if self.spawned {
+            // A process that missed console attachment can survive closing HPCON. Settle
+            // its lifetime while the output helper is still draining independently.
+            log::trace!("pty teardown: waiting for the spawned process");
+            self.child_watcher.wait_for_exit(true);
+        }
+        log::trace!("pty teardown: joining the input pipe thread");
         self.conin.finish();
+        log::trace!("pty teardown: joining the output pipe thread");
         self.conout.finish();
-        log::trace!("pty teardown: waiting for process");
-        self.child_watcher.wait_for_exit(self.spawned);
+        if !self.spawned {
+            log::trace!("pty teardown: waiting for the adopted process");
+            self.child_watcher.wait_for_exit(false);
+        }
     }
 }
 
