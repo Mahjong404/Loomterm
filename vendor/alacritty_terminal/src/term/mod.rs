@@ -447,7 +447,32 @@ impl<T> Term<T> {
     ///
     /// Reading a packed row unpacks it again until the next pass.
     pub fn compact(&mut self) -> usize {
-        self.grid.compact(pack::pack) + self.inactive_grid.compact(pack::pack)
+        self.compact_history_batch(usize::MAX).1
+    }
+
+    pub(crate) fn attach_history(&mut self, activity: std::sync::Arc<crate::grid::HistoryActivity>) {
+        self.grid.attach_history(activity.clone());
+        self.inactive_grid.attach_history(activity);
+    }
+
+    /// Delay maintenance when a caller is about to traverse history already decoded by a read.
+    pub fn note_history_access(&self) {
+        self.grid.note_history_access();
+    }
+
+    pub(crate) fn history_pending(&mut self) -> bool {
+        self.grid.history_pending() || self.inactive_grid.history_pending()
+    }
+
+    /// Pack a bounded number of candidate rows across both grids.
+    #[doc(hidden)]
+    pub fn compact_history_batch(&mut self, limit: usize) -> (usize, usize) {
+        let (active, changed) = self.grid.compact_batch(pack::pack, limit);
+        if active == limit {
+            return (active, changed);
+        }
+        let (inactive, other) = self.inactive_grid.compact_batch(pack::pack, limit - active);
+        (active + inactive, changed + other)
     }
 
     #[inline]
@@ -622,6 +647,9 @@ impl<T> Term<T> {
     pub fn selection_to_string(&self) -> Option<String> {
         let selection_range = self.selection.as_ref().and_then(|s| s.to_range(self))?;
         let SelectionRange { start, end, .. } = selection_range;
+        if start.line < Line(0) {
+            self.note_history_access();
+        }
 
         let mut res = String::new();
 

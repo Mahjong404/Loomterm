@@ -142,6 +142,10 @@ impl<T> Storage<T> {
         self.len
     }
 
+    pub(super) fn capacity_rows(&self) -> usize {
+        self.inner.len()
+    }
+
     /// Swap two lines' rows, packed or not.
     pub fn swap(&mut self, a: Line, b: Line) {
         let a = self.compute_index(a);
@@ -189,19 +193,27 @@ impl<T> Storage<T> {
         buffer.into_iter().map(Slot::into_row).collect()
     }
 
-    /// Pack `lines`, idle history, or drop unpacked copies; how many changed.
-    pub fn compact(&mut self, lines: std::ops::Range<Line>, packer: Packer<T>) -> usize {
-        let mut packed = 0;
-        for line in lines.start.0..lines.end.0 {
-            let index = self.compute_index(Line(line));
-            packed += usize::from(self.inner[index].pack(packer));
+    pub(super) fn pack_slot(&mut self, slot: usize, packer: Packer<T>) -> bool {
+        self.inner[slot].pack(packer)
+    }
+
+    pub(super) fn slot(&self, index: usize) -> &Slot<T> {
+        &self.inner[index]
+    }
+
+    /// Logical rows run backwards through up to two contiguous physical ranges.
+    pub(super) fn physical_ranges(&self, lines: std::ops::Range<Line>) -> [std::ops::Range<usize>; 2] {
+        if lines.start >= lines.end {
+            return [0..0, 0..0];
         }
-        packed
+        let start = self.compute_index(lines.end - 1);
+        let end = self.compute_index(lines.start) + 1;
+        if start < end { [start..end, 0..0] } else { [start..self.inner.len(), 0..end] }
     }
 
     /// Compute actual index in underlying storage given the requested index.
     #[inline]
-    fn compute_index(&self, requested: Line) -> usize {
+    pub(super) fn compute_index(&self, requested: Line) -> usize {
         debug_assert!(requested.0 < self.visible_lines as i32);
 
         let positive = -(requested - self.visible_lines).0 as usize - 1;

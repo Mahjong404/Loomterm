@@ -2,34 +2,7 @@
 
 use super::*;
 
-/// How long output and scrolling rest before history packs.
-const IDLE: Duration = Duration::from_secs(2);
-
 impl TerminalView {
-    /// Packs idle history every two seconds output and scrolling rest.
-    pub(super) fn compactor(cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn(async move |view, cx| {
-            loop {
-                cx.background_executor().timer(IDLE).await;
-                let alive = view.update(cx, |view, _| {
-                    if view.stirred.elapsed() < IDLE {
-                        return;
-                    }
-                    let changed = view.pty.term.lock().compact();
-                    if changed > 0 {
-                        log::debug!(
-                            "terminal {}: {changed} idle history rows packed",
-                            view.pty.pid
-                        );
-                    }
-                });
-                if alive.is_err() {
-                    break;
-                }
-            }
-        })
-    }
-
     pub(super) fn handle(&mut self, events: Vec<PtyEvent>, cx: &mut Context<Self>) {
         let drawn = events
             .iter()
@@ -65,7 +38,6 @@ impl TerminalView {
             cx.emit(TerminalEvent::Closed(outcome));
         }
         if drawn {
-            self.stirred = Instant::now();
             let kitty = *self.pty.term.lock().mode() & TermMode::KITTY_KEYBOARD_PROTOCOL;
             if kitty != self.kitty {
                 log::debug!("terminal {}: kitty keyboard flags {kitty:?}", self.pty.pid);

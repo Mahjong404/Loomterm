@@ -11,6 +11,7 @@ use crate::term::cell::{Flags, ResetDiscriminant};
 use crate::vte::ansi::{CharsetIndex, StandardCharset};
 
 pub mod resize;
+mod history;
 mod row;
 mod slot;
 mod storage;
@@ -19,6 +20,8 @@ mod tests;
 
 pub use self::row::Row;
 pub use self::slot::{PackedRow, Packer};
+pub(crate) use self::history::HistoryActivity;
+use self::history::History;
 use self::storage::Storage;
 
 pub trait GridCell: Sized {
@@ -122,6 +125,9 @@ pub struct Grid<T> {
     /// columns in that row.
     raw: Storage<T>,
 
+    #[cfg_attr(feature = "serde", serde(skip, default = "History::unindexed"))]
+    history: History,
+
     /// Number of columns.
     columns: usize,
 
@@ -143,6 +149,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     pub fn new(lines: usize, columns: usize, max_scroll_limit: usize) -> Grid<T> {
         Grid {
             raw: Storage::with_capacity(lines, columns),
+            history: History::default(),
             max_scroll_limit,
             display_offset: 0,
             saved_cursor: Cursor::default(),
@@ -157,12 +164,15 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         let current_history_size = self.history_size();
         if current_history_size > history_size {
             self.raw.shrink_lines(current_history_size - history_size);
+            self.history.invalidate();
+            self.note_history_access();
         }
         self.display_offset = min(self.display_offset, history_size);
         self.max_scroll_limit = history_size;
     }
 
     pub fn scroll_display(&mut self, scroll: Scroll) {
+        let previous = self.display_offset;
         self.display_offset = match scroll {
             Scroll::Delta(count) => {
                 min(max((self.display_offset as i32) + count, 0) as usize, self.history_size())
@@ -172,6 +182,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             Scroll::Top => self.history_size(),
             Scroll::Bottom => 0,
         };
+        if self.display_offset != previous {
+            self.note_history_access();
+        }
     }
 
     fn increase_scroll_limit(&mut self, count: usize) {
@@ -273,7 +286,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // Only rotate the entire history if the active region starts at the top.
         if region.start == 0 {
             // Create scrollback for the new lines.
+            let capacity = self.raw.capacity_rows();
             self.increase_scroll_limit(positions);
+            if self.raw.capacity_rows() != capacity {
+                self.history.invalidate();
+            }
 
             // Swap the lines fixed at the top to their target positions after rotation.
             //
@@ -295,6 +312,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             for i in (region.end.0..screen_lines).rev().map(Line::from) {
                 self.raw.swap(i, i - positions);
             }
+            let new = positions.min(self.history_size()) as i32;
+            self.history.mark(self.raw.physical_ranges(Line(-new)..Line(0)));
         } else {
             // Rotate lines without moving anything into history.
             for i in (region.start.0..region.end.0 - positions as i32).map(Line::from) {
@@ -387,6 +406,7 @@ impl<T> Grid<T> {
     pub fn clear_history(&mut self) {
         // Explicitly purge all lines from history.
         self.raw.shrink_lines(self.history_size());
+        self.history.clear();
 
         // Reset display offset.
         self.display_offset = 0;
@@ -403,12 +423,14 @@ impl<T> Grid<T> {
 
         // Initialize everything with empty new lines.
         self.raw.initialize(self.max_scroll_limit - self.history_size(), self.columns);
+        self.history.invalidate();
     }
 
     /// This is used only for truncating before saving ref-tests.
     #[inline]
     pub fn truncate(&mut self) {
         self.raw.truncate();
+        self.history.invalidate();
     }
 
     /// Iterate over all cells in the grid starting at a specific point.
@@ -437,12 +459,41 @@ impl<T> Grid<T> {
         self.display_offset
     }
 
-    /// Pack the history more than a screen above the view; rows changed.
-    pub fn compact(&mut self, packer: Packer<T>) -> usize {
+    fn eligible_history(&self) -> [Range<usize>; 2] {
         let screen = self.screen_lines() as i32;
         let keep = Line(-(self.display_offset as i32) - screen);
-        let top = self.topmost_line();
-        if top < keep { self.raw.compact(top..keep, packer) } else { 0 }
+        self.raw.physical_ranges(self.topmost_line()..keep)
+    }
+
+    pub(crate) fn attach_history(&mut self, activity: std::sync::Arc<HistoryActivity>) {
+        self.history.attach(activity);
+    }
+
+    pub(crate) fn note_history_access(&self) {
+        if self.history_size() > self.screen_lines() {
+            self.history.touched();
+        }
+    }
+
+    pub(crate) fn history_pending(&mut self) -> bool {
+        self.history.pending(self.eligible_history())
+    }
+
+    /// Pack dirty history more than a screen above the view; slots examined and changed.
+    pub(crate) fn compact_batch(&mut self, packer: Packer<T>, limit: usize) -> (usize, usize) {
+        let eligible = self.eligible_history();
+        let all = self.raw.physical_ranges(self.topmost_line()..Line(0));
+        let mut changed = 0;
+        let examined = self.history.compact(eligible, all, limit, |slot| {
+            changed += usize::from(self.raw.pack_slot(slot, packer));
+        });
+        (examined, changed)
+    }
+
+    /// Whether a row is packed with no decoded copy. This inspection does not read the row.
+    #[doc(hidden)]
+    pub fn history_row_is_compact(&self, line: Line) -> bool {
+        self.raw.slot(self.raw.compute_index(line)).is_compact()
     }
 
     #[inline]
@@ -467,13 +518,18 @@ impl<T> Index<Line> for Grid<T> {
 
     #[inline]
     fn index(&self, index: Line) -> &Row<T> {
-        &self.raw[index]
+        let slot = self.raw.compute_index(index);
+        self.raw.slot(slot).row_with(|| self.history.decoded(slot))
     }
 }
 
 impl<T> IndexMut<Line> for Grid<T> {
     #[inline]
     fn index_mut(&mut self, index: Line) -> &mut Row<T> {
+        if index < Line(0) {
+            self.history.mark(self.raw.physical_ranges(index..index + 1));
+            self.history.touched();
+        }
         &mut self.raw[index]
     }
 }

@@ -16,6 +16,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         T: ResetDiscriminant<D>,
         D: PartialEq,
     {
+        let dimensions_changed = lines != self.lines || columns != self.columns;
         // Use empty template cell for resetting cells due to resize.
         let template = mem::take(&mut self.cursor.template);
 
@@ -33,6 +34,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         // Restore template cell.
         self.cursor.template = template;
+        if dimensions_changed {
+            self.history.invalidate();
+            self.note_history_access();
+        }
     }
 
     /// Add lines to the visible area.

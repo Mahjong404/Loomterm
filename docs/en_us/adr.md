@@ -40,6 +40,10 @@ SettingsStore persists application settings. Runtime launch and live updates sha
 
 Reuse `Tapped` for protocol recognition and holder detection. Apply shell and agent state as the Worker reads each complete sequence. Metadata has its own lock, while ordinary text follows the existing scanner and VTE path. The Client coalesces display changes and retains the title, state, or command duration associated with notification triggers. Borrowing fields on demand preserves the existing record capacity and allows headless callers to read state with no event consumer. [Runtime and rendering](architecture.md#6-runtime-and-rendering)
 
+### Maintain history in batches on the PTY Worker
+
+Reuse the EventLoop and two-second idle policy so headless sessions can compact their history. Each grid tracks pending bits by physical ring slot. Scrolling marks rows entering history, and decoding marks slots with newly materialized copies. Resize, reflow, and storage layout changes rebuild the index against the new bounds. Maintenance tries the fair Term lock without blocking and examines up to 64 rows per batch, with smaller batches for wider grids. This preserves the PackedRow encoding, viewport protection, and on-demand recovery while shortening individual lock holds for long histories. When both grids have no eligible work, the Worker waits for PTY or history activity. [Runtime and rendering](architecture.md#6-runtime-and-rendering)
+
 ### Reuse tabs and splits with separate Pane and Terminal identities
 
 Preserve optional grouping and split layout while separating work identity from layout leaves and GPUI entities. Move, group, and rename operations retain the Terminal. The product uses one active GUI and a shared control and events boundary for multiple CLI callers. [Domain model](architecture.md#4-domain-model)

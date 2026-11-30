@@ -10,12 +10,13 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use log::error;
 use polling::{Event as PollingEvent, Events, PollMode, Poller};
 
 use crate::event::{self, Event, EventListener, WindowSize};
+use crate::grid::{Dimensions, HistoryActivity};
 use crate::sync::FairMutex;
 use crate::term::Term;
 use crate::{thread, tty};
@@ -26,6 +27,11 @@ pub(crate) const READ_BUFFER_SIZE: usize = 0x10_0000;
 
 /// Max bytes to read from the PTY while the terminal is locked.
 const MAX_LOCKED_READ: usize = u16::MAX as usize;
+const HISTORY_IDLE: Duration = Duration::from_secs(2);
+const HISTORY_BATCH_DELAY: Duration = Duration::from_millis(1);
+const HISTORY_LOCK_RETRY: Duration = Duration::from_millis(10);
+const HISTORY_BATCH_ROWS: usize = 64;
+const HISTORY_BATCH_CELLS: usize = 8192;
 
 /// Messages that may be sent to the `EventLoop`.
 #[derive(Debug)]
@@ -58,6 +64,7 @@ pub struct EventLoop<T: tty::EventedPty, U: EventListener> {
     tx: Sender<Msg>,
     terminal: Arc<FairMutex<Term<U>>>,
     event_proxy: U,
+    history: Arc<HistoryActivity>,
     drain_on_exit: bool,
     ref_test: bool,
 }
@@ -76,7 +83,9 @@ where
         ref_test: bool,
     ) -> io::Result<EventLoop<T, U>> {
         let (tx, rx) = mpsc::channel();
-        let poll = Poller::new()?.into();
+        let poll = Arc::new(Poller::new()?);
+        let history = Arc::new(HistoryActivity::new(&poll));
+        terminal.lock().attach_history(history.clone());
         Ok(EventLoop {
             poll,
             pty,
@@ -84,6 +93,7 @@ where
             rx: PeekableReceiver::new(rx),
             terminal,
             event_proxy,
+            history,
             drain_on_exit,
             ref_test,
         })
@@ -170,6 +180,11 @@ where
             }
         }
 
+        if processed > 0 {
+            let pending = terminal.as_mut().is_some_and(|term| term.history_pending());
+            state.history_due = pending.then(|| Instant::now() + HISTORY_IDLE);
+        }
+
         // Queue terminal redraw unless all processed bytes were synchronized.
         if state.parser.sync_bytes_count() < processed && processed > 0 {
             self.event_proxy.send_event(Event::Wakeup);
@@ -220,6 +235,28 @@ where
         })
     }
 
+    fn maintain_history(&self, state: &mut State) {
+        let now = Instant::now();
+        if self.history.take() {
+            state.history_due = Some(now + HISTORY_IDLE);
+        }
+        if state.history_due.is_none_or(|due| now < due) {
+            return;
+        }
+        let Some(mut terminal) = self.terminal.try_lock() else {
+            state.history_due = Some(now + HISTORY_LOCK_RETRY);
+            return;
+        };
+        // Access may arrive while the poller is waking or before this lock is acquired.
+        if self.history.take() {
+            state.history_due = Some(Instant::now() + HISTORY_IDLE);
+            return;
+        }
+        let limit = (HISTORY_BATCH_CELLS / terminal.columns()).clamp(1, HISTORY_BATCH_ROWS);
+        terminal.compact_history_batch(limit);
+        state.history_due = terminal.history_pending().then(|| Instant::now() + HISTORY_BATCH_DELAY);
+    }
+
     /// Run on the calling worker and return the still-owned PTY with its exit reason.
     pub fn run(mut self) -> (Self, State, io::Result<LoopExit>) {
         let mut state = State::default();
@@ -242,10 +279,9 @@ where
         };
 
         let outcome = 'event_loop: loop {
-            // Wakeup the event loop when a synchronized update timeout was reached.
-            let handler = state.parser.sync_timeout();
-            let timeout =
-                handler.sync_timeout().map(|st| st.saturating_duration_since(Instant::now()));
+            let sync = state.parser.sync_timeout().sync_timeout();
+            let timeout = sync.or(state.history_due)
+                .map(|due| due.saturating_duration_since(Instant::now()));
 
             events.clear();
             if let Err(err) = self.poll.wait(&mut events, timeout) {
@@ -253,13 +289,6 @@ where
                     ErrorKind::Interrupted => continue,
                     _ => break 'event_loop Err(err),
                 }
-            }
-
-            // Handle synchronized update timeout.
-            if events.is_empty() && self.rx.peek().is_none() {
-                state.parser.stop_sync(&mut *self.terminal.lock());
-                self.event_proxy.send_event(Event::Wakeup);
-                continue;
             }
 
             // Handle channel events, if there are any.
@@ -316,6 +345,17 @@ where
                     },
                     _ => (),
                 }
+            }
+
+            if state.parser.sync_timeout().sync_timeout().is_some_and(|due| due <= Instant::now()) {
+                let mut terminal = self.terminal.lock();
+                state.parser.stop_sync(&mut *terminal);
+                state.history_due = terminal.history_pending().then(|| Instant::now() + HISTORY_IDLE);
+                self.event_proxy.send_event(Event::Wakeup);
+            }
+
+            if self.rx.peek().is_none() && state.parser.sync_timeout().sync_timeout().is_none() {
+                self.maintain_history(&mut state);
             }
 
             // Register write interest if necessary.
@@ -414,6 +454,7 @@ pub struct State {
     write_list: VecDeque<Cow<'static, [u8]>>,
     writing: Option<Writing>,
     parser: ansi::Processor,
+    history_due: Option<Instant>,
 }
 
 impl State {

@@ -299,7 +299,11 @@ impl TerminalView {
             return;
         };
         let query = finder.query.read(cx).text().to_string();
-        let found = Found::search(&self.pty.term.lock(), &query, finder.options);
+        let found = {
+            let term = self.pty.term.lock();
+            term.note_history_access();
+            Found::search(&term, &query, finder.options)
+        };
         let (found, error) = match found {
             Ok(found) => (found, None),
             Err(error) => {

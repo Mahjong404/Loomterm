@@ -441,6 +441,7 @@ impl TerminalView {
     /// Scrolls to the prompt before or after the view's top; with none there, nothing moves.
     pub(super) fn scroll_to_prompt(&mut self, up: bool, cx: &mut Context<Self>) {
         let mut term = self.pty.term.lock();
+        term.note_history_access();
         let Some(offset) = jump(&term, up) else {
             log::debug!(
                 "terminal {}: no prompt {}",

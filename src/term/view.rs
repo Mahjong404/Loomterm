@@ -109,12 +109,6 @@ pub struct TerminalView {
     _blink: Task<()>,
     /// Wakes the view at its animations' next frame.
     animate: Option<Task<()>>,
-    /// Packs idle history once output and scrolling rest.
-    _compactor: Task<()>,
-    /// When output last came or the view last moved.
-    stirred: Instant,
-    /// The view's place in the history as last drawn.
-    offset: usize,
     _herdr: Task<()>,
     _focus: [Subscription; 3],
     _settings: Subscription,
@@ -175,9 +169,6 @@ impl TerminalView {
             _events: Self::pump(events, cx),
             _blink: Self::blink(cx),
             animate: None,
-            _compactor: Self::compactor(cx),
-            stirred: Instant::now(),
-            offset: 0,
             _herdr: super::herdr::follow(cx),
             _settings: cx.observe_global::<SettingsStore>(move |view, cx| {
                 let next = SettingsStore::get(cx).runtime_config();
@@ -367,12 +358,7 @@ impl Render for TerminalView {
         });
         let blinks = term.cursor_style().blinking;
         let span = Span::of(&term);
-        let offset = term.grid().display_offset();
         drop(term);
-        if offset != self.offset {
-            self.offset = offset;
-            self.stirred = Instant::now();
-        }
         let focused = self.focus.is_focused(window) && window.is_window_active();
         self.blinking = focused && blinks;
         if !self.blinking {
