@@ -3,13 +3,16 @@ use std::{
     path::Path,
 };
 
-use windows_sys::Win32::System::Console::{
-    ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-    GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleMode,
-    SetConsoleTitleW,
+use windows_sys::Win32::{
+    Foundation::HANDLE,
+    System::Console::{
+        ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+        GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleMode,
+        SetConsoleTitleW,
+    },
 };
 
-use super::{colors, history, metadata, *};
+use super::{colors, history, metadata, readiness, *};
 
 const SCENARIO: &str = "LOOMTERM_CONPTY_TEST_SCENARIO";
 
@@ -54,6 +57,7 @@ fn console_child() {
         "colors" => colors::child(&mut console, false),
         "colors-other" => colors::child(&mut console, true),
         "history" => history::child(&mut console),
+        "readiness" => readiness::child(&mut console),
         "metadata" => metadata::child(&mut console),
         "metadata-other" => {
             console.title("other-runtime");
@@ -88,32 +92,56 @@ fn console_child() {
         }
         _ => panic!("unknown ConPTY probe {scenario}"),
     };
+    console.restore_modes().unwrap();
     std::process::exit(code);
 }
 
 pub(super) struct Console {
     input: io::StdinLock<'static>,
     output: io::StdoutLock<'static>,
+    initial_modes: Option<[(HANDLE, u32); 2]>,
 }
 
 impl Console {
     fn open() -> Self {
         // The process owns these standard console handles. Win32 borrows them for each call.
-        unsafe {
+        let initial_modes = unsafe {
             let input = GetStdHandle(STD_INPUT_HANDLE);
             let output = GetStdHandle(STD_OUTPUT_HANDLE);
-            let mut mode = 0;
-            check(SetConsoleMode(input, ENABLE_VIRTUAL_TERMINAL_INPUT));
-            check(GetConsoleMode(output, &mut mode));
-            check(SetConsoleMode(
-                output,
-                mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-            ));
-        }
-        Self {
+            let mut input_mode = 0;
+            let mut output_mode = 0;
+            check(GetConsoleMode(input, &mut input_mode));
+            check(GetConsoleMode(output, &mut output_mode));
+            [(input, input_mode), (output, output_mode)]
+        };
+        let console = Self {
             input: io::stdin().lock(),
             output: io::stdout().lock(),
+            initial_modes: Some(initial_modes),
+        };
+        let [(input, _), (output, output_mode)] = initial_modes;
+        unsafe {
+            check(SetConsoleMode(input, ENABLE_VIRTUAL_TERMINAL_INPUT));
+            check(SetConsoleMode(
+                output,
+                output_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+            ));
         }
+        console
+    }
+
+    // A probe running as a shell command returns control of the console to that shell.
+    fn restore_modes(&mut self) -> io::Result<()> {
+        let Some(modes) = self.initial_modes.take() else {
+            return Ok(());
+        };
+        let [input, output] = modes.map(|(handle, mode)| {
+            if unsafe { SetConsoleMode(handle, mode) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+        input.and(output)
     }
 
     pub(super) fn send(&mut self, text: &str) {
@@ -147,6 +175,12 @@ impl Console {
             "unexpected ConPTY reply: {:?}",
             String::from_utf8_lossy(&reply)
         );
+    }
+}
+
+impl Drop for Console {
+    fn drop(&mut self) {
+        let _ = self.restore_modes();
     }
 }
 

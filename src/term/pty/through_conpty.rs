@@ -15,6 +15,7 @@ mod history;
 mod launch_config;
 mod lifecycle;
 mod metadata;
+mod readiness;
 
 fn start_powershell(script: &str, size: (usize, usize), cell: (u16, u16)) -> (Pty, Events) {
     start_powershell_with_palette(script, size, cell, TerminalPalette::default())

@@ -17,6 +17,8 @@
 
 Reuse shell integration, bundled Windows ConPTY, Unix PTY, Alacritty/VTE, GPUI Frame/Paint, and platform adapters. Establish module dependency direction within the existing Cargo package first. Introduce a separate compilation boundary when the Daemon's dependencies require it. Keep one runtime implementation.
 
+Build the independent Daemon target around the existing `Pty` entry point. Separate shell quoting, prompt marks, and clipboard protocol data from the GPUI drop, navigation, and desktop adapters that share their modules. Retain the Windows Adopt runtime entry point and system COM receiver at their respective boundaries. Reuse logical graphics state and address independent animation scheduling and transport with the Surface and graphics work.
+
 The preflight's headless ConPTY query and exit cases can become runtime acceptance tests. Reuse its Job lifecycle, abnormal client exit, reconnect, and Kitty painting methods. The existing `through_conpty` tests already exercise a real terminal without a GPUI Application. The former Loomterm runtime registry, same-user IPC, and slow-client constraints inform the design. Herdr, Ghostty, and the old TUI remain in the legacy history.
 
 ## Feature sequence and acceptance
@@ -45,6 +47,14 @@ Develop each feature from the active `main`. After it passes acceptance, review 
 ## Core reply boundary
 
 The `through_conpty` test uses a native console child to read device attributes, character dimensions, text area pixels, and cell pixels. The test receives the bytes read by the child through terminal titles and covers startup dimensions, a grid resize, and a pixel-only resize. The child uses the existing isolated Job cleanup. A separate scenario exercises PowerShell integration. See [Architecture](architecture.md#6-runtime-and-rendering) and the [ADR](adr.md#use-the-pty-input-channel-for-core-protocol-replies) for ownership and lock order.
+
+## Headless Runtime acceptance
+
+On Windows, `through_conpty::readiness::windows_headless_runtime_combines_shell_protocol_history_and_shutdown` loads production shell integration in PowerShell and reads protocol replies through a native probe attached to its console. It verifies launch parameters, the working directory, shell and agent state, size and palette updates, and Unicode history compaction, recovery, and repacking. A second Runtime verifies state isolation and explicit stop. The first verifies natural exit and final state. Both use controlled work processes in an isolated Job, covering both paused event consumption and a dropped receiver.
+
+The native probe saves the input and output console modes, restores them after reading protocol replies, and attempts restoration on early return through its destructor. Windows CI runs this scenario as a native test.
+
+After the early shutdown fix and combined regression land, the independent Runtime build target precedes the User Daemon lifecycle. The IPC event queue, image transport, and default-terminal activation remain part of their respective features.
 
 ## Open implementation decisions
 
