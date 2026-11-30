@@ -456,10 +456,16 @@ impl Render for TerminalView {
                 |_, _, _| {},
                 move |_, _, window, cx| super::pointer::follow_drag(&this, window, cx),
             ))
-            .children(
-                self.find_box(cx)
-                    .map(|found| div().absolute().top_2().right_4().child(found)),
-            )
+            .children(self.find_box(cx).map(|found| {
+                div()
+                    .absolute()
+                    .top_2()
+                    .left_2()
+                    .right_4()
+                    .flex()
+                    .justify_end()
+                    .child(found)
+            }))
             .children(self.clipboard_prompt(cx))
             .children(self.paste_prompt(cx))
     }
