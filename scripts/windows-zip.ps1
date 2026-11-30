@@ -4,8 +4,11 @@ cargo build --release --locked
 if ($LASTEXITCODE -ne 0) { throw "windows-zip: cargo build failed" }
 $version = ((cargo pkgid) -split '[#@]')[-1]
 if ($version -notmatch '^[0-9]') { throw "windows-zip: cargo pkgid names no version" }
-$arch = @{ AMD64 = 'x86_64'; ARM64 = 'aarch64' }[$env:PROCESSOR_ARCHITECTURE]
-if (-not $arch) { throw "windows-zip: no name for $env:PROCESSOR_ARCHITECTURE" }
+$hostLine = rustc -vV | Where-Object { $_ -like 'host: *' }
+if ($hostLine -notmatch '^host: (x86_64|aarch64)-pc-windows-') {
+    throw "windows-zip: unsupported Rust host ($hostLine)"
+}
+$arch = $Matches[1]
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
 $out = Join-Path $target 'release'
 $zip = Join-Path $out "Loomterm-$version-windows-$arch.zip"
