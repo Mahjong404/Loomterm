@@ -60,6 +60,8 @@ V04 observed a Shell inside a Job retain its variables and working directory acr
 
 Loomterm first reuses a ready same-user instance. To start a new instance, it chooses explicit breakaway or ordinary process creation based on immediate Job permissions. The serving process reports its lifecycle capability from actual Job membership. Compatible startup shares the same service, instance coordination, and resource ownership. Strict startup checks the child before endpoint binding and verifies the capability of the instance that wins the endpoint. Ordinary callers can use host-managed mode. Callers that require independence request it explicitly. Windows CI exercises supervised service and production host-managed startup, including launcher termination, Job closure, and restart. Production independence is verified separately and records environment blocks explicitly.
 
+Windows startup disables handle inheritance in `CreateProcessW`. This lets CLI callers see EOF after the launcher exits while the Daemon remains live.
+
 ### Reuse tabs and splits with separate Pane and Terminal identities
 
 Preserve optional grouping and split layout while separating work identity from layout leaves and GPUI entities. Move, group, and rename operations retain the Terminal. The product uses one active GUI and a shared control and events boundary for multiple CLI callers. [Domain model](architecture.md#4-domain-model)
