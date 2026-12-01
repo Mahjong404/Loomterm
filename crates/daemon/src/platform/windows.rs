@@ -22,13 +22,7 @@ pub(crate) use pipe::{Connection, Endpoint, Server, WakeHandle};
 pub(crate) fn spawn_detached(command: &mut Command) -> io::Result<Child> {
     let mut flags = CREATE_NO_WINDOW;
     if in_job(current_process())? {
-        let limits = job_limits()?;
-        if limits & JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK == 0 {
-            if limits & JOB_OBJECT_LIMIT_BREAKAWAY_OK == 0 {
-                return Err(job_error("launcher immediate Job prohibits breakaway"));
-            }
-            flags |= CREATE_BREAKAWAY_FROM_JOB;
-        }
+        flags |= breakaway_flag(job_limits()?)?;
     }
 
     let mut child = command
@@ -52,6 +46,17 @@ pub(crate) fn spawn_detached(command: &mut Command) -> io::Result<Child> {
         child.wait()?;
     }
     Err(error)
+}
+
+fn breakaway_flag(limits: u32) -> io::Result<u32> {
+    // A silent breakaway can leave the child in an ancestor that requires an explicit request.
+    if limits & JOB_OBJECT_LIMIT_BREAKAWAY_OK != 0 {
+        Ok(CREATE_BREAKAWAY_FROM_JOB)
+    } else if limits & JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK != 0 {
+        Ok(0)
+    } else {
+        Err(job_error("launcher immediate Job prohibits breakaway"))
+    }
 }
 
 pub(crate) fn verify_detached() -> io::Result<()> {
@@ -101,4 +106,25 @@ fn job_error(reason: &str) -> io::Error {
         io::ErrorKind::PermissionDenied,
         format!("Windows Job policy: {reason}"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn job_policy_selects_the_permitted_creation_mode() {
+        let explicit = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        let silent = JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+        assert_eq!(
+            breakaway_flag(explicit | silent).unwrap(),
+            CREATE_BREAKAWAY_FROM_JOB
+        );
+        assert_eq!(breakaway_flag(explicit).unwrap(), CREATE_BREAKAWAY_FROM_JOB);
+        assert_eq!(breakaway_flag(silent).unwrap(), 0);
+        assert_eq!(
+            breakaway_flag(0).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
 }
