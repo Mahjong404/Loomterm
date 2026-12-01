@@ -20,6 +20,9 @@ use crate::{
 
 const MAX_CLIENTS: usize = 8;
 
+#[cfg(test)]
+mod supervised_tests;
+
 struct Stop {
     reply: SyncSender<Reply>,
     deadline: Instant,

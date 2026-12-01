@@ -15,11 +15,11 @@ use alacritty_terminal::{
     index::{Column, Line, Point},
 };
 use anyhow::{Context, ensure};
-use loomterm_runtime::term::{Pty, ShutdownOutcome, spawn};
+use loomterm_runtime::term::{Pty, Shell, ShutdownOutcome, State, spawn};
 
 use crate::{
     platform::WakeHandle,
-    protocol::{LaunchSpec, TerminalState, TerminalStatus},
+    protocol::{AgentPhase, LaunchSpec, ShellPhase, TerminalState, TerminalStatus},
 };
 
 mod controls;
@@ -274,12 +274,25 @@ impl Registry {
     }
 
     fn status(&self, id: u64, pty: &Pty, state: TerminalState, screen: bool) -> TerminalStatus {
-        let (title, cwd) = pty.with_metadata(|metadata| {
+        let (title, cwd, shell, command_status, agent) = pty.with_metadata(|metadata| {
             let (local, remote) = metadata.effective_folder();
             let cwd = remote.map(|(_, path)| path).unwrap_or(local);
             (
                 bounded(metadata.title.to_string(), 256),
                 bounded(cwd.to_string_lossy().into_owned(), 2048),
+                match metadata.shell {
+                    Shell::Busy => ShellPhase::Busy,
+                    Shell::Prompting(_) => ShellPhase::Prompting,
+                    Shell::Reading(_) => ShellPhase::Reading,
+                },
+                metadata.ended,
+                metadata.records.shows().map(|state| match state {
+                    State::Idle => AgentPhase::Idle,
+                    State::Working => AgentPhase::Working,
+                    State::Done => AgentPhase::Done,
+                    State::Blocked => AgentPhase::Blocked,
+                    State::Error => AgentPhase::Error,
+                }),
             )
         });
         let screen = screen.then(|| {
@@ -296,6 +309,9 @@ impl Registry {
             state,
             title,
             cwd,
+            shell,
+            command_status,
+            agent,
             screen,
         }
     }

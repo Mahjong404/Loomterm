@@ -1,6 +1,8 @@
 use super::*;
 use crate::term::mouse::MouseMode;
 
+mod input_budget;
+
 /// What the scanner finds in `chunks`, each one read: a body, or `RESET`.
 fn scan(chunks: &[&[u8]]) -> Vec<String> {
     let mut scanner = Osc::default();

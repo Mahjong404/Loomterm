@@ -184,8 +184,29 @@ pub struct TerminalStatus {
     pub state: TerminalState,
     pub title: String,
     pub cwd: String,
+    pub shell: ShellPhase,
+    pub command_status: Option<i32>,
+    pub agent: Option<AgentPhase>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellPhase {
+    Busy,
+    Prompting,
+    Reading,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentPhase {
+    Idle,
+    Working,
+    Done,
+    Blocked,
+    Error,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
