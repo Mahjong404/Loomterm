@@ -40,6 +40,13 @@ struct Stop {
 
 enum Message {
     Request(Request, SyncSender<Reply>),
+    Searched {
+        terminal: String,
+        lease: String,
+        found: anyhow::Result<crate::registry::search::Found>,
+        reply: SyncSender<Reply>,
+        deadline: Instant,
+    },
     Closed,
 }
 
@@ -86,6 +93,7 @@ fn serve<'scope>(
     let mut current_stop: Option<Stop> = None;
     let mut cleanup_error = None;
     let mut gui: Option<GuiLease> = None;
+    let mut searching = false;
 
     loop {
         let failure = registry.finish_completed(|status| {
@@ -134,6 +142,30 @@ fn serve<'scope>(
         while let Ok(message) = clients.incoming.try_recv() {
             let (request, response) = match message {
                 Message::Request(request, response) => (request, response),
+                Message::Searched {
+                    terminal,
+                    lease,
+                    found,
+                    reply,
+                    deadline,
+                } => {
+                    searching = false;
+                    let result = if stopping || deadline <= Instant::now() {
+                        error("Search expired")
+                    } else if !gui
+                        .as_ref()
+                        .is_some_and(|g| g.token == lease && g.expires > Instant::now())
+                    {
+                        error("GUI lease expired during search")
+                    } else {
+                        match found.and_then(|hit| registry.finish_search(&terminal, hit)) {
+                            Ok(matched) => Reply::Search { matched },
+                            Err(cause) => error(format!("{cause:#}")),
+                        }
+                    };
+                    let _ = reply.send(result);
+                    continue;
+                }
                 Message::Closed => {
                     clients.active -= 1;
                     continue;
@@ -193,6 +225,14 @@ fn serve<'scope>(
                 } => gui_control(gui.as_ref(), token.as_deref(), || {
                     registry.input(&terminal, bytes)
                 }),
+                Request::Paste {
+                    terminal,
+                    lease,
+                    text,
+                    bracketed,
+                } => gui_control(gui.as_ref(), Some(&lease), || {
+                    registry.paste(&terminal, text, bracketed)
+                }),
                 Request::Resize {
                     terminal,
                     size,
@@ -248,9 +288,43 @@ fn serve<'scope>(
                         .as_ref()
                         .is_some_and(|g| g.token == lease && g.expires > Instant::now())
                     {
-                        match registry.search(&terminal, query, backwards) {
-                            Ok(matched) => Reply::Search { matched },
-                            Err(cause) => error(format!("{cause:#}")),
+                        if stopping || searching {
+                            error("Daemon is stopping or a search is already running")
+                        } else {
+                            match registry.prepare_search(&terminal, query, backwards) {
+                                Ok(task) => {
+                                    let deadline = Instant::now() + REQUEST_TIME;
+                                    let sender = clients.outgoing.clone();
+                                    let wake = clients.wake.clone();
+                                    let reply = response.clone();
+                                    match thread::Builder::new()
+                                        .name("loomterm-search".into())
+                                        .spawn_scoped(scope, move || {
+                                            let found = task.run(deadline);
+                                            if sender
+                                                .send(Message::Searched {
+                                                    terminal,
+                                                    lease,
+                                                    found,
+                                                    reply,
+                                                    deadline,
+                                                })
+                                                .is_ok()
+                                            {
+                                                wake.wake();
+                                            }
+                                        }) {
+                                        Ok(_) => {
+                                            searching = true;
+                                            continue;
+                                        }
+                                        Err(cause) => {
+                                            error(format!("start Terminal search: {cause}"))
+                                        }
+                                    }
+                                }
+                                Err(cause) => error(format!("{cause:#}")),
+                            }
                         }
                     } else {
                         Reply::Error {
@@ -494,7 +568,13 @@ fn gui_attach(gui: &mut Option<GuiLease>, token: Option<String>) -> Reply {
             lease.expires = expires;
             token
         }
-        (Some(_), _) => return error("a GUI client is already attached"),
+        (Some(lease), None) => {
+            let remaining = lease.expires.saturating_duration_since(now);
+            return Reply::GuiBusy {
+                retry_ms: (remaining.as_millis() as u32 + 1).min(GUI_LEASE_MS),
+            };
+        }
+        (Some(_), Some(_)) => return error("GUI lease belongs to another client"),
         (None, Some(_)) => return error("GUI lease has expired"),
         (None, None) => {
             let token = match identity() {
@@ -640,7 +720,7 @@ mod tests {
             };
             assert!(matches!(
                 request(Request::GuiAttach { token: None }),
-                Reply::Error { .. }
+                Reply::GuiBusy { .. }
             ));
             let Reply::Terminal { status } = request(Request::Create(LaunchSpec {
                 cwd: root.0.clone(),

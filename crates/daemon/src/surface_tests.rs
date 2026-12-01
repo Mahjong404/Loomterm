@@ -140,3 +140,70 @@ fn malformed_headers_and_cells_fail_before_rendering() {
     snapshot.header.columns = usize::MAX;
     assert!(snapshot.row_chunk(1, 0).is_err());
 }
+
+#[test]
+#[ignore = "Release measurement: cargo test --release -p loomterm-daemon measure_surface_updates -- --ignored --nocapture"]
+fn measure_surface_updates() {
+    use std::time::Instant;
+
+    fn measure(snapshot: &Surface, row: Option<usize>) -> (usize, u128) {
+        let start = Instant::now();
+        let mut offset = 0;
+        let mut bytes = 0;
+        loop {
+            let page = match row {
+                Some(row) => snapshot.row_chunk(row, offset),
+                None => snapshot.chunk(offset),
+            }
+            .unwrap();
+            let wire = serde_json::to_vec(&page).unwrap();
+            bytes += wire.len();
+            let decoded: SurfaceChunk = serde_json::from_slice(&wire).unwrap();
+            assert_eq!(page, decoded);
+            let Some(next) = page.next else { break };
+            offset = next;
+        }
+        (bytes, start.elapsed().as_micros())
+    }
+
+    let mut term = terminal(120, 40);
+    let mut parser: Processor = Processor::new();
+    parser.advance(
+        &mut term,
+        "\x1b[36m日志 e\u{301} / service ready\r\n"
+            .repeat(40)
+            .as_bytes(),
+    );
+    let mut previous = Surface::capture(&term, 1).unwrap();
+    let mut timings = Vec::new();
+    let mut bytes = (0, 0);
+    for rev in 2..34 {
+        let text = format!("\x1b[5;3H{rev:02}");
+        parser.advance(&mut term, text.as_bytes());
+        let start = Instant::now();
+        let current = Surface::capture(&term, rev).unwrap();
+        let capture_us = start.elapsed().as_micros();
+        let delta = current.delta(&previous).unwrap();
+        assert_eq!(delta.rows.as_slice(), &[4]);
+        let ((full, full_us), (row, row_us)) = if rev % 2 == 0 {
+            (measure(&current, None), measure(&current, Some(4)))
+        } else {
+            let row = measure(&current, Some(4));
+            (measure(&current, None), row)
+        };
+        bytes = (full, row);
+        timings.push([capture_us, full_us, row_us]);
+        previous = current;
+    }
+    for (index, label) in ["capture", "full_pages", "row_page"].iter().enumerate() {
+        timings.sort_unstable_by_key(|sample| sample[index]);
+        println!(
+            "{label}: p50={}us p95={}us",
+            timings[15][index], timings[30][index]
+        );
+    }
+    println!(
+        "JSON page bytes excluding RPC envelope: full={} row={}",
+        bytes.0, bytes.1
+    );
+}

@@ -21,6 +21,7 @@ use loomterm_daemon::{
 
 pub(super) enum Command {
     Input(Vec<u8>),
+    Paste { text: String, bracketed: bool },
     Resize(GridSize),
     Scroll(i32),
     Search { query: String, backwards: bool },
@@ -28,6 +29,31 @@ pub(super) enum Command {
     New,
     Close,
     Changed,
+}
+
+pub(super) struct LaunchDefaults {
+    config: loomterm_daemon::protocol::Config,
+    palette: loomterm_daemon::protocol::Palette,
+}
+
+impl LaunchDefaults {
+    pub(super) fn new(settings: &crate::settings::Settings, theme: &crate::themes::TerminalTheme) -> Self {
+        use crate::settings::CursorStyle;
+        use loomterm_daemon::protocol::{Config, Cursor, Palette};
+        let cursor = match settings.cursor_style {
+            CursorStyle::Bar => Cursor::Beam,
+            CursorStyle::Underline => Cursor::Underline,
+            CursorStyle::Block => Cursor::Block,
+            CursorStyle::Hollow => Cursor::Hollow,
+        };
+        let config = settings.runtime_config();
+        let colors = theme.runtime_palette();
+        let rgb = |value: alacritty_terminal::vte::ansi::Rgb| [value.r, value.g, value.b];
+        Self {
+            config: Config { cursor, scrollback: config.scrollback, blink: config.cursor.blinking },
+            palette: Palette { ansi: colors.ansi.map(rgb), foreground: rgb(colors.foreground), background: rgb(colors.background), cursor: rgb(colors.cursor) },
+        }
+    }
 }
 
 pub(super) enum Update {
@@ -82,7 +108,7 @@ impl Publisher {
 }
 
 impl Connection {
-    pub(super) fn open(root: PathBuf) -> std::io::Result<(Self, Updates, oneshot::Receiver<()>)> {
+    pub(super) fn open(root: PathBuf, defaults: LaunchDefaults) -> std::io::Result<(Self, Updates, oneshot::Receiver<()>)> {
         let (sender, commands) = mpsc::sync_channel(64);
         let (wake, receive) = updates::channel(1);
         let pending = Arc::new(Mutex::new(Vec::new()));
@@ -99,7 +125,7 @@ impl Connection {
         thread::Builder::new()
             .name("loomterm-remote".into())
             .spawn(move || {
-                if let Err(error) = run(root, &worker, commands, &mut publisher) {
+                if let Err(error) = run(root, defaults, &worker, commands, &mut publisher) {
                     publisher.publish(Update::Notice(format!("{error:#}")));
                 }
                 worker.close();
@@ -148,15 +174,42 @@ struct Session {
 }
 
 impl Session {
-    fn attach(root: PathBuf) -> anyhow::Result<Self> {
+    fn attach(
+        root: PathBuf,
+        commands: &Receiver<(Option<String>, Command)>,
+    ) -> anyhow::Result<Self> {
         let client = Arc::new(Client::new(root)?);
         let daemon = std::env::current_exe()?.with_file_name(if cfg!(windows) {
             "loomterm-daemon.exe"
         } else {
             "loomterm-daemon"
         });
-        client.start(&daemon, Duration::from_secs(60))?;
-        let (token, renewal) = lease(&client, None)?;
+        let instance = client.start(&daemon, Duration::from_secs(60))?.instance.id;
+        let acquire = || -> anyhow::Result<Reply> {
+            let response = client.request(Request::GuiAttach { token: None })?;
+            ensure!(
+                response.instance.id == instance,
+                "Daemon restarted during GUI attach"
+            );
+            Ok(response.reply)
+        };
+        let mut reply = acquire()?;
+        if let Reply::GuiBusy { retry_ms } = reply {
+            ensure!(
+                (1..=10_000).contains(&retry_ms),
+                "Invalid GUI lease retry interval"
+            );
+            // No terminal is selected before attach. Closing the GUI interrupts this wait.
+            ensure!(
+                matches!(
+                    commands.recv_timeout(Duration::from_millis(u64::from(retry_ms))),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ),
+                "GUI attach cancelled"
+            );
+            reply = acquire()?;
+        }
+        let (token, renewal) = lease(reply)?;
         Ok(Self {
             client,
             token,
@@ -165,7 +218,12 @@ impl Session {
     }
 
     fn renew(&mut self) -> anyhow::Result<()> {
-        let (token, renewal) = lease(&self.client, Some(self.token.clone()))?;
+        let (token, renewal) = lease(request(
+            &self.client,
+            Request::GuiAttach {
+                token: Some(self.token.clone()),
+            },
+        )?)?;
         ensure!(self.token == token, "Daemon changed the active GUI lease");
         self.renewal = renewal;
         Ok(())
@@ -180,8 +238,10 @@ impl Drop for Session {
     }
 }
 
-fn lease(client: &Client, token: Option<String>) -> anyhow::Result<(String, Instant)> {
-    match request(client, Request::GuiAttach { token })? {
+fn lease(reply: Reply) -> anyhow::Result<(String, Instant)> {
+    match reply {
+        Reply::GuiBusy { .. } => bail!("Another Loomterm GUI is active"),
+        Reply::Error { message, .. } => bail!("{message}"),
         Reply::GuiAttached { token, lease_ms } => {
             ensure!(lease_ms >= 3, "Daemon returned an invalid GUI lease");
             Ok((
@@ -195,11 +255,12 @@ fn lease(client: &Client, token: Option<String>) -> anyhow::Result<(String, Inst
 
 fn run(
     root: PathBuf,
+    defaults: LaunchDefaults,
     connection: &Connection,
     commands: Receiver<(Option<String>, Command)>,
     updates: &mut Publisher,
 ) -> anyhow::Result<()> {
-    let mut session = Session::attach(root)?;
+    let mut session = Session::attach(root, &commands)?;
     if connection.is_closed() {
         return Ok(());
     }
@@ -210,7 +271,7 @@ fn run(
     {
         Some(item) => item.clone(),
         None => {
-            let item = create_terminal(&session.client)?;
+            let item = create_terminal(&session.client, &defaults)?;
             tabs.push(item.clone());
             item
         }
@@ -254,7 +315,7 @@ fn run(
                             },
                         )
                     }
-                    _ => create_terminal(&session.client),
+                    _ => create_terminal(&session.client, &defaults),
                 };
                 match selected {
                     Ok(selected) => {
@@ -281,6 +342,9 @@ fn run(
             // The presentation and control paths run independently. Input never
             // follows a selection change which the GUI hasn't displayed yet.
             if target.as_deref() != Some(&terminal.terminal) {
+                updates.publish(Update::Notice(
+                    "Terminal changed before this operation was sent".into(),
+                ));
                 continue;
             }
             let id = &terminal.terminal;
@@ -294,6 +358,12 @@ fn run(
                 },
                 Command::Close => Request::Close {
                     terminal: id.clone(),
+                },
+                Command::Paste { text, bracketed } => Request::Paste {
+                    terminal: id.clone(),
+                    lease: session.token.clone(),
+                    text,
+                    bracketed,
                 },
                 Command::Input(bytes) => Request::Input {
                     terminal: id.clone(),
@@ -403,11 +473,16 @@ fn present(
     let mut surface = RemoteSurface::default();
     let mut after = 0;
     let mut dirty = true;
+    let mut retry = None;
+    let mut delay = Duration::from_millis(100);
     let mut completed = false;
     let mut inspect_at = None;
     let mut finished = None;
     while active() {
-        if !completed && (dirty || finished.is_some()) {
+        if !completed
+            && ((dirty && retry.is_none_or(|t| t <= Instant::now())) || finished.is_some())
+        {
+            dirty = false;
             let result = publish_surface(&mut surface, client, terminal, &active, updates);
             if !active() {
                 break;
@@ -419,12 +494,18 @@ fn present(
                     capture_error: result.err().map(|error| format!("{error:#}")),
                 });
                 completed = true;
+                retry = None;
             } else if let Err(error) = result
                 && active()
             {
                 updates.publish(Update::Notice(format!("{error:#}")));
+                dirty = true;
+                retry = Some(Instant::now() + delay);
+                delay = (delay * 2).min(Duration::from_secs(2));
+            } else {
+                retry = None;
+                delay = Duration::from_millis(100);
             }
-            dirty = false;
         }
         if inspect_at.is_some_and(|due| due <= Instant::now()) {
             inspect_at = None;
@@ -444,11 +525,15 @@ fn present(
                 }
             }
         }
-        let wait_ms = inspect_at.map_or(750, |due: Instant| {
-            due.saturating_duration_since(Instant::now())
-                .as_millis()
-                .clamp(1, 750) as u32
-        });
+        let wait_ms = inspect_at
+            .into_iter()
+            .chain(retry)
+            .min()
+            .map_or(750, |due: Instant| {
+                due.saturating_duration_since(Instant::now())
+                    .as_millis()
+                    .clamp(1, 750) as u32
+            });
         let reply = client.request(Request::Events { after, wait_ms })?;
         ensure!(reply.instance.id == instance, "Loomterm Daemon restarted");
         let (events, next, resync) = match reply.reply {
@@ -511,7 +596,7 @@ fn list_terminals(client: &Client) -> anyhow::Result<Vec<TerminalStatus>> {
     Ok(list)
 }
 
-fn create_terminal(client: &Client) -> anyhow::Result<TerminalStatus> {
+fn create_terminal(client: &Client, defaults: &LaunchDefaults) -> anyhow::Result<TerminalStatus> {
     let cwd = dirs::home_dir()
         .filter(|path| path.is_dir())
         .context("no Home directory for the new Terminal")?;
@@ -523,8 +608,8 @@ fn create_terminal(client: &Client) -> anyhow::Result<TerminalStatus> {
             env: Vec::new(),
             shell_integration: None,
             size: GridSize::default(),
-            config: None,
-            palette: None,
+            config: Some(defaults.config),
+            palette: Some(defaults.palette),
         }),
     )? {
         Reply::Terminal { status } => Ok(status),

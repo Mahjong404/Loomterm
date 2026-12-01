@@ -20,6 +20,7 @@ const METHODS: &[&str] = &[
     "inspect",
     "close",
     "input",
+    "paste",
     "resize",
     "read",
     "configure",
@@ -56,6 +57,12 @@ pub enum Request {
         bytes: Vec<u8>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gui: Option<String>,
+    },
+    Paste {
+        terminal: String,
+        lease: String,
+        text: String,
+        bracketed: bool,
     },
     Resize {
         terminal: String,
@@ -161,6 +168,7 @@ pub struct Config {
 #[serde(rename_all = "snake_case")]
 pub enum Cursor {
     Block,
+    Hollow,
     Underline,
     Beam,
 }
@@ -287,6 +295,9 @@ pub enum Reply {
     GuiAttached {
         token: String,
         lease_ms: u32,
+    },
+    GuiBusy {
+        retry_ms: u32,
     },
     Ok,
     Error {

@@ -23,7 +23,7 @@ pub(super) struct Pointer {
 }
 
 impl Pointer {
-    fn range(&self) -> Option<std::ops::RangeInclusive<usize>> {
+    pub(super) fn range(&self) -> Option<std::ops::RangeInclusive<usize>> {
         let (a, b) = (self.anchor?, self.end?);
         Some(a.min(b)..=a.max(b))
     }
@@ -73,7 +73,7 @@ impl RemoteTerminal {
             }
         });
         match header.colors().and_then(|colors| {
-            let ink = Ink::new(theme(), &colors);
+            let ink = Ink::new(&self.theme, &colors);
             Ok((ink, remote_frame(header, cells, &ink, &colors, selection)?))
         }) {
             Ok((ink, frame)) => {
@@ -263,6 +263,15 @@ impl RemoteTerminal {
         }))
     }
 
+    fn send_paste(&mut self, text: &str, cx: &mut Context<Self>) {
+        let bracketed = self.modes.contains(TermMode::BRACKETED_PASTE);
+        if let Ok(text) = String::from_utf8(keys::paste(text, bracketed))
+            && !text.is_empty()
+        {
+            self.send(Command::Paste { text, bracketed }, cx);
+        }
+    }
+
     fn copy(&self, cx: &mut Context<Self>) {
         if let (Some(range), Some((header, cells))) = (self.pointer.range(), self.viewport.as_ref())
         {
@@ -318,13 +327,7 @@ impl RemoteTerminal {
         } else if self.paste.is_some() {
             if key == "enter" {
                 let value = self.paste.take().unwrap();
-                self.send(
-                    Command::Input(keys::paste(
-                        &value,
-                        self.modes.contains(TermMode::BRACKETED_PASTE),
-                    )),
-                    cx,
-                );
+                self.send_paste(&value, cx);
             } else if key == "escape" {
                 self.paste = None;
             } else {
@@ -338,7 +341,7 @@ impl RemoteTerminal {
                 "v" => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                         let bracketed = self.modes.contains(TermMode::BRACKETED_PASTE);
-                        if text.len() > 8192 - 12 {
+                        if text.len() > loomterm_daemon::protocol::MAX_FRAME {
                             self.notice = Some("Paste exceeds the Terminal input limit".into());
                             cx.notify();
                         } else if self.settings.paste_protection
@@ -348,7 +351,7 @@ impl RemoteTerminal {
                             self.paste = Some(text);
                             cx.notify();
                         } else {
-                            self.send(Command::Input(keys::paste(&text, bracketed)), cx);
+                            self.send_paste(&text, cx);
                         }
                     }
                 }
@@ -407,7 +410,7 @@ impl RemoteTerminal {
                     .child(name)
             }))
             .child(
-                button("remote-new", IconName::Plus, "session.new").on_click(cx.listener(
+                button("remote-new", IconName::Plus, "et.session.new").on_click(cx.listener(
                     |view, _, _, cx| {
                         view.send(Command::New, cx);
                     },
@@ -421,7 +424,7 @@ impl RemoteTerminal {
                 )),
             )
             .child(
-                button("remote-search", IconName::Search, "find.title")
+                button("remote-search", IconName::Search, "et.keys.find")
                     .on_click(cx.listener(|view, _, window, cx| view.open_find(window, cx))),
             );
         bar = bar.child(tabs);
@@ -433,11 +436,11 @@ impl RemoteTerminal {
                     .gap_1()
                     .child(Input::new(query).size(ControlSize::Sm))
                     .child(
-                        button("remote-older", IconName::ChevronUp, "find.older")
+                        button("remote-older", IconName::ChevronUp, "find.previous")
                             .on_click(cx.listener(|view, _, _, cx| view.search(true, cx))),
                     )
                     .child(
-                        button("remote-newer", IconName::ChevronDown, "find.newer")
+                        button("remote-newer", IconName::ChevronDown, "find.next")
                             .on_click(cx.listener(|view, _, _, cx| view.search(false, cx))),
                     ),
             );
@@ -450,13 +453,7 @@ impl RemoteTerminal {
                         button("remote-paste-ok", IconName::Check, "et.paste.go").on_click(
                             cx.listener(|view, _, _, cx| {
                                 if let Some(value) = view.paste.take() {
-                                    view.send(
-                                        Command::Input(keys::paste(
-                                            &value,
-                                            view.modes.contains(TermMode::BRACKETED_PASTE),
-                                        )),
-                                        cx,
-                                    );
+                                    view.send_paste(&value, cx);
                                 }
                                 cx.notify();
                             }),

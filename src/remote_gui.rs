@@ -53,7 +53,15 @@ pub fn state_dir(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Pat
 
 pub fn open(root: PathBuf, cx: &mut App) -> anyhow::Result<()> {
     app::register_fonts(cx)?;
-    let (connection, updates, completed) = Connection::open(root)?;
+    crate::settings::SettingsStore::init(cx)?;
+    crate::i18n::init(cx);
+    crate::interface::init(cx);
+    #[cfg(target_os = "linux")]
+    themes::omarchy::start(cx)?;
+    let settings = crate::settings::SettingsStore::get(cx);
+    let theme = themes::active(settings, cx.window_appearance(), cx);
+    let defaults = network::LaunchDefaults::new(settings, &theme);
+    let (connection, updates, completed) = Connection::open(root, defaults)?;
     let quit = connection.clone();
     let mut completed = Some(completed);
     let options = WindowOptions {
@@ -71,7 +79,7 @@ pub fn open(root: PathBuf, cx: &mut App) -> anyhow::Result<()> {
     };
     let window = cx.open_window(options, |window, cx| {
         window.set_app_id(app::APP_ID);
-        cx.new(|cx| RemoteTerminal::new(connection, updates, window, cx))
+        cx.new(|cx| RemoteTerminal::new(connection, updates, theme, window, cx))
     });
     if let Err(error) = window {
         quit.close();
@@ -101,6 +109,7 @@ pub fn open(root: PathBuf, cx: &mut App) -> anyhow::Result<()> {
 struct RemoteTerminal {
     connection: Connection,
     settings: Settings,
+    theme: themes::TerminalTheme,
     focus: FocusHandle,
     frame: Rc<Frame>,
     ink: Ink,
@@ -127,14 +136,11 @@ struct RemoteTerminal {
     _blink: Task<()>,
 }
 
-fn theme() -> &'static themes::TerminalTheme {
-    themes::find("catppuccin-mocha").expect("the bundled default theme")
-}
-
 impl RemoteTerminal {
     fn new(
         connection: Connection,
         mut updates: Updates,
+        theme: themes::TerminalTheme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -187,10 +193,11 @@ impl RemoteTerminal {
             paste: None,
             focused: true,
             connection,
-            settings: Settings::default(),
+            settings: crate::settings::SettingsStore::get(cx).clone(),
             focus,
             frame: Rc::new(Frame::default()),
-            ink: Ink::new(theme(), &Colors::default()),
+            ink: Ink::new(&theme, &Colors::default()),
+            theme,
             title: "Loomterm".into(),
             notice: Some("Connecting to Loomterm Daemon…".into()),
             finished: None,
@@ -229,10 +236,15 @@ impl RemoteTerminal {
                 if self.active.as_deref() != Some(&terminal) {
                     return;
                 }
-                if self.viewport.as_ref().is_some_and(|(old, _)| {
+                if self.viewport.as_ref().is_some_and(|(old, prior)| {
                     old.display_offset != header.display_offset
                         || old.columns != header.columns
                         || old.lines != header.lines
+                        || (old.modes ^ header.modes) & TermMode::ALT_SCREEN.bits() != 0
+                        || self
+                            .pointer
+                            .range()
+                            .is_some_and(|range| prior[range.clone()] != cells[range])
                 }) {
                     self.pointer = Default::default();
                 }
@@ -276,6 +288,9 @@ impl RemoteTerminal {
     }
 
     fn send(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
+        if self.active.is_none() {
+            return false;
+        }
         if self.finished.is_some() && !matches!(command, Command::Select(_) | Command::New) {
             return false;
         }

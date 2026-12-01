@@ -24,13 +24,14 @@ use crate::{
 };
 
 mod controls;
-mod search;
+pub(crate) mod search;
 
 const RECENT_EXITS: usize = 32;
 
 struct Terminal {
     pty: Pty,
     search: Option<search::Search>,
+    search_epoch: u64,
     stopping: bool,
     activity: Arc<Activity>,
 }
@@ -186,6 +187,7 @@ impl Registry {
             Terminal {
                 pty,
                 search: None,
+                search_epoch: 0,
                 stopping: false,
                 activity,
             },
@@ -303,7 +305,8 @@ impl Registry {
         changed
             .into_iter()
             .filter_map(|id| {
-                let terminal = self.terminals.get(&id)?;
+                let terminal = self.terminals.get_mut(&id)?;
+                terminal.search_epoch = terminal.search_epoch.wrapping_add(1);
                 terminal.activity.pending.store(false, Ordering::Release);
                 Some(self.make_id(id))
             })
