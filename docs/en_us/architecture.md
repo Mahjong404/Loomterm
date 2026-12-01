@@ -159,6 +159,10 @@ Enforce per-user and product-instance identity, request validation, and bounds o
 
 The CLI supports Daemon control, necessary Tab, Group, Pane, and Terminal management, input/output, and events for Agents. With the GUI closed, CLI and Agent callers can create work Terminals that a later GUI connection discovers. Commands, arguments, permissions, output, and error shapes are open. Future interactive single-Terminal Attach and abbreviated commands are tracked in [TODO](todo.md).
 
+The Daemon captures the visible viewport under the Term lock, then compares rows, encodes pages and sends them after releasing the lock. Pages identify the instance, Terminal and capture revision. The native Client updates its render cache after validating all pages. Lease renewal and ordered input run separately from page reads. Releasing the single GUI lease leaves work Terminals in the Registry.
+
+On Windows the Daemon tries to retain a handle to the Named Pipe peer when granting a GUI lease. A fresh attach can reclaim the lease once that handle confirms the old process exited. Lease expiry applies when process identity is unavailable. This check requires no background polling.
+
 ## 10. Persistence and system integration
 
 Detach preserves running work. Across Daemon restarts, persist Tabs, Groups, Split Layout, configuration, and launch data such as program and directory. Process and terminal history recovery are outside this contract. Restore only configured launch information and keep one writer. Choose the storage format and atomic write and restore strategies after evaluating existing ELY save and settings code.

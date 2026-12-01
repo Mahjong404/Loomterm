@@ -13,6 +13,79 @@ const ROOT: &str = "LOOMTERM_TEST_SUPERVISED_DAEMON_ROOT";
 const IDLE: Duration = Duration::from_secs(4);
 const TIMEOUT: Duration = Duration::from_secs(15);
 
+#[cfg(windows)]
+#[test]
+fn gui_lease_client_child() {
+    let Some(root) = env::var_os("LOOMTERM_TEST_GUI_LEASE_ROOT").map(PathBuf::from) else {
+        return;
+    };
+    let client = RpcClient::new(root.join("state")).unwrap();
+    let Reply::GuiAttached { token, .. } = client
+        .request(Request::GuiAttach { token: None })
+        .unwrap()
+        .reply
+    else {
+        panic!("child acquires GUI lease");
+    };
+    fs::write(root.join("gui-token"), token).unwrap();
+    let mut input = String::new();
+    let _ = io::stdin().read_line(&mut input);
+}
+
+#[cfg(windows)]
+#[test]
+fn fresh_attach_reclaims_only_the_exited_gui_lease() {
+    let root = env::temp_dir().join(format!("lg-{}", &identity().unwrap().id[..12]));
+    let state = root.join("state");
+    let mut fixture = Fixture {
+        root,
+        endpoint: Endpoint::new(&state).unwrap(),
+        client: RpcClient::new(state).unwrap(),
+        children: Vec::new(),
+    };
+    fixture.start();
+    until("Daemon readiness", || {
+        fixture.client.request(Request::Status).ok()
+    });
+    fixture.children.push(
+        Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "server::supervised_tests::gui_lease_client_child",
+            ])
+            .env("LOOMTERM_TEST_GUI_LEASE_ROOT", &fixture.root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let stale = until("child lease token", || {
+        fs::read_to_string(fixture.root.join("gui-token"))
+            .ok()
+            .filter(|token| token.len() == 32)
+    });
+    let attach = || fixture.call(Request::GuiAttach { token: None }).reply;
+    assert!(matches!(attach(), Reply::GuiBusy { .. }));
+    fixture.children[1].kill().unwrap();
+    fixture.children[1].wait().unwrap();
+
+    let Reply::GuiAttached { token, .. } = fixture.call(Request::GuiAttach { token: None }).reply
+    else {
+        panic!("new client acquires the lease after the child has exited");
+    };
+    assert_ne!(token, stale);
+    assert!(matches!(
+        fixture
+            .call(Request::GuiAttach { token: Some(stale) })
+            .reply,
+        Reply::Error { .. }
+    ));
+    assert!(matches!(
+        fixture.call(Request::GuiDetach { token }).reply,
+        Reply::Ok
+    ));
+}
+
 #[test]
 fn supervised_daemon_child() {
     let Some(root) = env::var_os(ROOT).map(PathBuf::from) else {
@@ -109,6 +182,7 @@ fn supervised_daemon_serves_real_terminals_and_reclaims_them() {
     });
     assert!(matches!(changed.reply, Reply::Ok));
     let resized = fixture.call(Request::Resize {
+        gui: None,
         terminal: first.terminal.clone(),
         size: GridSize {
             columns: 99,
@@ -117,6 +191,7 @@ fn supervised_daemon_serves_real_terminals_and_reclaims_them() {
     });
     assert!(matches!(resized.reply, Reply::Ok));
     let sent = fixture.call(Request::Input {
+        gui: None,
         terminal: first.terminal.clone(),
         bytes: if cfg!(windows) {
             b"received\r".to_vec()

@@ -1,16 +1,29 @@
 use alacritty_terminal::{
     event::EventListener,
     grid::Dimensions,
-    index::Point,
-    term::{Term, cell::Cell, cell::Flags, color::Colors, search::Match},
+    index::{Column, Line, Point},
+    selection::SelectionRange,
+    term::{RenderableCursor, Term, cell::Cell, cell::Flags, color::Colors, search::Match},
     vte::ansi::CursorShape,
 };
 use gpui::Hsla;
+use loomterm_daemon::surface::SurfaceHeader;
 
 use super::{
     boxes,
     ink::{DIM, Ink},
 };
+
+pub(crate) use super::paint::{GridView, grid as remote_grid};
+
+pub(crate) fn remote_look(
+    settings: &crate::settings::Settings,
+    points: f32,
+    ink: &Ink,
+    window: &gpui::Window,
+) -> anyhow::Result<super::paint::Look> {
+    super::fonts::look(settings, points, ink, window)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Underline {
@@ -93,14 +106,87 @@ pub fn frame<T: EventListener>(
     link: Option<&Match>,
 ) -> Frame {
     let content = term.renderable_content();
-    let offset = content.display_offset as i32;
-    let mut rows = vec![Row::default(); term.screen_lines()];
-    let at = content.cursor.point;
+    project(
+        Viewport {
+            rows: term.screen_lines(),
+            offset: content.display_offset as i32,
+            cursor: content.cursor,
+            selection: content.selection,
+            colors: content.colors,
+        },
+        content.display_iter.map(|entry| (entry.point, entry.cell)),
+        ink,
+        lit,
+        link,
+    )
+}
+
+/// Render a decoded Daemon viewport with the same cell projection used by a local Term.
+pub fn remote_frame(
+    header: &SurfaceHeader,
+    cells: &[Cell],
+    ink: &Ink,
+    colors: &Colors,
+    selection: Option<SelectionRange>,
+) -> anyhow::Result<Frame> {
+    anyhow::ensure!(
+        header.viewport_cell_count()? == cells.len(),
+        "terminal surface cell count does not match its dimensions"
+    );
+    let offset = header.display_offset as i32;
+    let cursor = RenderableCursor {
+        point: header.cursor.point.into(),
+        shape: header.cursor.shape.into(),
+    };
+    Ok(project(
+        Viewport {
+            rows: header.lines,
+            offset,
+            cursor,
+            selection: selection.or_else(|| {
+                header.selection.map(|range| SelectionRange {
+                    start: range.start.into(),
+                    end: range.end.into(),
+                    is_block: range.block,
+                })
+            }),
+            colors,
+        },
+        cells.iter().enumerate().map(|(index, cell)| {
+            let point = Point::new(
+                Line((index / header.columns) as i32 - offset),
+                Column(index % header.columns),
+            );
+            (point, cell)
+        }),
+        ink,
+        &[],
+        None,
+    ))
+}
+
+struct Viewport<'a> {
+    rows: usize,
+    offset: i32,
+    cursor: RenderableCursor,
+    selection: Option<SelectionRange>,
+    colors: &'a Colors,
+}
+
+fn project<'a>(
+    view: Viewport<'_>,
+    cells: impl Iterator<Item = (Point, &'a Cell)>,
+    ink: &Ink,
+    lit: &[(Match, Hsla)],
+    link: Option<&Match>,
+) -> Frame {
+    let offset = view.offset;
+    let mut rows = vec![Row::default(); view.rows];
+    let at = view.cursor.point;
     let mut cursor = None;
-    for indexed in content.display_iter {
-        let (point, cell) = (indexed.point, indexed.cell);
+    for (point, cell) in cells {
         let row = (point.line.0 + offset) as usize;
-        let mut look = style(cell, ink, content.colors);
+        let mut look = style(cell, ink, view.colors);
         rows[row].keeps |=
             look.bg.is_none() || super::prompts::part(cell).is_some() || powerline(cell.c);
         let covers = |contains: &dyn Fn(Point) -> bool| {
@@ -108,9 +194,10 @@ pub fn frame<T: EventListener>(
             contains(point)
                 || (cell.flags.contains(Flags::WIDE_CHAR) && contains(Point::new(line, column + 1)))
                 || (cell.flags.contains(Flags::WIDE_CHAR_SPACER)
+                    && column.0 != 0
                     && contains(Point::new(line, column - 1)))
         };
-        if content
+        if view
             .selection
             .as_ref()
             .is_some_and(|range| covers(&|at| range.contains(at)))
@@ -145,11 +232,11 @@ pub fn frame<T: EventListener>(
             cell.c
         };
         push(&mut rows[row], shown, look);
-        if point == at && content.cursor.shape != CursorShape::Hidden {
+        if point == at && view.cursor.shape != CursorShape::Hidden {
             cursor = Some(Cursor {
                 row,
                 column: point.column.0,
-                shape: content.cursor.shape,
+                shape: view.cursor.shape,
                 wide: cell.flags.contains(Flags::WIDE_CHAR),
                 text: alone.clone().unwrap_or_else(|| shown.to_string()),
                 style: look,
@@ -358,6 +445,46 @@ mod tests {
         );
         let (hidden, _) = shown(b"\x1b[8m\xe2\x94\x80");
         assert!(hidden.rows[0].alone.is_empty(), "hidden lines draw nothing");
+    }
+
+    #[test]
+    fn an_assembled_surface_paints_the_same_viewport_as_the_term() {
+        use alacritty_terminal::{
+            grid::Scroll,
+            index::Side,
+            selection::{Selection, SelectionType},
+        };
+        use loomterm_daemon::surface::{Surface, SurfaceChunk};
+
+        let mut term = Term::new(Config::default(), &TermSize::new(12, 3), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(
+            &mut term,
+            "\x1b]4;42;#123456\x07\x1b[38;5;42m中e\u{301}\x1b[0m\r\nabc\r\nthird\r\nfourth"
+                .as_bytes(),
+        );
+        let theme = themes::find("dracula").expect("dracula");
+        for scroll in [0, 1] {
+            term.scroll_display(Scroll::Delta(scroll));
+            let at = Point::new(Line(-scroll), Column(0));
+            let mut selection = Selection::new(SelectionType::Simple, at, Side::Left);
+            selection.update(Point::new(at.line, Column(1)), Side::Right);
+            term.selection = Some(selection);
+            let local = frame(&term, &Ink::new(theme, term.colors()), &[], None);
+            let surface = Surface::capture(&term, 1).unwrap();
+            let header: SurfaceHeader =
+                serde_json::from_slice(&serde_json::to_vec(&surface.header).unwrap()).unwrap();
+            let chunk: SurfaceChunk =
+                serde_json::from_slice(&serde_json::to_vec(&surface.chunk(0).unwrap()).unwrap())
+                    .unwrap();
+            let colors = header.colors().unwrap();
+            let cells = header.decode_cells(&chunk.cells).unwrap();
+            let remote =
+                remote_frame(&header, &cells, &Ink::new(theme, &colors), &colors, None).unwrap();
+            assert_eq!(remote.rows, local.rows);
+            assert_eq!(remote.cursor, local.cursor);
+            assert_eq!(remote.caret, local.caret);
+        }
     }
 
     #[test]

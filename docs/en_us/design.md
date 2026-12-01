@@ -65,6 +65,8 @@ After the early shutdown fix and combined regression land, the independent Runti
 
 ## User Daemon lifecycle
 
+The experimental `loomterm --remote` window attaches through IPC, switches between daemon-owned Terminals, and renders a local viewport cache. The Windows Release smoke test connects to a production host-managed Daemon and verifies the original Shell's variable and working directory after normal and forced GUI exit. With lease recovery based on the peer process handle, one forced-exit smoke trial reached a visible window in 343 ms. Desktop review and the final Ready matrix remain open. Kitty graphics, desktop permissions and persistent split layouts follow this slice.
+
 `loomterm-daemon` exposes lifecycle control and bounded state inspection. Connections carry one length-prefixed JSON request of up to 64 KiB, with up to eight connections served concurrently. This entry point exercises real Terminal creation, lookup, and shutdown. Later features add formal JSON RPC methods, Events, reconnection, and login startup.
 
 Windows service acceptance covers production host-managed startup and supervised regressions. The controlled Job test verifies shell state after launcher exit, process and endpoint loss on Job closure, and rejection of the old Terminal ID by a new instance. `DaemonAcceptance` separately runs the `start --require-independent` probe and strict positive cases. Windows x64 and ARM64 hosted environments reported `BLOCKED_ENV` due to Job restrictions. The strict positive cases remain a separate coverage gap. Ordinary service acceptance uses observed startup, interaction, shutdown, and reclamation.

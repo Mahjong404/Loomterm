@@ -71,6 +71,7 @@ fn run() -> anyhow::Result<()> {
         "send" => Some(Request::Input {
             terminal: argument(&mut args, "Terminal ID")?,
             bytes: argument(&mut args, "input text")?.into_bytes(),
+            gui: None,
         }),
         "new" => Some(Request::Create(parse_launch(&mut args)?)),
         "rpc" => {

@@ -135,6 +135,29 @@ impl Registry {
             (1..=MAX_INPUT_BYTES).contains(&bytes.len()),
             "Input must contain between 1 and {MAX_INPUT_BYTES} bytes"
         );
+        self.enqueue(id, bytes)
+    }
+
+    pub(crate) fn paste(&self, id: &str, text: String, bracketed: bool) -> anyhow::Result<()> {
+        ensure!(
+            !text.is_empty() && text.len() <= MAX_PENDING_INPUT_BYTES,
+            "Paste exceeds the Terminal input budget"
+        );
+        let terminal = self.running(id)?;
+        let actual = terminal
+            .pty
+            .term
+            .lock()
+            .mode()
+            .contains(alacritty_terminal::term::TermMode::BRACKETED_PASTE);
+        ensure!(
+            actual == bracketed,
+            "Terminal paste mode changed; paste again"
+        );
+        self.enqueue(id, text.into_bytes())
+    }
+
+    fn enqueue(&self, id: &str, bytes: Vec<u8>) -> anyhow::Result<()> {
         let terminal = self.running(id)?;
         terminal
             .pty
@@ -204,6 +227,10 @@ pub(super) fn dimensions(size: GridSize) -> anyhow::Result<((usize, usize), (u16
             && size.rows.checked_mul(size.cell_height).is_some(),
         "Terminal size is invalid or exceeds {MAX_COLUMNS} columns, {MAX_ROWS} rows, or 65535 pixels"
     );
+    ensure!(
+        usize::from(size.columns) * usize::from(size.rows) <= crate::surface::MAX_CELLS,
+        "Terminal grid exceeds the Surface cell limit"
+    );
     Ok((
         (usize::from(size.columns), usize::from(size.rows)),
         (size.cell_width, size.cell_height),
@@ -217,6 +244,7 @@ pub(super) fn config(config: Config) -> anyhow::Result<RuntimeConfig> {
     );
     let shape = match config.cursor {
         Cursor::Block => CursorShape::Block,
+        Cursor::Hollow => CursorShape::HollowBlock,
         Cursor::Underline => CursorShape::Underline,
         Cursor::Beam => CursorShape::Beam,
     };

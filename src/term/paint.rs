@@ -9,10 +9,62 @@ use glyphs::draw;
 
 use alacritty_terminal::vte::ansi::CursorShape;
 use gpui::{
-    Bounds, ContentMask, Corners, ElementInputHandler, Entity, Font, FontId, FontStyle, FontWeight,
-    Hsla, IntoElement, PathBuilder, Pixels, Point, RenderImage, Size, StrikethroughStyle, Styled,
-    TextRun, UnderlineStyle, Window, canvas, fill, outline, point, px, size,
+    Bounds, ContentMask, Context, Corners, ElementInputHandler, Entity, EntityInputHandler,
+    FocusHandle, Font, FontId, FontStyle, FontWeight, Hsla, IntoElement, PathBuilder, Pixels,
+    Point, RenderImage, Size, StrikethroughStyle, Styled, TextRun, UnderlineStyle, Window, canvas,
+    fill, outline, point, px, size,
 };
+
+pub(crate) trait GridView: EntityInputHandler {
+    fn grid_layout(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        cell: Size<Pixels>,
+        caret: Option<(usize, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    );
+    fn grid_focus(&self) -> &FocusHandle;
+    fn grid_cursor(&self, cell: (usize, usize)) -> (f32, f32);
+}
+
+impl GridView for TerminalView {
+    fn grid_layout(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        cell: Size<Pixels>,
+        at: Option<(usize, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let columns = (bounds.size.width / cell.width).floor() as usize;
+        let lines = (bounds.size.height / cell.height).floor() as usize;
+        let origin = snapped(bounds.origin, window);
+        let moved = self.pointer.hover.is_some()
+            && (self.pointer.origin != origin || self.pointer.cell != cell);
+        (self.pointer.origin, self.pointer.cell) = (origin, cell);
+        if let Some((row, column)) = at {
+            let corner = origin + point(cell.width * column as f32, cell.height * row as f32);
+            let caret = Bounds::new(corner, cell);
+            if caret != self.caret {
+                log::trace!("terminal {}: the caret moves to {caret:?}", self.pty.pid);
+                self.caret = caret;
+            }
+        }
+        if self.fit(columns, lines, cx) || moved {
+            cx.notify();
+            window.request_animation_frame();
+        }
+    }
+
+    fn grid_focus(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    fn grid_cursor(&self, cell: (usize, usize)) -> (f32, f32) {
+        self.glide_position(cell)
+    }
+}
 
 use super::{
     boxes::{self, Shape},
@@ -44,8 +96,8 @@ pub struct Look {
 }
 
 /// The grid fitted to its box: it sizes the pty, then paints each row, the cursor and composed text.
-pub fn grid(
-    view: Entity<TerminalView>,
+pub(crate) fn grid<V: GridView>(
+    view: Entity<V>,
     frame: Rc<Frame>,
     cursor: Option<(Cursor, CursorShape)>,
     preedit: Option<String>,
@@ -57,26 +109,8 @@ pub fn grid(
     let at = frame.caret;
     canvas(
         move |bounds, window, cx| {
-            let columns = (bounds.size.width / cell.width).floor() as usize;
-            let lines = (bounds.size.height / cell.height).floor() as usize;
-            let origin = snapped(bounds.origin, window);
             fit.update(cx, |view, cx| {
-                let moved = view.pointer.hover.is_some()
-                    && (view.pointer.origin != origin || view.pointer.cell != cell);
-                (view.pointer.origin, view.pointer.cell) = (origin, cell);
-                if let Some((row, column)) = at {
-                    let corner =
-                        origin + point(cell.width * column as f32, cell.height * row as f32);
-                    let caret = Bounds::new(corner, cell);
-                    if caret != view.caret {
-                        log::trace!("terminal {}: the caret moves to {caret:?}", view.pty.pid);
-                        view.caret = caret;
-                    }
-                }
-                if view.fit(columns, lines, cx) || moved {
-                    cx.notify();
-                    window.request_animation_frame();
-                }
+                view.grid_layout(bounds, cell, at, window, cx);
             });
         },
         move |bounds, _, window, cx| {
@@ -87,7 +121,7 @@ pub fn grid(
                 at.map(|(row, _)| grounds(&frame.rows[row])),
                 cursor.as_ref().map(|(_, shape)| shape),
             );
-            let focus = input.read(cx).focus.clone();
+            let focus = input.read(cx).grid_focus().clone();
             window.handle_input(&focus, ElementInputHandler::new(bounds, input.clone()), cx);
             let origin = snapped(bounds.origin, window);
             drop_pictures(stale, window);
@@ -102,7 +136,7 @@ pub fn grid(
             match (&preedit, at, &cursor) {
                 (Some(text), Some(at), _) => paint_preedit(text, at, origin, &look, window),
                 (None, _, Some((cursor, shape))) => {
-                    let at = input.read(cx).glide_position((cursor.row, cursor.column));
+                    let at = input.read(cx).grid_cursor((cursor.row, cursor.column));
                     // Until it lands, the cursor draws again.
                     if at != (cursor.row as f32, cursor.column as f32) {
                         window.request_animation_frame();
