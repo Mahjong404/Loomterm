@@ -30,6 +30,9 @@ struct GuiLease {
     expires: Instant,
 }
 
+#[cfg(test)]
+mod supervised_tests;
+
 struct Stop {
     reply: SyncSender<Reply>,
     deadline: Instant,

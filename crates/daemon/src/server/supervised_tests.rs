@@ -6,8 +6,8 @@ use std::{
 };
 
 use super::*;
-use crate::protocol::TerminalState;
-use crate::{exchange, unavailable};
+use crate::client::{Client as RpcClient, unavailable};
+use crate::protocol::{Config, Cursor, GridSize, LaunchSpec, Palette, Response, TerminalState};
 
 const ROOT: &str = "LOOMTERM_TEST_SUPERVISED_DAEMON_ROOT";
 const IDLE: Duration = Duration::from_secs(4);
@@ -24,10 +24,11 @@ fn supervised_daemon_child() {
 
 #[test]
 fn supervised_daemon_serves_real_terminals_and_reclaims_them() {
-    let root = env::temp_dir().join(format!("ld-supervised-{}", identity().unwrap().id));
+    let root = env::temp_dir().join(format!("lds-{}", &identity().unwrap().id[..12]));
     let state = root.join("state");
     let endpoint = Endpoint::new(&state).unwrap();
     let mut fixture = Fixture {
+        client: RpcClient::new(state).unwrap(),
         root,
         endpoint,
         children: Vec::new(),
@@ -36,11 +37,7 @@ fn supervised_daemon_serves_real_terminals_and_reclaims_them() {
     fixture.start();
     fixture.start();
     let ready = until("supervised Daemon readiness", || {
-        match exchange(
-            &fixture.endpoint,
-            &Request::Status,
-            Instant::now() + REQUEST_TIME,
-        ) {
+        match fixture.client.request(Request::Status) {
             Ok(reply) => Some(reply),
             Err(error) if unavailable(&error) => None,
             Err(error) => panic!("connect to supervised Daemon: {error}"),
@@ -87,7 +84,7 @@ fn supervised_daemon_serves_real_terminals_and_reclaims_them() {
                 .then_some(())
         });
     }
-    let active = fixture.call(&Request::Status);
+    let active = fixture.call(Request::Status);
     assert_eq!(ready.instance.id, active.instance.id);
     assert!(matches!(
         active.reply,
@@ -96,7 +93,54 @@ fn supervised_daemon_serves_real_terminals_and_reclaims_them() {
             terminals: 2
         }
     ));
-    fixture.call(&Request::Close {
+    let changed = fixture.call(Request::Configure {
+        terminal: first.terminal.clone(),
+        config: Some(Config {
+            scrollback: 1500,
+            cursor: Cursor::Beam,
+            blink: false,
+        }),
+        palette: Some(Palette {
+            ansi: [[17, 18, 19]; 16],
+            foreground: [22, 33, 44],
+            background: [0, 0, 0],
+            cursor: [200, 210, 220],
+        }),
+    });
+    assert!(matches!(changed.reply, Reply::Ok));
+    let resized = fixture.call(Request::Resize {
+        gui: None,
+        terminal: first.terminal.clone(),
+        size: GridSize {
+            columns: 99,
+            ..GridSize::default()
+        },
+    });
+    assert!(matches!(resized.reply, Reply::Ok));
+    let sent = fixture.call(Request::Input {
+        gui: None,
+        terminal: first.terminal.clone(),
+        bytes: if cfg!(windows) {
+            b"received\r".to_vec()
+        } else {
+            b"received\n".to_vec()
+        },
+    });
+    assert!(matches!(sent.reply, Reply::Ok));
+    until("scoped environment and input via the PTY", || {
+        let Reply::Text { text } = fixture
+            .call(Request::Read {
+                terminal: first.terminal.clone(),
+                offset: 0,
+                lines: 24,
+            })
+            .reply
+        else {
+            panic!("read first terminal")
+        };
+        text.contains("supervised-received").then_some(())
+    });
+    fixture.call(Request::Close {
         terminal: second.terminal.clone(),
     });
     until("one Shell to finish cancellation", || {
@@ -129,11 +173,7 @@ fn supervised_daemon_serves_real_terminals_and_reclaims_them() {
 
     fixture.start();
     let stopped = until("replacement Daemon stop", || {
-        match exchange(
-            &fixture.endpoint,
-            &Request::Stop,
-            Instant::now() + STOP_TIME,
-        ) {
+        match fixture.client.request(Request::Stop) {
             Ok(reply) => Some(reply),
             Err(error) if unavailable(&error) => None,
             Err(error) => panic!("stop replacement Daemon: {error}"),
@@ -158,6 +198,7 @@ fn supervised_daemon_serves_real_terminals_and_reclaims_them() {
 struct Fixture {
     root: PathBuf,
     endpoint: Endpoint,
+    client: RpcClient,
     children: Vec<Child>,
 }
 
@@ -178,25 +219,35 @@ impl Fixture {
         );
     }
 
-    fn call(&self, request: &Request) -> Response {
-        exchange(&self.endpoint, request, Instant::now() + REQUEST_TIME).unwrap()
+    fn call(&self, request: Request) -> Response {
+        self.client.request(request).unwrap()
     }
 
     fn create(&self) -> crate::protocol::TerminalStatus {
-        let shell =
-            env::var("LOOMTERM_TEST_POWERSHELL").unwrap_or_else(|_| "powershell.exe".into());
-        let program = [
-            shell,
+        #[cfg(windows)]
+        let program = vec![
+            env::var("LOOMTERM_TEST_POWERSHELL").unwrap_or_else(|_| "powershell.exe".into()),
             "-NoProfile".into(),
             "-NonInteractive".into(),
             "-Command".into(),
-            "$value='supervised-retained'; [Console]::WriteLine('SUPERVISED_READY'); $end=[DateTime]::UtcNow.AddSeconds(30); while (!(Test-Path -LiteralPath 'release') -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 50 }; [Console]::WriteLine($value); exit 37".into(),
+            "$value='supervised-retained'; [Console]::WriteLine('SUPERVISED_READY'); $line=[Console]::ReadLine(); [Console]::WriteLine($env:LOOMTERM_PROBE + '-' + $line); $end=[DateTime]::UtcNow.AddSeconds(30); while (!(Test-Path -LiteralPath 'release') -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 50 }; [Console]::WriteLine($value); exit 37".into(),
+        ];
+        #[cfg(unix)]
+        let program = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            r#"value=supervised-retained; echo SUPERVISED_READY; IFS= read -r line; echo "$LOOMTERM_PROBE-$line"; while [ ! -e release ]; do sleep 0.1; done; echo "$value"; exit 37"#.into(),
         ];
         match self
-            .call(&Request::Create {
+            .call(Request::Create(LaunchSpec {
                 cwd: self.root.clone(),
-                program: program.into(),
-            })
+                program,
+                env: vec![("LOOMTERM_PROBE".into(), "supervised".into())],
+                size: GridSize::default(),
+                shell_integration: Some(false),
+                config: None,
+                palette: None,
+            }))
             .reply
         {
             Reply::Terminal { status } => status,
@@ -206,7 +257,7 @@ impl Fixture {
 
     fn inspect(&self, terminal: &str) -> crate::protocol::TerminalStatus {
         match self
-            .call(&Request::Inspect {
+            .call(Request::Inspect {
                 terminal: terminal.into(),
             })
             .reply
@@ -220,7 +271,7 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::write(self.root.join("release"), b"cleanup");
-        let _ = exchange(&self.endpoint, &Request::Stop, Instant::now() + STOP_TIME);
+        let _ = self.client.request(Request::Stop);
         for child in &mut self.children {
             if child.try_wait().ok().flatten().is_none() {
                 let _ = child.kill();

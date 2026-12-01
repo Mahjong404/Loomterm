@@ -9,7 +9,7 @@ use loomterm_daemon::{
 };
 
 const USAGE: &str = "loomterm-daemon [--state-dir DIR] [--idle-seconds SECONDS] \
-    <start|status|stop|hello|new [--cwd DIR] [-- PROGRAM ARGS...]|list|inspect ID|close ID|send ID TEXT|rpc METHOD [PARAMS_JSON]>";
+    <start|status|stop|hello|new [--cwd DIR] [--env NAME=VALUE] [-- PROGRAM ARGS...]|list|inspect ID|close ID|send ID TEXT|rpc METHOD [PARAMS_JSON]>";
 
 fn main() -> ExitCode {
     match run() {
@@ -100,23 +100,33 @@ fn run() -> anyhow::Result<()> {
 fn parse_launch(args: &mut impl Iterator<Item = OsString>) -> anyhow::Result<LaunchSpec> {
     let mut cwd: PathBuf = env::current_dir()?;
     let mut program = Vec::new();
+    let mut environment = Vec::new();
+    if let Some(path) = env::var_os("PATH") {
+        environment.push(("PATH".into(), utf8(path)?));
+    }
     while let Some(option) = args.next() {
         match option.to_str() {
             Some("--cwd") => {
                 cwd = std::path::absolute(args.next().context("missing working directory")?)?
+            }
+            Some("--env") => {
+                let entry = argument(args, "environment assignment")?;
+                let (key, value) = entry.split_once('=').context("use --env NAME=VALUE")?;
+                ensure!(!key.is_empty(), "environment variable name is empty");
+                environment.push((key.to_owned(), value.to_owned()));
             }
             Some("--") => {
                 program = args.by_ref().map(utf8).collect::<anyhow::Result<_>>()?;
                 ensure!(!program.is_empty(), "missing program after --");
                 break;
             }
-            _ => bail!("use `new [--cwd DIR] [-- PROGRAM ARGS...]`"),
+            _ => bail!("use `new [--cwd DIR] [--env NAME=VALUE] [-- PROGRAM ARGS...]`"),
         }
     }
     Ok(LaunchSpec {
         cwd,
         program,
-        env: Vec::new(),
+        env: environment,
         shell_integration: None,
         size: GridSize::default(),
         config: None,
