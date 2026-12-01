@@ -36,7 +36,7 @@ Shell 引用规则、Prompt 标记和剪贴板协议数据进入 Runtime。GPUI 
 | Headless Runtime 综合验收 | 以早停修复为基线，核对 Runtime 运行入口、图形边界及现有编译耦合。 | 在无 GUI 的真实 PTY 中组合验证启动、Shell Integration、协议、状态、历史维护、多 Runtime 隔离和退出。 |
 | Runtime 编译边界 | 依赖 Headless Runtime 综合验收。将单份终端内核移入 `loomterm-runtime`，由当前 GUI 和后续 Daemon 复用。 | 验证独立依赖闭包、各目标 bundled ConPTY、原生 PTY 回归、逻辑图形和 GUI 构建。 |
 | 用户 Daemon 生命周期 | 依赖 Runtime 编译边界。实现按需启动、并发启动互斥、运行实例身份、显式 stop 和空闲退出。随后接登录自启入口。 | 无 GUI 保留真实 Shell 的状态，正常退出和强杀调用者后可重新连接。覆盖第二实例、启动失败、父 Job 约束、无工作资源空闲退出和 stop 回收。 |
-| 本地 IPC 与无 GUI Control CLI | 依赖 Runtime 和 Daemon。确定每用户 IPC、帧上限和身份，先实现可独立调用的 Terminal 创建、读写、退出与有序事件，再增加布局相关命令。 | 多 CLI 并发、错误和超时、慢读者、事件订阅与重连均有边界，PTY Drain 在背压下持续。真实无 GUI 创建并读写 Shell。 |
+| 本地 IPC 与无 GUI Control CLI | 2C 候选接入每用户端点。每个短连接传输一次长度受限的 JSON RPC，回复关联请求和实例。CLI 和 Native Client 共用同一连接实现。 | 真实受监督 Daemon 运行多个 Shell，验证输入、环境、读取、配置、退出和回收。独立启动及最终四平台验收依赖 User Daemon 候选。 |
 | Surface 与原生 GUI Client | 依赖 IPC。采用小范围有界完整快照接回 ELY Frame/Paint，接入单活动 GUI 与 Detach；在相同版本上接入输入、焦点、IME、历史、选区和搜索。 | 真正的原生窗口 Attach、关闭、重连均看到同一工作进程，覆盖 CJK、Emoji、组合字、尺寸、终端模式、输入和选择位置。 |
 | Kitty 图像与桌面协议 | 依赖 Runtime 和 Surface。同步逻辑 Image/Placement/动画，客户端管理 GPU 资源。接入剪贴板授权、等待窗口和系统通知。 | 图像创建、替换、删除、动画和断线重抓；资源限额与释放；有/无活动 Client 时剪贴板授权、拒绝和超时。 |
 | Tab、Pane、分组与持久化 | 依赖 Daemon、控制边界和 GUI Client。复用 Split 模型，迁移布局共享状态、独立 ID、可选分组和启动信息。扩展 Control CLI/Events。 | 无 GUI 创建的 Terminal 能被 GUI 发现。分组调整与 Split 不改变 Terminal 身份。Detach 后续用，重启后恢复布局和启动信息。 |
@@ -44,6 +44,12 @@ Shell 引用规则、Prompt 标记和剪贴板协议数据进入 Runtime。GPUI 
 | 可靠性、性能与平台回归 | 各 Feature 同步做局部回归，最终覆盖完整链路。依据测量决定 Surface Delta、调度或缓存优化。 | 使用等价工作负载比较输入/帧延迟、CPU、内存、GPU 和 PTY Drain。覆盖长时间运行、Windows 物理键鼠与 IME，以及 macOS、Linux 原生行为。 |
 
 每项 Feature 从当前有效的 `main` 分支开发。通过该项验收后审查差异、更新相关文档、合并并同步，再推进依赖项。
+
+## 本地控制边界
+
+控制帧上限为 64 KiB。每个 Terminal 单次输入最多 8 KiB，共享 64 KiB 待写额度。整段在 PTY Worker 写完或丢弃时归还额度，部分写入期间仍计入上限。历史读取最多 128 行、6144 字节，保留 UTF-8 字符边界。调用者可通过 `new --env NAME=VALUE` 覆盖环境；CLI 传入自己的工作目录与 PATH。
+
+客户端按序号读取最近 256 个事件，每页最多八个。最多两个请求可等待事件，每次最长 750 ms。过期游标收到 `resync` 和新的序号，调用者以 List 和 Inspect 重建状态，再从该序号继续读取。Inspect 返回 Runtime 的标题、目录、Shell 阶段、命令退出码及聚合 Agent 状态。
 
 ## 基础协议回复的切分
 

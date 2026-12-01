@@ -285,17 +285,36 @@ impl Pty {
 
     /// Application/CLI input acknowledges finished records. Automatic replies use write instead.
     pub fn user_input(&self, bytes: impl Into<Cow<'static, [u8]>>) -> Option<MetadataChange> {
+        self.accept_user_input(bytes, None).ok().flatten()
+    }
+
+    pub fn try_user_input(&self, bytes: Vec<u8>, limit: usize) -> std::io::Result<()> {
+        self.accept_user_input(bytes, Some(limit)).map(|_| ())
+    }
+
+    fn accept_user_input(
+        &self,
+        bytes: impl Into<Cow<'static, [u8]>>,
+        limit: Option<usize>,
+    ) -> std::io::Result<Option<MetadataChange>> {
         let mut metadata = self.metadata.lock().expect("pty: metadata");
         let bytes = bytes.into();
         // The scanner can hold Term. Metadata precedes Worker when both are held.
         self.worker
             .while_running(|channel| {
-                if !bytes.is_empty() && channel.send(Msg::Input(bytes)).is_err() {
-                    return None;
+                if !bytes.is_empty() {
+                    match limit {
+                        Some(limit) => channel.send_bounded_input(bytes, limit)?,
+                        None => channel
+                            .send(Msg::Input(bytes))
+                            .map_err(std::io::Error::other)?,
+                    }
                 }
-                metadata.records.seen().then(|| metadata.restate(true))
+                Ok(metadata.records.seen().then(|| metadata.restate(true)))
             })
-            .flatten()
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Terminal is stopping")
+            })?
     }
 
     /// Publishes a Herdr result only while its shell report count is current.

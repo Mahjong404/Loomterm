@@ -12,6 +12,7 @@ use crate::term::TerminalPalette;
 /// Answers core protocol queries and forwards the remaining grid events to the session.
 #[derive(Clone)]
 pub struct Listener {
+    pub(super) activity: Arc<std::sync::OnceLock<std::task::Waker>>,
     pub(super) sender: UnboundedSender<PtyEvent>,
     pub(super) reply_size: Arc<Mutex<WindowSize>>,
     pub(super) palette: Arc<Mutex<TerminalPalette>>,
@@ -28,6 +29,11 @@ impl EventListener for Listener {
                 reply(size)
             }
             event => {
+                if matches!(event, Event::Wakeup)
+                    && let Some(waker) = self.activity.get()
+                {
+                    waker.wake_by_ref();
+                }
                 if let Event::ChildExit(status) = &event {
                     log::info!("pty {}: the program ended, {status}", self.pid);
                 }

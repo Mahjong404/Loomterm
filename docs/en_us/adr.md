@@ -65,3 +65,7 @@ Windows startup disables handle inheritance in `CreateProcessW`. This lets CLI c
 ### Reuse tabs and splits with separate Pane and Terminal identities
 
 Preserve optional grouping and split layout while separating work identity from layout leaves and GPUI entities. Move, group, and rename operations retain the Terminal. The product uses one active GUI and a shared control and events boundary for multiple CLI callers. [Domain model](architecture.md#4-domain-model)
+
+### Deliver control events through a bounded journal
+
+Short-lived connections share one request protocol. Events use long polling with a separate capacity limit and a bounded journal. The PTY Worker emits coalesced state-change wakeups. An expired cursor explicitly requires recovery from current state. This bounds the cost of paused subscriptions and recovery while reserving connection capacity for regular control requests.

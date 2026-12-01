@@ -8,6 +8,7 @@ use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -38,6 +39,7 @@ const HISTORY_BATCH_CELLS: usize = 8192;
 pub enum Msg {
     /// Data that should be written to the PTY.
     Input(Cow<'static, [u8]>),
+    BoundedInput(BoundedInput),
 
     /// Indicates that the `EventLoop` should shut down, as Alacritty is shutting down.
     Shutdown,
@@ -62,6 +64,7 @@ pub struct EventLoop<T: tty::EventedPty, U: EventListener> {
     pty: T,
     rx: PeekableReceiver<Msg>,
     tx: Sender<Msg>,
+    queued_input: Arc<AtomicUsize>,
     terminal: Arc<FairMutex<Term<U>>>,
     event_proxy: U,
     history: Arc<HistoryActivity>,
@@ -90,6 +93,7 @@ where
             poll,
             pty,
             tx,
+            queued_input: Arc::default(),
             rx: PeekableReceiver::new(rx),
             terminal,
             event_proxy,
@@ -100,7 +104,11 @@ where
     }
 
     pub fn channel(&self) -> EventLoopSender {
-        EventLoopSender { sender: self.tx.clone(), poller: self.poll.clone() }
+        EventLoopSender {
+            sender: self.tx.clone(),
+            poller: self.poll.clone(),
+            queued_input: self.queued_input.clone(),
+        }
     }
 
     /// Drain the channel.
@@ -109,7 +117,8 @@ where
     fn drain_recv_channel(&mut self, state: &mut State) -> bool {
         while let Some(msg) = self.rx.recv() {
             match msg {
-                Msg::Input(input) => state.write_list.push_back(input),
+                Msg::Input(input) => state.write_list.push_back(QueuedInput::Direct(input)),
+                Msg::BoundedInput(input) => state.write_list.push_back(QueuedInput::Bounded(input)),
                 Msg::Resize(window_size) => self.pty.on_resize(window_size),
                 Msg::Shutdown => return false,
             }
@@ -378,8 +387,50 @@ where
 
 /// Helper type which tracks how much of a buffer has been written.
 struct Writing {
-    source: Cow<'static, [u8]>,
+    source: QueuedInput,
     written: usize,
+}
+
+enum QueuedInput {
+    Direct(Cow<'static, [u8]>),
+    Bounded(BoundedInput),
+}
+
+impl AsRef<[u8]> for QueuedInput {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Direct(bytes) => bytes.as_ref(),
+            Self::Bounded(input) => input.bytes.as_ref(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct BoundedInput {
+    bytes: Cow<'static, [u8]>,
+    queued: Arc<AtomicUsize>,
+}
+
+impl BoundedInput {
+    fn reserve(
+        bytes: Cow<'static, [u8]>,
+        queued: &Arc<AtomicUsize>,
+        limit: usize,
+    ) -> io::Result<Self> {
+        queued
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(bytes.len()).filter(|next| *next <= limit)
+            })
+            .map_err(|_| io::Error::new(ErrorKind::WouldBlock, "Terminal input queue is full"))?;
+        Ok(Self { bytes, queued: queued.clone() })
+    }
+}
+
+impl Drop for BoundedInput {
+    fn drop(&mut self) {
+        // The budget follows the allocation through both worker queues and partial PTY writes.
+        self.queued.fetch_sub(self.bytes.len(), Ordering::Relaxed);
+    }
 }
 
 pub struct Notifier(pub EventLoopSender);
@@ -436,9 +487,19 @@ impl std::error::Error for EventLoopSendError {
 pub struct EventLoopSender {
     sender: Sender<Msg>,
     poller: Arc<Poller>,
+    queued_input: Arc<AtomicUsize>,
 }
 
 impl EventLoopSender {
+    pub fn send_bounded_input(
+        &self,
+        bytes: Cow<'static, [u8]>,
+        limit: usize,
+    ) -> io::Result<()> {
+        let input = BoundedInput::reserve(bytes, &self.queued_input, limit)?;
+        self.send(Msg::BoundedInput(input)).map_err(io::Error::other)
+    }
+
     pub fn send(&self, msg: Msg) -> Result<(), EventLoopSendError> {
         self.sender.send(msg).map_err(EventLoopSendError::Send)?;
         self.poller.notify().map_err(EventLoopSendError::Io)
@@ -451,7 +512,7 @@ impl EventLoopSender {
 /// would otherwise be mutated on the `EventLoop` goes here.
 #[derive(Default)]
 pub struct State {
-    write_list: VecDeque<Cow<'static, [u8]>>,
+    write_list: VecDeque<QueuedInput>,
     writing: Option<Writing>,
     parser: ansi::Processor,
     history_due: Option<Instant>,
@@ -488,7 +549,7 @@ impl State {
 
 impl Writing {
     #[inline]
-    fn new(c: Cow<'static, [u8]>) -> Writing {
+    fn new(c: QueuedInput) -> Writing {
         Writing { source: c, written: 0 }
     }
 
@@ -499,12 +560,12 @@ impl Writing {
 
     #[inline]
     fn remaining_bytes(&self) -> &[u8] {
-        &self.source[self.written..]
+        &self.source.as_ref()[self.written..]
     }
 
     #[inline]
     fn finished(&self) -> bool {
-        self.written >= self.source.len()
+        self.written >= self.source.as_ref().len()
     }
 }
 
