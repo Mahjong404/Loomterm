@@ -11,7 +11,7 @@ use std::{
 };
 
 use alacritty_terminal::{
-    grid::Dimensions,
+    grid::{Dimensions, Scroll},
     index::{Column, Line, Point},
 };
 use anyhow::{Context, ensure};
@@ -20,14 +20,17 @@ use loomterm_runtime::term::{Pty, ShutdownOutcome, spawn};
 use crate::{
     platform::WakeHandle,
     protocol::{LaunchSpec, TerminalState, TerminalStatus},
+    surface::{Publisher, Surface, SurfaceChunk, SurfaceUpdate},
 };
 
 mod controls;
+mod search;
 
 const RECENT_EXITS: usize = 32;
 
 struct Terminal {
     pty: Pty,
+    search: Option<search::Search>,
     stopping: bool,
     activity: Arc<Activity>,
 }
@@ -75,6 +78,7 @@ pub(crate) struct Registry {
     instance: String,
     terminals: BTreeMap<u64, Terminal>,
     recent: VecDeque<(u64, TerminalStatus)>,
+    surfaces: Publisher,
     next_terminal: u64,
     completed: Receiver<u64>,
     completion: Sender<u64>,
@@ -93,6 +97,7 @@ impl Registry {
             instance,
             terminals: BTreeMap::new(),
             recent: VecDeque::new(),
+            surfaces: Publisher::default(),
             next_terminal: 1,
             completed,
             completion,
@@ -106,6 +111,46 @@ impl Registry {
 
     pub(crate) fn len(&self) -> usize {
         self.terminals.len()
+    }
+
+    pub(crate) fn surface(
+        &mut self,
+        id: &str,
+        since: Option<u64>,
+    ) -> anyhow::Result<SurfaceUpdate> {
+        let number = self.terminal_id(id)?;
+        let Some(terminal) = self.terminals.get(&number) else {
+            return self.surfaces.cached(id, since);
+        };
+        let surface = Surface::capture(&terminal.pty.term.lock(), 0)?;
+        self.surfaces.publish(id, since, surface)
+    }
+
+    pub(crate) fn surface_page(
+        &mut self,
+        id: &str,
+        revision: u64,
+        start: usize,
+        row: Option<usize>,
+    ) -> anyhow::Result<SurfaceChunk> {
+        self.terminal_id(id)?;
+        self.surfaces.page(id, revision, start, row)
+    }
+
+    pub(crate) fn scroll(&self, id: &str, lines: i32) -> anyhow::Result<()> {
+        let number = self.terminal_id(id)?;
+        let terminal = self
+            .terminals
+            .get(&number)
+            .context("Unknown active Terminal ID")?;
+        ensure!(!terminal.stopping, "Terminal is stopping");
+        terminal
+            .pty
+            .term
+            .lock()
+            .scroll_display(Scroll::Delta(lines.clamp(-100_000, 100_000)));
+        terminal.activity.mark();
+        Ok(())
     }
 
     pub(crate) fn create_launch(&mut self, spec: LaunchSpec) -> anyhow::Result<TerminalStatus> {
@@ -140,6 +185,7 @@ impl Registry {
             terminal,
             Terminal {
                 pty,
+                search: None,
                 stopping: false,
                 activity,
             },
@@ -237,6 +283,10 @@ impl Registry {
                 None => unreachable!("completion arrived before Runtime shutdown"),
             };
             let status = self.status(id, &terminal.pty, state, true);
+            let final_surface = Surface::capture(&terminal.pty.term.lock(), 0);
+            if let Ok(surface) = final_surface {
+                let _ = self.surfaces.publish(&status.terminal, None, surface);
+            }
             if self.recent.len() == RECENT_EXITS {
                 self.recent.pop_front();
             }

@@ -16,6 +16,7 @@ pub mod product;
 pub mod profiles;
 #[cfg(windows)]
 pub mod registry;
+pub mod remote_gui;
 pub mod sessions;
 pub mod settings;
 pub mod term;

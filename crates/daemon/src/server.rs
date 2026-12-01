@@ -14,11 +14,21 @@ use crate::{
     REQUEST_TIME, STOP_TIME,
     events::Journal,
     platform::{Accept, Connection, Endpoint, Server, WakeHandle},
-    protocol::{self, Answer, EventKind, IncomingCall, Instance, Outcome, Phase, Reply, Request},
+    protocol::{
+        self, Answer, EventKind, IncomingCall, Instance, Outcome, Phase, Reply, Request,
+        SURFACE_EXPIRED,
+    },
     registry::{Registry, bounded},
+    surface::StaleCapture,
 };
 
 const MAX_CLIENTS: usize = 8;
+const GUI_LEASE_MS: u32 = 6000;
+
+struct GuiLease {
+    token: String,
+    expires: Instant,
+}
 
 struct Stop {
     reply: SyncSender<Reply>,
@@ -72,6 +82,7 @@ fn serve<'scope>(
     let mut stopping = false;
     let mut current_stop: Option<Stop> = None;
     let mut cleanup_error = None;
+    let mut gui: Option<GuiLease> = None;
 
     loop {
         let failure = registry.finish_completed(|status| {
@@ -91,6 +102,9 @@ fn serve<'scope>(
             cleanup_error.get_or_insert(failure);
         }
         let now = Instant::now();
+        if gui.as_ref().is_some_and(|lease| lease.expires <= now) {
+            gui = None;
+        }
         if stopping && registry.len() == 0 {
             if let Some(stop) = current_stop.take() {
                 let reply = match cleanup_error {
@@ -169,8 +183,20 @@ fn serve<'scope>(
                     }
                     terminal(result.map(|(status, _)| status))
                 }
-                Request::Input { terminal, bytes } => unit(registry.input(&terminal, bytes)),
-                Request::Resize { terminal, size } => unit(registry.resize(&terminal, size)),
+                Request::Input {
+                    terminal,
+                    bytes,
+                    gui: token,
+                } => gui_control(gui.as_ref(), token.as_deref(), || {
+                    registry.input(&terminal, bytes)
+                }),
+                Request::Resize {
+                    terminal,
+                    size,
+                    gui: token,
+                } => gui_control(gui.as_ref(), token.as_deref(), || {
+                    registry.resize(&terminal, size)
+                }),
                 Request::Read {
                     terminal,
                     offset,
@@ -184,6 +210,61 @@ fn serve<'scope>(
                     config,
                     palette,
                 } => unit(registry.configure(&terminal, config, palette)),
+                Request::Surface { terminal, since } => match registry.surface(&terminal, since) {
+                    Ok(update) => Reply::Surface { update },
+                    Err(cause) => error(format!("{cause:#}")),
+                },
+                Request::SurfacePage {
+                    terminal,
+                    revision,
+                    start,
+                    row,
+                } => match registry.surface_page(&terminal, revision, start, row) {
+                    Ok(page) => Reply::SurfacePage { page },
+                    Err(cause) if cause.is::<StaleCapture>() => Reply::Error {
+                        code: SURFACE_EXPIRED,
+                        message: cause.to_string(),
+                    },
+                    Err(cause) => error(format!("{cause:#}")),
+                },
+                Request::Scroll {
+                    terminal,
+                    lines,
+                    gui: token,
+                } => gui_control(gui.as_ref(), token.as_deref(), || {
+                    registry.scroll(&terminal, lines)
+                }),
+                Request::GuiAttach { .. } if stopping => error("Daemon is stopping"),
+                Request::Search {
+                    lease,
+                    terminal,
+                    query,
+                    backwards,
+                } => {
+                    if gui
+                        .as_ref()
+                        .is_some_and(|g| g.token == lease && g.expires > Instant::now())
+                    {
+                        match registry.search(&terminal, query, backwards) {
+                            Ok(matched) => Reply::Search { matched },
+                            Err(cause) => error(format!("{cause:#}")),
+                        }
+                    } else {
+                        Reply::Error {
+                            code: -32003,
+                            message: "GUI lease has expired or belongs to another client".into(),
+                        }
+                    }
+                }
+                Request::GuiAttach { token } => gui_attach(&mut gui, token),
+                Request::GuiDetach { token } => {
+                    if gui.as_ref().is_some_and(|lease| lease.token == token) {
+                        gui = None;
+                        Reply::Ok
+                    } else {
+                        error("GUI lease has expired or belongs to another client")
+                    }
+                }
                 Request::Events { .. } => {
                     unreachable!("event waits are handled by the connection worker")
                 }
@@ -209,7 +290,7 @@ fn serve<'scope>(
             continue;
         }
         if !stopping {
-            if registry.len() == 0 && clients.active == 0 {
+            if registry.len() == 0 && clients.active == 0 && gui.is_none() {
                 idle_deadline.get_or_insert_with(|| Instant::now() + idle);
             } else {
                 idle_deadline = None;
@@ -218,7 +299,7 @@ fn serve<'scope>(
         let deadline = if stopping {
             current_stop.as_ref().map(|stop| stop.deadline)
         } else {
-            idle_deadline
+            gui.as_ref().map(|lease| lease.expires).or(idle_deadline)
         };
         let connection = match listener.accept(deadline, clients.active < MAX_CLIENTS) {
             Ok(connection) => connection,
@@ -241,7 +322,7 @@ fn serve<'scope>(
                 clients.start(scope, connection, &instance);
                 idle_deadline = None;
             }
-            Accept::TimedOut if !stopping => return Ok(()),
+            Accept::TimedOut if !stopping && gui.is_none() => return Ok(()),
             Accept::TimedOut | Accept::Woken => (),
         }
     }
@@ -355,6 +436,22 @@ fn unit(result: anyhow::Result<()>) -> Reply {
     }
 }
 
+fn gui_control(
+    lease: Option<&GuiLease>,
+    token: Option<&str>,
+    operation: impl FnOnce() -> anyhow::Result<()>,
+) -> Reply {
+    if let Some(token) = token
+        && !lease.is_some_and(|lease| lease.token == token && lease.expires > Instant::now())
+    {
+        return Reply::Error {
+            code: -32003,
+            message: "GUI lease has expired or belongs to another client".into(),
+        };
+    }
+    unit(operation())
+}
+
 fn terminal(result: anyhow::Result<protocol::TerminalStatus>) -> Reply {
     match result {
         Ok(status) => Reply::Terminal { status },
@@ -383,6 +480,37 @@ fn identity() -> anyhow::Result<Instance> {
     })
 }
 
+fn gui_attach(gui: &mut Option<GuiLease>, token: Option<String>) -> Reply {
+    let now = Instant::now();
+    if gui.as_ref().is_some_and(|lease| lease.expires <= now) {
+        *gui = None;
+    }
+    let expires = now + Duration::from_millis(u64::from(GUI_LEASE_MS));
+    let token = match (gui.as_mut(), token) {
+        (Some(lease), Some(token)) if lease.token == token => {
+            lease.expires = expires;
+            token
+        }
+        (Some(_), _) => return error("a GUI client is already attached"),
+        (None, Some(_)) => return error("GUI lease has expired"),
+        (None, None) => {
+            let token = match identity() {
+                Ok(identity) => identity.id,
+                Err(cause) => return error(cause.to_string()),
+            };
+            *gui = Some(GuiLease {
+                token: token.clone(),
+                expires,
+            });
+            token
+        }
+    };
+    Reply::GuiAttached {
+        token,
+        lease_ms: GUI_LEASE_MS,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -394,6 +522,7 @@ mod tests {
     use super::*;
     use crate::client::{Client as RpcClient, retry, unavailable};
     use crate::protocol::{GridSize, LaunchSpec};
+    use crate::remote_surface::RemoteSurface;
 
     #[test]
     fn a_stalled_control_client_does_not_block_status_or_stop() {
@@ -502,6 +631,14 @@ mod tests {
                 response.reply
             };
             let marker = "rpc-variable-retained";
+            let Reply::GuiAttached { token, .. } = request(Request::GuiAttach { token: None })
+            else {
+                panic!("first native client acquires its lease");
+            };
+            assert!(matches!(
+                request(Request::GuiAttach { token: None }),
+                Reply::Error { .. }
+            ));
             let Reply::Terminal { status } = request(Request::Create(LaunchSpec {
                 cwd: root.0.clone(),
                 program,
@@ -514,6 +651,9 @@ mod tests {
                 panic!("create real terminal");
             };
             let terminal = status.terminal;
+            let mut view = RemoteSurface::default();
+            assert!(view.refresh(&client, &terminal).unwrap());
+            assert_eq!(view.header().unwrap().columns, 80);
             let Reply::Terminals { terminals, .. } = request(Request::List { after: 0, limit: 4 })
             else {
                 panic!("list live terminals");
@@ -522,6 +662,7 @@ mod tests {
             assert!(matches!(
                 request(Request::Resize {
                     terminal: terminal.clone(),
+                    gui: Some(token.clone()),
                     size: GridSize {
                         columns: 92,
                         ..GridSize::default()
@@ -532,7 +673,8 @@ mod tests {
             assert!(matches!(
                 request(Request::Input {
                     terminal: terminal.clone(),
-                    bytes: input.as_bytes().to_vec()
+                    bytes: input.as_bytes().to_vec(),
+                    gui: Some(token.clone()),
                 }),
                 Reply::Ok
             ));
@@ -550,6 +692,44 @@ mod tests {
                 }
                 retry(deadline).expect("shell echoes the environment value through the PTY");
             }
+            assert!(view.refresh(&client, &terminal).unwrap());
+            assert_eq!(view.header().unwrap().columns, 92);
+            assert!(
+                view.cells()
+                    .unwrap()
+                    .iter()
+                    .map(|cell| cell.c)
+                    .collect::<String>()
+                    .contains(marker)
+            );
+            assert!(matches!(
+                request(Request::GuiDetach {
+                    token: token.clone()
+                }),
+                Reply::Ok
+            ));
+            let Reply::GuiAttached { .. } = request(Request::GuiAttach { token: None }) else {
+                panic!("another native client attaches after detach");
+            };
+            assert!(matches!(
+                request(Request::Scroll {
+                    terminal: terminal.clone(),
+                    lines: 1,
+                    gui: Some(token)
+                }),
+                Reply::Error { code: -32003, .. }
+            ));
+            assert!(matches!(
+                request(Request::Inspect {
+                    terminal: terminal.clone()
+                }),
+                Reply::Terminal {
+                    status: protocol::TerminalStatus {
+                        state: protocol::TerminalState::Running,
+                        ..
+                    }
+                }
+            ));
             assert!(matches!(
                 request(Request::Close {
                     terminal: terminal.clone()
@@ -588,6 +768,16 @@ mod tests {
                 assert!(Instant::now() < deadline, "terminal shutdown event");
             }
             assert!(created);
+            view.refresh(&client, &terminal).unwrap();
+            assert!(
+                view.cells()
+                    .unwrap()
+                    .iter()
+                    .map(|cell| cell.c)
+                    .collect::<String>()
+                    .contains(marker),
+                "a completed Terminal retains the final projected viewport"
+            );
             assert!(matches!(
                 request(Request::Stop),
                 Reply::Status {

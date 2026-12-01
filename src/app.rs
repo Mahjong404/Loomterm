@@ -47,8 +47,7 @@ pub fn shell_integration(cx: &App) -> &Path {
     &cx.global::<ShellIntegration>().0
 }
 
-/// Fonts, settings, language and scripts, checked before any window.
-pub fn start(cx: &mut App) -> anyhow::Result<()> {
+pub(crate) fn register_fonts(cx: &App) -> anyhow::Result<()> {
     cx.text_system()
         .add_fonts(vec![
             Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf")),
@@ -68,6 +67,12 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
             "app: {family} is not among the registered fonts"
         );
     }
+    Ok(())
+}
+
+/// Fonts, settings, language and scripts, checked before any window.
+pub fn start(cx: &mut App) -> anyhow::Result<()> {
+    register_fonts(cx)?;
     SettingsStore::init(cx)?;
     i18n::init(cx);
     crate::interface::init(cx);

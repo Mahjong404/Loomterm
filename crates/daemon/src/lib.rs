@@ -3,7 +3,9 @@ mod events;
 mod platform;
 pub mod protocol;
 mod registry;
+pub mod remote_surface;
 mod server;
+pub mod surface;
 
 pub use client::{Client, default_root};
 

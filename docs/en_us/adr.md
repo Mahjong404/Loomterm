@@ -65,3 +65,7 @@ Preserve optional grouping and split layout while separating work identity from 
 ### Deliver control events through a bounded journal
 
 Short-lived connections share one request protocol. Events use long polling with a separate capacity limit and a bounded journal. The PTY Worker emits coalesced state-change wakeups. An expired cursor explicitly requires recovery from current state. This bounds the cost of paused subscriptions and recovery while reserving connection capacity for regular control requests.
+
+### Commit viewport pages at a single revision
+
+The Daemon retains one viewport capture for each of up to four recently viewed Terminals. Pages identify the instance, Terminal and revision. Row deltas also identify the base revision. The Client replaces its render cache after validating all pages and fetches a fresh snapshot on expiry. A time-limited lease admits one active GUI. Releasing the lease leaves Terminals in the Registry.

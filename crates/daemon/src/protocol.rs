@@ -3,12 +3,14 @@ use std::{
     path::PathBuf,
 };
 
+use crate::surface::{SurfaceChunk, SurfaceUpdate};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub const MAX_FRAME: usize = 64 * 1024;
 pub const VERSION: u32 = 1;
-pub const CAPABILITIES: &[&str] = &["terminal.v1", "events.v1"];
+pub const SURFACE_EXPIRED: i32 = -32010;
+pub const CAPABILITIES: &[&str] = &["terminal.v1", "events.v1", "surface.v1", "gui.v1"];
 const METHODS: &[&str] = &[
     "hello",
     "status",
@@ -22,6 +24,12 @@ const METHODS: &[&str] = &[
     "read",
     "configure",
     "events",
+    "surface",
+    "surface_page",
+    "scroll",
+    "search",
+    "gui_attach",
+    "gui_detach",
 ];
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -46,10 +54,14 @@ pub enum Request {
     Input {
         terminal: String,
         bytes: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui: Option<String>,
     },
     Resize {
         terminal: String,
         size: GridSize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui: Option<String>,
     },
     Read {
         terminal: String,
@@ -67,6 +79,34 @@ pub enum Request {
         after: u64,
         #[serde(default)]
         wait_ms: u32,
+    },
+    Surface {
+        terminal: String,
+        since: Option<u64>,
+    },
+    SurfacePage {
+        terminal: String,
+        revision: u64,
+        start: usize,
+        row: Option<usize>,
+    },
+    Scroll {
+        terminal: String,
+        lines: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui: Option<String>,
+    },
+    GuiAttach {
+        token: Option<String>,
+    },
+    Search {
+        lease: String,
+        terminal: String,
+        query: String,
+        backwards: bool,
+    },
+    GuiDetach {
+        token: String,
     },
 }
 
@@ -209,10 +249,23 @@ pub enum Reply {
     Text {
         text: String,
     },
+    Search {
+        matched: bool,
+    },
     Events {
         events: Vec<Event>,
         next: u64,
         resync: bool,
+    },
+    Surface {
+        update: SurfaceUpdate,
+    },
+    SurfacePage {
+        page: SurfaceChunk,
+    },
+    GuiAttached {
+        token: String,
+        lease_ms: u32,
     },
     Ok,
     Error {
