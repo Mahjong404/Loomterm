@@ -1,18 +1,21 @@
-use std::{io, ptr::null_mut};
+use super::{Instance, observe_idle_exit, response};
 
-use windows_sys::Win32::System::{JobObjects::IsProcessInJob, Threading::GetCurrentProcess};
-
-pub fn require_independent_host() {
-    let mut assigned = 0;
-    // SAFETY: the pseudo-handle is valid and a null Job checks membership in any Job.
-    let result = unsafe { IsProcessInJob(GetCurrentProcess(), null_mut(), &mut assigned) };
-    assert_ne!(result, 0, "IsProcessInJob: {}", io::Error::last_os_error());
-    assert_eq!(
-        assigned, 0,
-        "BLOCKED_ENV: the Rust test process is still in a Windows Job"
-    );
-    eprintln!(
-        "Rust test PID={} is outside every Windows Job.",
-        std::process::id()
-    );
+pub(super) fn check_production_start() {
+    let instance = Instance::new();
+    let output = instance.output(&["start"]);
+    let message = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success()
+        && let Some(detail) = message
+            .trim()
+            .strip_prefix("loomterm-daemon: start independent Daemon process: Windows Job policy: ")
+    {
+        assert!(!instance.output(&["status"]).status.success());
+        println!("LOOMTERM_HOST_RESULT=BLOCKED_ENV: {detail}");
+        return;
+    }
+    let ready = response(output);
+    assert_eq!(ready["phase"], "ready");
+    let wait = observe_idle_exit(&instance, ready["instance"]["pid"].as_u64().unwrap() as u32);
+    assert_eq!(instance.call(&["stop"])["phase"], "stopped");
+    wait();
 }

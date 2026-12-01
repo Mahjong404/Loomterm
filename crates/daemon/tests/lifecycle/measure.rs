@@ -24,7 +24,6 @@ const IDLE_SAMPLE: Duration = Duration::from_secs(1);
 #[test]
 #[ignore = "run explicitly on a Windows release-capable host with a detachable Daemon"]
 fn windows_release_daemon_resources() {
-    super::windows_host::require_independent_host();
     let mut startup = Vec::new();
     let mut shutdown = Vec::new();
     let mut empty_private_bytes = Vec::new();

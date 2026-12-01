@@ -25,7 +25,7 @@ pub(crate) fn spawn_detached(command: &mut Command) -> io::Result<Child> {
         let limits = job_limits()?;
         if limits & JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK == 0 {
             if limits & JOB_OBJECT_LIMIT_BREAKAWAY_OK == 0 {
-                return Err(job_error());
+                return Err(job_error("launcher immediate Job prohibits breakaway"));
             }
             flags |= CREATE_BREAKAWAY_FROM_JOB;
         }
@@ -39,7 +39,7 @@ pub(crate) fn spawn_detached(command: &mut Command) -> io::Result<Child> {
         .spawn()?;
     let error = match in_job(child.as_raw_handle()) {
         Ok(false) => return Ok(child),
-        Ok(true) => job_error(),
+        Ok(true) => job_error("created Daemon process is still in a Job"),
         Err(error) => error,
     };
     // A nested parent Job can still capture the child after it breaks away from the inner Job.
@@ -56,7 +56,7 @@ pub(crate) fn spawn_detached(command: &mut Command) -> io::Result<Child> {
 
 pub(crate) fn verify_detached() -> io::Result<()> {
     if in_job(current_process())? {
-        Err(job_error())
+        Err(job_error("serve process is still in a Job"))
     } else {
         Ok(())
     }
@@ -96,9 +96,9 @@ fn job_limits() -> io::Result<u32> {
     }
 }
 
-fn job_error() -> io::Error {
+fn job_error(reason: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
-        "daemon requires a launcher outside the current Windows Job or a Job that permits breakaway",
+        format!("Windows Job policy: {reason}"),
     )
 }

@@ -193,11 +193,16 @@ fn observe_idle_exit(_: &Instance, pid: u32) -> impl FnOnce() + use<> {
     }
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "run by Windows independence acceptance"]
+fn production_start_capability() {
+    windows_host::check_production_start();
+}
+
 #[test]
 #[cfg_attr(windows, ignore = "requires an independent Windows Daemon host")]
 fn independent_daemon_owns_real_shells_and_can_restart() {
-    #[cfg(windows)]
-    windows_host::require_independent_host();
     let instance = Instance::new();
     let calls: Vec<_> = (0..5)
         .map(|_| instance.command(&["start"]).spawn().unwrap())
