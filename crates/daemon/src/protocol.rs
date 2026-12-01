@@ -21,6 +21,14 @@ pub(crate) enum Request {
 pub(crate) struct Instance {
     pub(crate) id: String,
     pub(crate) pid: u32,
+    pub(crate) lifecycle: Lifecycle,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Lifecycle {
+    Independent,
+    HostManaged,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

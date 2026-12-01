@@ -28,7 +28,7 @@ const EXIT_TIME: Duration = REQUEST_TIME.saturating_mul(2);
 const IDLE_TIME: Duration = Duration::from_secs(60);
 const RETRY_INTERVAL: Duration = Duration::from_millis(25);
 const USAGE: &str = "loomterm-daemon [--state-dir DIR] [--idle-seconds SECONDS] \
-                     <start|status|stop|new [--cwd DIR] [-- PROGRAM ARGS...]|inspect ID|close ID>";
+                     <start [--require-independent]|status|stop|new [--cwd DIR] [-- PROGRAM ARGS...]|inspect ID|close ID>";
 
 fn main() -> ExitCode {
     match run() {
@@ -44,7 +44,9 @@ fn run() -> anyhow::Result<()> {
     let cli = Cli::parse()?;
     let endpoint = Endpoint::new(&cli.root).context("prepare Daemon endpoint")?;
     if matches!(cli.command, CliCommand::Serve) {
-        platform::verify_detached().context("verify Daemon process independence")?;
+        if cli.require_independent {
+            platform::lifecycle(true).context("verify Daemon lifecycle")?;
+        }
         return server::run(&endpoint, cli.root.join("shell-integration"), cli.idle);
     }
 
@@ -90,6 +92,7 @@ enum CliCommand {
 struct Cli {
     root: PathBuf,
     idle: Duration,
+    require_independent: bool,
     command: CliCommand,
 }
 
@@ -153,6 +156,16 @@ impl Cli {
                 _ => bail!("{USAGE}"),
             }
         };
+        let require_independent = match arguments.next() {
+            Some(arg)
+                if arg == "--require-independent"
+                    && matches!(command, CliCommand::Start | CliCommand::Serve) =>
+            {
+                true
+            }
+            None => false,
+            _ => bail!("{USAGE}"),
+        };
         ensure!(arguments.next().is_none(), "unexpected argument; {USAGE}");
         let root = match root {
             Some(root) => root,
@@ -161,6 +174,7 @@ impl Cli {
         Ok(Self {
             root,
             idle,
+            require_independent,
             command,
         })
     }
@@ -174,7 +188,14 @@ impl Cli {
                     Reply::Status {
                         phase: Phase::Ready,
                         ..
-                    } => return Ok(response),
+                    } => {
+                        ensure!(
+                            !self.require_independent
+                                || response.instance.lifecycle == protocol::Lifecycle::Independent,
+                            "running Daemon is host-managed; an independent instance was required"
+                        );
+                        return Ok(response);
+                    }
                     Reply::Status {
                         phase: Phase::Stopping,
                         ..
@@ -193,9 +214,16 @@ impl Cli {
                             .stdin(Stdio::null())
                             .stdout(Stdio::null())
                             .stderr(Stdio::null());
+                        if self.require_independent {
+                            command.arg("--require-independent");
+                        }
                         child = Some(
-                            platform::spawn_detached(&mut command)
-                                .context("start independent Daemon process")?,
+                            platform::spawn_detached(&mut command, self.require_independent)
+                                .context(if self.require_independent {
+                                    "start independent Daemon process"
+                                } else {
+                                    "start Daemon process"
+                                })?,
                         );
                     }
                 }

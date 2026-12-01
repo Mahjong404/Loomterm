@@ -269,6 +269,7 @@ fn identity() -> anyhow::Result<Instance> {
     Ok(Instance {
         id,
         pid: std::process::id(),
+        lifecycle: crate::platform::lifecycle(false)?,
     })
 }
 

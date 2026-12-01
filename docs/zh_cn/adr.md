@@ -56,7 +56,9 @@ SettingsStore 在应用侧保存配置。Runtime 启动和实时更新共用只�
 
 ### 分开验证 Windows 服务功能和进程独立性
 
-托管 Windows CI 用受监督的 Server 子进程验证生产端点、Registry 和真实 ConPTY，并验证受限 Job 的启动拒绝。独立性验收直接执行由 Cargo 构建的测试二进制，通过生产 `start` 创建隔离实例并确认实际退出。启动者和新建 Daemon 的 Job 拒绝分别报告。V04 已验证在 Job 中工作的 Shell 可跨客户端退出继续运行；其自建 Job 对照证明存活取决于具体 Job 的生命周期。受控三层 Job 实验中，最内层同时允许两种脱离方式，中间层只允许显式脱离，最外层禁止脱离。普通创建后子进程仍属于中间层，显式创建后子进程只属于最外层。生产启动者在直接所属 Job 允许时优先请求显式脱离，仅允许静默脱离时使用普通创建。启动者和服务入口都检查新建 Daemon 是否仍在任何 Job 中。
+历史 V04 观察到仍在 Job 中的 Shell 可跨 Client 退出保留变量和目录。受控 Kill-on-close Job 在最后一个句柄关闭时会终止成员。受控三层实验也证明显式脱离后仍可能属于祖先 Job。WezTerm 的 Windows 启动通过 `DETACHED_PROCESS` 隔离控制台，服务路径允许处于 Job 中。[Windows Job](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [WezTerm 启动源码](https://github.com/wezterm/wezterm/blob/20240203-110809-5046fc22/wezterm-mux-server/src/main.rs#L145-L154)
+
+Loomterm 先复用同用户已就绪实例，再按直接所属 Job 的权限选择显式脱离或普通创建。服务进程根据自身 Job 成员关系报告生命周期能力。兼容启动保留同一套服务、实例互斥与资源所有权。严格启动在绑定端点前验证子进程，并检查最终赢得端点的实例能力。普通使用可接受宿主管理模式，需要独立性的调用者应显式要求它。Windows CI 验证受监督服务与正式宿主管理启动，包括强杀启动者、关闭 Job 和重启。独立性通过生产入口另行验证，环境阻塞独立报告。
 
 ### 复用 Tab 和 Split，分离 Pane 与 Terminal
 
