@@ -1,0 +1,104 @@
+mod pipe;
+mod security;
+
+use std::io;
+use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
+use std::process::{Child, Command, Stdio};
+use std::ptr::null_mut;
+
+use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::System::JobObjects::{
+    IsProcessInJob, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject,
+};
+use windows_sys::Win32::System::Threading::{
+    CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, GetCurrentProcess,
+};
+
+pub(crate) use pipe::{Connection, Endpoint, Server, WakeHandle};
+
+pub(crate) fn spawn_detached(command: &mut Command) -> io::Result<Child> {
+    let mut flags = CREATE_NO_WINDOW;
+    if in_job(current_process())? {
+        let limits = job_limits()?;
+        if limits & JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK == 0 {
+            if limits & JOB_OBJECT_LIMIT_BREAKAWAY_OK == 0 {
+                return Err(job_error());
+            }
+            flags |= CREATE_BREAKAWAY_FROM_JOB;
+        }
+    }
+
+    let mut child = command
+        .creation_flags(flags)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let error = match in_job(child.as_raw_handle()) {
+        Ok(false) => return Ok(child),
+        Ok(true) => job_error(),
+        Err(error) => error,
+    };
+    // A nested parent Job can still capture the child after it breaks away from the inner Job.
+    if child.try_wait()?.is_none() {
+        if let Err(kill_error) = child.kill()
+            && child.try_wait()?.is_none()
+        {
+            return Err(kill_error);
+        }
+        child.wait()?;
+    }
+    Err(error)
+}
+
+pub(crate) fn verify_detached() -> io::Result<()> {
+    if in_job(current_process())? {
+        Err(job_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn current_process() -> HANDLE {
+    // SAFETY: GetCurrentProcess returns a pseudo-handle valid until this process exits.
+    unsafe { GetCurrentProcess() }
+}
+
+fn in_job(process: HANDLE) -> io::Result<bool> {
+    let mut assigned = 0;
+    // SAFETY: caller retains the process handle. A null Job tests membership in any Job.
+    if unsafe { IsProcessInJob(process, null_mut(), &mut assigned) } != 0 {
+        Ok(assigned != 0)
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+fn job_limits() -> io::Result<u32> {
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    // SAFETY: null selects the current process's Job. The output buffer has the selected layout.
+    let result = unsafe {
+        QueryInformationJobObject(
+            null_mut(),
+            JobObjectExtendedLimitInformation,
+            (&mut limits as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&limits) as u32,
+            null_mut(),
+        )
+    };
+    if result == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(limits.BasicLimitInformation.LimitFlags)
+    }
+}
+
+fn job_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "daemon requires a launcher outside the current Windows Job or a Job that permits breakaway",
+    )
+}

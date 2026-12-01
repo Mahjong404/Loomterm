@@ -50,6 +50,10 @@ Reuse the EventLoop and two-second idle policy so headless sessions can compact 
 
 Put the terminal engine that already runs without a GPUI Application in `loomterm-runtime`. The GUI and Daemon both depend directly on this implementation. A separate package lets CI verify the actual dependency closure against the workspace lockfile. Shell quoting, prompt marks, clipboard protocol data, and logical graphics belong to the Runtime. Drag and drop, navigation, permission UI, and GPU textures belong to the Client.
 
+### Identify the Daemon through its local endpoint
+
+Launchers read readiness and a randomly generated instance ID from the same-user control endpoint. Windows retains ownership of the first named pipe instance. Unix holds an exclusive file lock across socket binding and cleanup. OS-owned resources arbitrate startup, shutdown, and crash recovery. Terminal IDs identify their owning instance, and Runtime Workers wake the Registry after shutdown. The Daemon waits for connections, completions, and idle deadlines.
+
 ### Reuse tabs and splits with separate Pane and Terminal identities
 
 Preserve optional grouping and split layout while separating work identity from layout leaves and GPUI entities. Move, group, and rename operations retain the Terminal. The product uses one active GUI and a shared control and events boundary for multiple CLI callers. [Domain model](architecture.md#4-domain-model)

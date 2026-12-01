@@ -4,6 +4,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     process::ExitStatus,
     sync::{Arc, Condvar, Mutex, OnceLock, Weak},
+    task::Waker,
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -25,6 +26,7 @@ struct State {
     channel: Option<EventLoopSender>,
     thread: Option<JoinHandle<()>>,
     outcome: Option<ShutdownOutcome>,
+    completion_waker: Option<Waker>,
 }
 
 #[derive(Default)]
@@ -60,10 +62,16 @@ impl Worker {
                     _ => log::info!("pty {pid}: runtime released: {outcome:?}"),
                 }
                 let _ = events.unbounded_send(PtyEvent::Closed(outcome.clone()));
-                let mut state = worker.state.lock().unwrap();
-                state.channel.take();
-                state.outcome = Some(outcome);
-                worker.finished.notify_all();
+                let waker = {
+                    let mut state = worker.state.lock().unwrap();
+                    state.channel.take();
+                    state.outcome = Some(outcome);
+                    worker.finished.notify_all();
+                    state.completion_waker.take()
+                };
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
             },
         )?);
         state.channel = Some(channel);
@@ -141,6 +149,21 @@ impl Pty {
     /// Waits for resource release and joins the worker. A timeout leaves cleanup in progress.
     pub fn wait_for_shutdown(&self, timeout: Duration) -> Option<ShutdownOutcome> {
         self.worker.wait(timeout)
+    }
+
+    /// Registers one completion wakeup; the latest registration replaces the previous one.
+    /// The wakeup may run on the PTY worker. It must return promptly without accessing
+    /// this worker, since a concurrent shutdown waiter can be joining it.
+    pub fn wake_on_shutdown(&self, waker: Waker) {
+        let mut state = self.worker.state.lock().unwrap();
+        if state.outcome.is_none() {
+            let replaced = state.completion_waker.replace(waker);
+            drop(state);
+            drop(replaced);
+        } else {
+            drop(state);
+            waker.wake();
+        }
     }
 }
 

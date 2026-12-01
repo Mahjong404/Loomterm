@@ -1,0 +1,146 @@
+use std::{
+    io, mem,
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    thread,
+    time::{Duration, Instant},
+};
+
+use windows_sys::Win32::{
+    Foundation::{FILETIME, WAIT_OBJECT_0},
+    System::{
+        ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+        Threading::{
+            GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            WaitForSingleObject,
+        },
+    },
+};
+
+use super::{Instance, TIMEOUT, terminal_id, wait_shell};
+
+const SAMPLES: usize = 7;
+const IDLE_SAMPLE: Duration = Duration::from_secs(1);
+
+#[test]
+#[ignore = "run explicitly on a Windows release-capable host with a detachable Daemon"]
+fn windows_release_daemon_resources() {
+    let mut startup = Vec::new();
+    let mut shutdown = Vec::new();
+    let mut empty_private_bytes = Vec::new();
+    let mut active_private_bytes = Vec::new();
+    let mut idle_cpu = Vec::new();
+    for _ in 0..SAMPLES {
+        let instance = Instance::new();
+        let start = Instant::now();
+        let reply = instance.call(&["start"]);
+        startup.push(start.elapsed());
+        assert_eq!(reply["phase"], "ready");
+        let pid = &reply["instance"]["pid"];
+        let daemon = Process::open(u32::try_from(pid.as_u64().unwrap()).unwrap());
+        empty_private_bytes.push(daemon.private_bytes());
+        let cpu = daemon.cpu();
+        thread::sleep(IDLE_SAMPLE);
+        idle_cpu.push(daemon.cpu() - cpu);
+
+        let worker = instance.work();
+        wait_shell(&instance, terminal_id(&worker));
+        let pid = &worker["status"]["pid"];
+        let shell = Process::open(u32::try_from(pid.as_u64().unwrap()).unwrap());
+        active_private_bytes.push(daemon.private_bytes());
+
+        let stop = Instant::now();
+        assert_eq!(instance.call(&["stop"])["phase"], "stopped");
+        daemon.wait_for_exit();
+        shell.wait_for_exit();
+        shutdown.push(stop.elapsed());
+    }
+    eprintln!("Release samples={SAMPLES}; idle CPU sampled after {IDLE_SAMPLE:?} without requests");
+    summarize("start CLI to ready", &mut startup);
+    summarize("stop CLI to daemon and shell exit", &mut shutdown);
+    summarize("empty daemon private bytes", &mut empty_private_bytes);
+    summarize(
+        "daemon private bytes with one terminal",
+        &mut active_private_bytes,
+    );
+    summarize("empty daemon idle CPU time", &mut idle_cpu);
+}
+
+fn summarize<T: Ord + std::fmt::Debug>(name: &str, values: &mut [T]) {
+    values.sort_unstable();
+    eprintln!(
+        "{name}: P50={:?}, P95={:?}; samples={values:?}",
+        values[(values.len() - 1) / 2],
+        values[(values.len() * 95).div_ceil(100) - 1]
+    );
+}
+
+struct Process(OwnedHandle);
+
+impl Process {
+    fn open(pid: u32) -> Self {
+        // SAFETY: a successful OpenProcess call returns an owned process handle.
+        let handle = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        };
+        assert!(
+            !handle.is_null(),
+            "open process {pid}: {}",
+            io::Error::last_os_error()
+        );
+        Self(unsafe { OwnedHandle::from_raw_handle(handle) })
+    }
+
+    fn cpu(&self) -> Duration {
+        let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+        // SAFETY: the handle remains live and GetProcessTimes writes these four output slots.
+        assert_ne!(
+            unsafe {
+                GetProcessTimes(
+                    self.0.as_raw_handle(),
+                    &mut created,
+                    &mut exited,
+                    &mut kernel,
+                    &mut user,
+                )
+            },
+            0,
+            "GetProcessTimes: {}",
+            io::Error::last_os_error()
+        );
+        let ticks =
+            |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+        Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+    }
+
+    fn private_bytes(&self) -> usize {
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+            cb: mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: cb declares the EX buffer size and the process handle stays live.
+        assert_ne!(
+            unsafe {
+                K32GetProcessMemoryInfo(
+                    self.0.as_raw_handle(),
+                    (&raw mut counters).cast(),
+                    counters.cb,
+                )
+            },
+            0,
+            "GetProcessMemoryInfo: {}",
+            io::Error::last_os_error()
+        );
+        counters.PrivateUsage
+    }
+
+    fn wait_for_exit(&self) {
+        // SAFETY: the SYNCHRONIZE process handle is live throughout the bounded wait.
+        let wait =
+            unsafe { WaitForSingleObject(self.0.as_raw_handle(), TIMEOUT.as_millis() as u32) };
+        assert_eq!(wait, WAIT_OBJECT_0, "process exit");
+    }
+}

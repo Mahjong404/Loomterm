@@ -50,6 +50,10 @@ SettingsStore 在应用侧保存配置。Runtime 启动和实时更新共用只�
 
 将已能脱离 GPUI Application 运行的终端内核放入 `loomterm-runtime`。GUI 与 Daemon 都直接依赖这份实现。独立包使 CI 能用锁定依赖验证实际编译闭包。引用规则、Prompt 标记、剪贴板协议数据和逻辑图像留在 Runtime，拖放、导航、授权界面和 GPU 纹理由 Client 处理。
 
+### 用本地端点确认 Daemon 实例
+
+启动者通过同用户控制端点读取就绪状态和随机生成的实例 ID。Windows 使用持续持有的首命名管道实例，Unix 使用独占文件锁保护 Socket 绑定及清理。这样并发启动、退出和崩溃恢复依赖操作系统持有的资源。Terminal ID 包含所属实例标识，退出完成由已有 Runtime Worker 唤醒 Registry。后台等待由连接、完成通知及空闲期限驱动。
+
 ### 复用 Tab 和 Split，分离 Pane 与 Terminal
 
 保留上游可选分组与分割布局，把工作身份从布局叶节点和 GPUI Entity 中分离。移动、分组与重命名沿用同一 Terminal。产品采用单活动 GUI，多个 CLI 调用通过共享的控制与事件边界访问 Daemon。[对象关系](architecture.md#4-domain-与对象关系)

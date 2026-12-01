@@ -130,12 +130,16 @@ Use an independently controllable OS-level per-user process. On-demand startup i
 | GUI reopens | Reconnect and restore live work Terminals and layout. |
 | User explicitly closes a Pane or Tab | Close the contained work Terminals, with existing confirmation where applicable. |
 | Any Terminal, background task, or Client remains | Daemon stays up. |
-| Terminals, tasks, and Clients are all absent | Idle shutdown after a delay. The timeout is open. |
+| Terminals, tasks, and Clients are all absent | The lifecycle implementation defaults to a 60-second idle timeout, cancelled when activity resumes. |
 | Explicit Daemon stop | Shut down the runtime and reclaim work resources in order. |
 | Daemon or OS restarts | Restore layout, configuration, and launch data. |
 | Daemon crashes | Report failure. Identify any subsequent Daemon as a separate instance. Live process recovery is unguaranteed. |
 
-The Daemon owns the platform resources needed to outlive the GUI, including protection from the GUI's Job Object and console lifetime on Windows. Validate startup, handle cleanup, and process reaping on Windows first. Select background startup and login integration per platform after verification.
+The lifecycle implementation runs in `loomterm-daemon`. On-demand startup verifies the instance through its live same-user endpoint. A new run generates a new instance ID. The Registry owns each Terminal Runtime and reclaims it on Worker completion. Explicit stop rejects new Terminals and waits for resource reclamation. If a request times out, the Daemon retains the Runtimes that are still shutting down.
+
+Windows uses a local named pipe restricted to the current user SID. The first pipe instance provides exclusive binding. Launch confirms that the Daemon is outside the caller's Job and reports a clear failure when that is unavailable. Unix uses a lock and domain socket in a private directory, checks the peer UID, and starts the background process in its own session.
+
+The existing GUI still runs its Runtime in-process. The remote Client work will implement GUI Detach. Login startup follows in OS integration.
 
 ## 8. Client, windows, and input
 

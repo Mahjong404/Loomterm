@@ -57,9 +57,13 @@ Windows 的 `through_conpty::readiness::windows_headless_runtime_combines_shell_
 
 早停修复和综合回归合入后，依次建立 Runtime 的独立编译目标和 User Daemon 生命周期。IPC 事件队列、图像传输和系统默认 Terminal 激活按对应 Feature 实施。
 
+## 用户 Daemon 生命周期
+
+`loomterm-daemon` 提供生命周期控制与有界状态读取。连接使用长度前缀和 JSON 请求，最大片段为 64 KiB，每个连接执行一个请求，最多同时处理八个连接。此入口支持验证真实终端创建、查找和退出。正式 JSON RPC 方法、Events、重连与登录自启由各自后续 Feature 接入。
+
 ## 当前待定设计
 
 - 现有进程内事件通道会为仍存活但读取缓慢的 Receiver 保留待处理消息。Headless 只读状态时可释放 Receiver。IPC Feature 决定队列上限，以及重连时的状态刷新、绘制唤醒合并和桌面副作用对应的交付策略。
-- Daemon 端点 ACL、就绪及实例标识由生命周期和 IPC Feature 验证。可评估 Windows Named Pipe、Unix Domain Socket。
-- 空闲退出仍按 [架构](architecture.md) 定义的无 Terminal、任务与 Client 条件触发。时长随实际启动成本和常驻资源数据确定。
+- 正式 IPC 复用生命周期的同用户端点和实例身份，定义方法版本、重连及多连接语义。
+- 当前空闲退出默认 60 秒，可随实际冷启动成本和常驻资源数据调整。
 - Surface 编码和事件队列容量以满负载 Drain、重连和最新视口可见性决定。首个版本采用有界完整快照。
