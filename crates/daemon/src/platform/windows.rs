@@ -1,10 +1,10 @@
 mod pipe;
+mod process;
 mod security;
 
 use std::io;
 use std::os::windows::io::AsRawHandle;
-use std::os::windows::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::HANDLE;
@@ -18,8 +18,9 @@ use windows_sys::Win32::System::Threading::{
 };
 
 pub(crate) use pipe::{Connection, Endpoint, Server, WakeHandle};
+use process::DaemonProcess;
 
-pub(crate) fn spawn_detached(command: &mut Command, strict: bool) -> io::Result<Child> {
+pub(crate) fn spawn_detached(command: &mut Command, strict: bool) -> io::Result<DaemonProcess> {
     let flag = if in_job(current_process())? {
         match breakaway_flag(job_limits()?) {
             Ok(flag) => flag,
@@ -30,37 +31,35 @@ pub(crate) fn spawn_detached(command: &mut Command, strict: bool) -> io::Result<
         0
     };
 
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let mut child = match command.creation_flags(CREATE_NO_WINDOW | flag).spawn() {
+    let spawn = |flag| {
+        DaemonProcess::spawn(
+            command.get_program(),
+            command.get_args(),
+            CREATE_NO_WINDOW | flag,
+        )
+    };
+    let child = match spawn(flag) {
         Err(error)
             if !strict
                 && flag == CREATE_BREAKAWAY_FROM_JOB
                 && error.raw_os_error()
                     == Some(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32) =>
         {
-            command.creation_flags(CREATE_NO_WINDOW).spawn()?
+            spawn(0)?
         }
         result => result?,
     };
     if !strict {
         return Ok(child);
     }
-    let error = match in_job(child.as_raw_handle()) {
+    let error = match in_job(child.0.as_raw_handle()) {
         Ok(false) => return Ok(child),
         Ok(true) => job_error("created Daemon process is still in a Job"),
         Err(error) => error,
     };
     // A nested parent Job can still capture the child after it breaks away from the inner Job.
     if child.try_wait()?.is_none() {
-        if let Err(kill_error) = child.kill()
-            && child.try_wait()?.is_none()
-        {
-            return Err(kill_error);
-        }
-        child.wait()?;
+        child.terminate()?;
     }
     Err(error)
 }

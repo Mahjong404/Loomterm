@@ -174,11 +174,11 @@ fn launcher_job_probe() {
     if strict {
         start.arg("--require-independent");
     }
-    let started = launcher_output(&directory, &mut start);
+    let started = output(&mut start);
     let powershell =
         env::var_os("LOOMTERM_TEST_POWERSHELL").unwrap_or_else(|| "powershell.exe".into());
     let result = if started.status.success() {
-        launcher_output(&directory, daemon_command(&directory, &["new", "--cwd"])
+        output(daemon_command(&directory, &["new", "--cwd"])
         .arg(&directory)
         .arg("--")
         .arg(powershell)
@@ -289,22 +289,6 @@ fn output(command: &mut Command) -> Output {
     let mut child = command.spawn().unwrap();
     wait_for(&mut child);
     child.wait_with_output().unwrap()
-}
-
-fn launcher_output(directory: &Path, command: &mut Command) -> Output {
-    // Use the CLI process exit as the completion signal, even if another process holds a writer.
-    let stdout = directory.join("launcher.stdout");
-    let stderr = directory.join("launcher.stderr");
-    let mut child = command
-        .stdout(fs::File::create(&stdout).unwrap())
-        .stderr(fs::File::create(&stderr).unwrap())
-        .spawn()
-        .unwrap();
-    Output {
-        status: wait_for(&mut child),
-        stdout: fs::read(stdout).unwrap(),
-        stderr: fs::read(stderr).unwrap(),
-    }
 }
 
 fn wait_for(child: &mut Child) -> std::process::ExitStatus {
