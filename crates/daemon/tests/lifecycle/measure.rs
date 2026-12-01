@@ -10,8 +10,8 @@ use windows_sys::Win32::{
     System::{
         ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
         Threading::{
-            GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-            WaitForSingleObject,
+            GetProcessHandleCount, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE, WaitForSingleObject,
         },
     },
 };
@@ -24,11 +24,14 @@ const IDLE_SAMPLE: Duration = Duration::from_secs(1);
 #[test]
 #[ignore = "run explicitly on a Windows release-capable host with a detachable Daemon"]
 fn windows_release_daemon_resources() {
+    super::windows_host::require_independent_host();
     let mut startup = Vec::new();
     let mut shutdown = Vec::new();
     let mut empty_private_bytes = Vec::new();
     let mut active_private_bytes = Vec::new();
     let mut idle_cpu = Vec::new();
+    let mut empty_handles = Vec::new();
+    let mut active_handles = Vec::new();
     for _ in 0..SAMPLES {
         let instance = Instance::new();
         let start = Instant::now();
@@ -38,30 +41,36 @@ fn windows_release_daemon_resources() {
         let pid = &reply["instance"]["pid"];
         let daemon = Process::open(u32::try_from(pid.as_u64().unwrap()).unwrap());
         empty_private_bytes.push(daemon.private_bytes());
+        empty_handles.push(daemon.handle_count());
         let cpu = daemon.cpu();
         thread::sleep(IDLE_SAMPLE);
         idle_cpu.push(daemon.cpu() - cpu);
 
-        let worker = instance.work();
-        wait_shell(&instance, terminal_id(&worker));
-        let pid = &worker["status"]["pid"];
-        let shell = Process::open(u32::try_from(pid.as_u64().unwrap()).unwrap());
+        let shells = [instance.work(), instance.work()].map(|worker| {
+            wait_shell(&instance, terminal_id(&worker));
+            Process::open(u32::try_from(worker["status"]["pid"].as_u64().unwrap()).unwrap())
+        });
         active_private_bytes.push(daemon.private_bytes());
+        active_handles.push(daemon.handle_count());
 
         let stop = Instant::now();
         assert_eq!(instance.call(&["stop"])["phase"], "stopped");
         daemon.wait_for_exit();
-        shell.wait_for_exit();
+        for shell in shells {
+            shell.wait_for_exit();
+        }
         shutdown.push(stop.elapsed());
     }
     eprintln!("Release samples={SAMPLES}; idle CPU sampled after {IDLE_SAMPLE:?} without requests");
     summarize("start CLI to ready", &mut startup);
-    summarize("stop CLI to daemon and shell exit", &mut shutdown);
+    summarize("stop CLI to daemon and both Shells exiting", &mut shutdown);
     summarize("empty daemon private bytes", &mut empty_private_bytes);
     summarize(
-        "daemon private bytes with one terminal",
+        "daemon private bytes with two Terminals",
         &mut active_private_bytes,
     );
+    summarize("empty daemon handles", &mut empty_handles);
+    summarize("daemon handles with two Terminals", &mut active_handles);
     summarize("empty daemon idle CPU time", &mut idle_cpu);
 }
 
@@ -135,6 +144,18 @@ impl Process {
             io::Error::last_os_error()
         );
         counters.PrivateUsage
+    }
+
+    fn handle_count(&self) -> u32 {
+        let mut count = 0;
+        // SAFETY: the handle remains live and count is writable for one DWORD.
+        assert_ne!(
+            unsafe { GetProcessHandleCount(self.0.as_raw_handle(), &mut count) },
+            0,
+            "GetProcessHandleCount: {}",
+            io::Error::last_os_error()
+        );
+        count
     }
 
     fn wait_for_exit(&self) {

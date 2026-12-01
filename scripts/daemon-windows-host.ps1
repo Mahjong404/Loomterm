@@ -1,9 +1,13 @@
 param(
     [switch]$Ci,
-    [string]$Target
+    [string]$Target,
+    [switch]$ChildHost,
+    [string]$ExpectedRevision
 )
 
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$blockedHostExitCode = 77
 if (-not ('Loomterm.DaemonJobProbe' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
@@ -28,8 +32,11 @@ namespace Loomterm {
         [DllImport("kernel32.dll")]
         private static extern IntPtr GetCurrentProcess();
         [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool assigned);
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsProcessInJob(
+            IntPtr process, IntPtr job, [MarshalAs(UnmanagedType.Bool)] out bool assigned);
         [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool QueryInformationJobObject(
             IntPtr job, int informationClass, out BasicLimits limits, uint size, IntPtr returned);
 
@@ -53,6 +60,9 @@ namespace Loomterm {
 
 $revision = & git rev-parse --verify HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the candidate commit.' }
+if ($ChildHost -and $revision -ne $ExpectedRevision) {
+    throw "Acceptance child checked out $revision instead of $ExpectedRevision."
+}
 if (!$Ci) {
     $changes = & git status --porcelain --untracked-files=normal
     if ($LASTEXITCODE -ne 0 -or $changes) { throw 'The acceptance worktree must be clean.' }
@@ -60,36 +70,75 @@ if (!$Ci) {
 Write-Host "Tested revision: $revision"
 if ($Ci -and $env:LOOMTERM_CI_PR_HEAD) { Write-Host "PR head: $env:LOOMTERM_CI_PR_HEAD" }
 $architecture = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture
-Write-Host "Windows process architecture: $architecture"
+$hostLabel = if ($ChildHost) { 'Acceptance child' } else { 'Acceptance entry' }
 $flags = [Loomterm.DaemonJobProbe]::Flags()
 if ($null -ne $flags) {
-    $mode = if ($flags -band 0x1000) { 'silent breakaway' } elseif ($flags -band 0x800) { 'explicit breakaway' } else { 'no breakaway' }
-    # BREAKAWAY_OK is 0x800, SILENT_BREAKAWAY_OK is 0x1000.
-    $message = 'BLOCKED_ENV: current Windows Job flags 0x{0:X8} ({1}). The acceptance suite starts outside a Job so that it can control the full Job hierarchy.' -f $flags, $mode
-    Write-Host $message
+    $job = 'Job flags 0x{0:X8}' -f $flags
+    Write-Host "$hostLabel PID=$PID ($architecture): $job (immediate Job)."
+    if ($ChildHost) { exit $blockedHostExitCode }
+
+    if ($flags -band 0x1000) {
+        # Use normal child creation so Windows applies Silent Breakaway and all ancestor limits.
+        $executable = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } else { 'pwsh.exe' }
+        $hostArgs = @('-NoProfile', '-NonInteractive', '-File', $PSCommandPath, '-ChildHost', '-ExpectedRevision', $revision)
+        if ($Target) { $hostArgs += @('-Target', $Target) }
+        if ($Ci) { $hostArgs += '-Ci' }
+        & (Join-Path $PSHOME $executable) @hostArgs
+        $childExit = $LASTEXITCODE
+        if ($childExit -eq 0) { return }
+        if ($childExit -ne $blockedHostExitCode) {
+            throw "The acceptance child failed with exit code $childExit."
+        }
+        $reason = 'The normally launched child is still in a Windows Job.'
+    } elseif ($flags -band 0x800) {
+        $reason = 'The immediate Job permits explicit breakaway only. This acceptance entry uses normal child creation.'
+    } else {
+        $reason = 'The immediate Job permits neither form of breakaway.'
+    }
+    $message = "BLOCKED_ENV: $reason"
     if (!$Ci) { throw $message }
-    if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $message }
+    Write-Host $message
+    if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "$message Entry: $job." }
     return
 }
-Write-Host 'Windows host is outside a Job.'
+Write-Host "$hostLabel PID=$PID ($architecture): outside every Windows Job."
+
+$compiler = & rustc --version --verbose
+if ($LASTEXITCODE -ne 0) { throw 'Cannot identify rustc.' }
+$rustHost = ($compiler | Select-String '^host: (.+)$').Matches[0].Groups[1].Value
+if (!$Target) { $Target = $rustHost }
+if (($compiler -notcontains 'release: 1.95.0') -or
+    ($Target -notin 'x86_64-pc-windows-msvc','aarch64-pc-windows-msvc') -or $Target -ne $rustHost) {
+    throw "Acceptance requires native Rust 1.95.0 MSVC. Compiler host: $rustHost. Requested target: $Target."
+}
+Write-Host "Rust target: $Target"
 
 $targetArgs = @()
 if ($Target) { $targetArgs = @('--target', $Target) }
-function Invoke-DaemonTest([string]$Suite, [string[]]$Filter, [switch]$Release) {
+function Invoke-DaemonTest([string]$Suite, [string]$Test, [switch]$Ignored, [switch]$Release) {
     $profile = @()
     if ($Release) { $profile = @('--release') }
-    & cargo test --locked -p loomterm-daemon @targetArgs @profile --test $Suite -- --test-threads=1 --nocapture @Filter
-    if ($LASTEXITCODE -ne 0) { throw "Daemon acceptance failed in $Suite with exit code $LASTEXITCODE." }
+    $filter = @('--exact', $Test)
+    if ($Ignored) { $filter += '--ignored' }
+    $passed = $false
+    & cargo test --color never --locked -p loomterm-daemon @targetArgs @profile --test $Suite -- --test-threads=1 --nocapture @filter |
+        ForEach-Object {
+            Write-Host $_
+            if ($_ -match '^test result: ok\. 1 passed; 0 failed; 0 ignored;') { $passed = $true }
+        }
+    $testExit = $LASTEXITCODE
+    if ($testExit -ne 0) { throw "Daemon acceptance failed in ${Suite}::${Test} with exit code $testExit." }
+    if (!$passed) { throw "Expected one passing test in ${Suite}::${Test}." }
 }
 
-Invoke-DaemonTest -Suite lifecycle -Filter @('--ignored','--exact','independent_daemon_owns_real_shells_and_can_restart')
-Invoke-DaemonTest -Suite windows_job -Filter @('--ignored','--exact','restartable_daemon_survives_a_killed_launcher_job_when_breakaway_is_permitted')
+Invoke-DaemonTest -Suite lifecycle -Test independent_daemon_owns_real_shells_and_can_restart -Ignored
+Invoke-DaemonTest -Suite windows_job -Test restartable_daemon_survives_a_killed_launcher_job_when_breakaway_is_permitted -Ignored
 if (!$Ci) {
-    Invoke-DaemonTest -Suite windows_job -Filter @('--exact','restrictive_job_refuses_start_and_leaves_no_daemon_endpoint')
-    Invoke-DaemonTest -Suite lifecycle -Filter @('--ignored','--exact','measure::windows_release_daemon_resources') -Release
+    Invoke-DaemonTest -Suite windows_job -Test restrictive_job_refuses_start_and_leaves_no_daemon_endpoint
+    Invoke-DaemonTest -Suite lifecycle -Test measure::windows_release_daemon_resources -Ignored -Release
 }
 
-Write-Host "PASS: independent Windows Daemon acceptance for $revision ($architecture)."
+Write-Host "PASS: independent Windows Daemon acceptance for $revision ($Target)."
 if ($Ci -and $env:GITHUB_STEP_SUMMARY) {
-    Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Independent Windows Daemon acceptance passed for $revision ($architecture)."
+    Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Independent Windows Daemon acceptance passed for $revision ($Target)."
 }

@@ -56,7 +56,7 @@ SettingsStore 在应用侧保存配置。Runtime 启动和实时更新共用只�
 
 ### 分开验证 Windows 服务功能和进程独立性
 
-托管 Windows CI 使用测试程序启动受监督的 Server 子进程，复用生产端点、Registry 和真实 ConPTY。它另行验证受限 Job 下的生产启动拒绝。独立性验收从 Job 外启动，以便控制整个测试 Job 层级并验证强制终止启动者后的 Shell 状态。处于 Job 的 Runner 在检查摘要记录 `BLOCKED_ENV`。PR 的独立性验收使用最终候选提交对应的原生结果。
+托管 Windows CI 使用测试程序启动受监督的 Server 子进程，复用生产端点、Registry 和真实 ConPTY。它另行验证受限 Job 下的生产启动拒绝。正向用例在实际 Rust 测试进程中核对 Job 成员关系，从 Job 外建立受控层级。入口允许 Silent Breakaway 时，按 Windows 普通进程继承规则启动一次子宿主，并由子宿主核对自身成员关系。无法通过普通启动获得独立宿主时，Runner 在摘要记录 `BLOCKED_ENV`。PR 的独立性验收使用最终候选提交对应的原生结果。
 
 ### 复用 Tab 和 Split，分离 Pane 与 Terminal
 

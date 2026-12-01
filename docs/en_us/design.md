@@ -61,7 +61,7 @@ After the early shutdown fix and combined regression land, the independent Runti
 
 `loomterm-daemon` exposes lifecycle control and bounded state inspection. Connections carry one length-prefixed JSON request of up to 64 KiB, with up to eight connections served concurrently. This entry point exercises real Terminal creation, lookup, and shutdown. Later features add formal JSON RPC methods, Events, reconnection, and login startup.
 
-Windows CI runs the supervised service regression and the production rejection test for Jobs that prohibit breakaway. Run `./scripts/loomterm-msvc.ps1 -Action DaemonAcceptance` outside any Job to record the candidate SHA and run independent startup, kill-on-close, rejection, and Release resource measurements. Positive Windows x64 evidence is required before merging. Track the ARM64 environment and results separately.
+Windows CI runs the supervised service regression and the production rejection test for Jobs that prohibit breakaway. Run `./scripts/loomterm-msvc.ps1 -Action DaemonAcceptance` from desktop PowerShell. The entry checks the actual test host, candidate SHA, and native Rust target, and each exact filter must execute one passing test. Full acceptance covers independent startup, kill-on-close, disallowed breakaway, and Release resource measurements for an empty Daemon and a Daemon with two Terminals. Positive Windows x64 evidence is required before merging. Track the ARM64 environment and results separately.
 
 ## Open implementation decisions
 

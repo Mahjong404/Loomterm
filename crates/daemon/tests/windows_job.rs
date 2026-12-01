@@ -1,5 +1,8 @@
 #![cfg(windows)]
 
+#[path = "lifecycle/windows_host.rs"]
+mod windows_host;
+
 use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -29,6 +32,7 @@ const PROBE_TIME: Duration = Duration::from_secs(25);
 #[test]
 #[ignore = "requires an independent Windows Daemon host"]
 fn restartable_daemon_survives_a_killed_launcher_job_when_breakaway_is_permitted() {
+    windows_host::require_independent_host();
     let directory = TestDirectory::new();
     let (job, mut launcher) = launch_in_job(&directory.0, true);
     let initial = launcher_reply(&directory.0);

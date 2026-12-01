@@ -12,6 +12,10 @@ use serde_json::Value;
 #[path = "lifecycle/measure.rs"]
 mod measure;
 
+#[cfg(windows)]
+#[path = "lifecycle/windows_host.rs"]
+mod windows_host;
+
 const EXE: &str = env!("CARGO_BIN_EXE_loomterm-daemon");
 const TIMEOUT: Duration = Duration::from_secs(25);
 
@@ -192,6 +196,8 @@ fn observe_idle_exit(_: &Instance, pid: u32) -> impl FnOnce() + use<> {
 #[test]
 #[cfg_attr(windows, ignore = "requires an independent Windows Daemon host")]
 fn independent_daemon_owns_real_shells_and_can_restart() {
+    #[cfg(windows)]
+    windows_host::require_independent_host();
     let instance = Instance::new();
     let calls: Vec<_> = (0..5)
         .map(|_| instance.command(&["start"]).spawn().unwrap())

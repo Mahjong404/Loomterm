@@ -56,7 +56,7 @@ Launchers read readiness and a randomly generated instance ID from the same-user
 
 ### Verify Windows service behavior and process independence separately
 
-Hosted Windows CI starts a supervised Server child from the test harness, reusing the production endpoint, Registry, and real ConPTY. It also verifies that production launch rejects a restrictive Job. Independence acceptance starts outside a Job so the tests control the entire Job hierarchy and can verify retained Shell state after killing the launcher. Runners inside a Job report `BLOCKED_ENV` in their check summary. PR independence acceptance uses native evidence for the final candidate commit.
+Hosted Windows CI starts a supervised Server child from the test harness, reusing the production endpoint, Registry, and real ConPTY. It also verifies that production launch rejects a restrictive Job. Positive tests check Job membership in the Rust test process and establish a controlled hierarchy from outside any Job. When the entry shell's Job allows Silent Breakaway, normal Windows process creation starts one child host, which checks its own membership. A Runner that cannot obtain an independent host through normal launch reports `BLOCKED_ENV` in its check summary. PR independence acceptance uses native evidence for the final candidate commit.
 
 ### Reuse tabs and splits with separate Pane and Terminal identities
 
