@@ -86,6 +86,7 @@ pub struct Pty {
     /// Its kitty graphics: the parser writes them, the view draws.
     pub graphics: Arc<Mutex<Shared>>,
     worker: Arc<Worker>,
+    activity: Arc<std::sync::OnceLock<std::task::Waker>>,
     reply_size: Arc<Mutex<WindowSize>>,
     palette: Arc<Mutex<TerminalPalette>>,
     metadata: Arc<Mutex<Metadata>>,
@@ -239,8 +240,10 @@ fn run(
     let reply_size = Arc::new(Mutex::new(size));
     let palette = Arc::new(Mutex::new(palette));
     let worker = Arc::new(Worker::default());
+    let activity = Arc::new(std::sync::OnceLock::new());
     let metadata = Arc::new(Mutex::new(Metadata::new(launch.cwd.clone())));
     let listener = Listener {
+        activity: activity.clone(),
         sender: sender.clone(),
         reply_size: reply_size.clone(),
         palette: palette.clone(),
@@ -284,6 +287,7 @@ fn run(
             quote: launch.quote,
             graphics: shared,
             worker,
+            activity,
             reply_size,
             palette,
             metadata,
@@ -392,6 +396,12 @@ fn conpty() -> std::io::Result<PathBuf> {
 }
 
 impl Pty {
+    /// Installs one nonblocking observer for output and parser-driven state changes.
+    /// It can run while the parser holds Term and must not access this Runtime.
+    pub fn wake_on_activity(&self, waker: std::task::Waker) {
+        let _ = self.activity.set(waker);
+    }
+
     /// Its kitty graphics, locked after the term, as the parser.
     pub fn graphics(&self) -> std::sync::MutexGuard<'_, Shared> {
         self.graphics.lock().expect("graphics: a holder panicked")
@@ -404,18 +414,24 @@ impl Pty {
 
     /// Fits the grid and tells the program its new size; both get the same counts.
     pub fn resize(&mut self, (columns, lines): (usize, usize), cell: (u16, u16)) {
+        self.try_resize((columns, lines), cell);
+    }
+
+    pub fn try_resize(&mut self, (columns, lines): (usize, usize), cell: (u16, u16)) -> bool {
         let size = fit(columns, lines, cell);
         let mut term = self.term.lock();
-        self.worker.while_running(|channel| {
-            let kept = super::prompts::keep(&mut term, size.num_cols.into());
-            term.resize(TermSize::new(size.num_cols.into(), size.num_lines.into()));
-            if let Some(kept) = kept {
-                super::prompts::restore(&mut term, kept);
-            }
-            // Publish dimensions and queue the resize before the parser can answer another query.
-            *self.reply_size.lock().expect("pty: reply size") = size;
-            let _ = channel.send(Msg::Resize(size));
-        });
+        self.worker
+            .while_running(|channel| {
+                let kept = super::prompts::keep(&mut term, size.num_cols.into());
+                term.resize(TermSize::new(size.num_cols.into(), size.num_lines.into()));
+                if let Some(kept) = kept {
+                    super::prompts::restore(&mut term, kept);
+                }
+                // Publish dimensions and queue the resize before the parser can answer another query.
+                *self.reply_size.lock().expect("pty: reply size") = size;
+                channel.send(Msg::Resize(size)).is_ok()
+            })
+            .unwrap_or(false)
     }
 }
 

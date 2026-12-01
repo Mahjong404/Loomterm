@@ -4,28 +4,164 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 
-const MAX_FRAME: usize = 64 * 1024;
+pub const MAX_FRAME: usize = 64 * 1024;
+pub const VERSION: u32 = 1;
+pub const CAPABILITIES: &[&str] = &["terminal.v1", "events.v1"];
+const METHODS: &[&str] = &[
+    "hello",
+    "status",
+    "stop",
+    "create",
+    "list",
+    "inspect",
+    "close",
+    "input",
+    "resize",
+    "read",
+    "configure",
+    "events",
+];
 
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum Request {
+#[serde(tag = "method", content = "params", rename_all = "snake_case")]
+pub enum Request {
+    Hello,
     Status,
     Stop,
-    Create { cwd: PathBuf, program: Vec<String> },
-    Inspect { terminal: String },
-    Close { terminal: String },
+    Create(LaunchSpec),
+    List {
+        #[serde(default)]
+        after: u64,
+        #[serde(default = "page_size")]
+        limit: usize,
+    },
+    Inspect {
+        terminal: String,
+    },
+    Close {
+        terminal: String,
+    },
+    Input {
+        terminal: String,
+        bytes: Vec<u8>,
+    },
+    Resize {
+        terminal: String,
+        size: GridSize,
+    },
+    Read {
+        terminal: String,
+        #[serde(default)]
+        offset: usize,
+        lines: usize,
+    },
+    Configure {
+        terminal: String,
+        config: Option<Config>,
+        palette: Option<Palette>,
+    },
+    Events {
+        #[serde(default)]
+        after: u64,
+        #[serde(default)]
+        wait_ms: u32,
+    },
+}
+
+fn page_size() -> usize {
+    4
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchSpec {
+    pub cwd: PathBuf,
+    #[serde(default)]
+    pub program: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+    pub shell_integration: Option<bool>,
+    #[serde(default)]
+    pub size: GridSize,
+    pub config: Option<Config>,
+    pub palette: Option<Palette>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridSize {
+    pub columns: u16,
+    pub rows: u16,
+    pub cell_width: u16,
+    pub cell_height: u16,
+}
+
+impl Default for GridSize {
+    fn default() -> Self {
+        Self {
+            columns: 80,
+            rows: 24,
+            cell_width: 8,
+            cell_height: 16,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub scrollback: usize,
+    pub cursor: Cursor,
+    pub blink: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cursor {
+    Block,
+    Underline,
+    Beam,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Palette {
+    pub ansi: [[u8; 3]; 16],
+    pub foreground: [u8; 3],
+    pub background: [u8; 3],
+    pub cursor: [u8; 3],
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct Instance {
-    pub(crate) id: String,
-    pub(crate) pid: u32,
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    Created,
+    Exited,
+    Metadata,
+    Surface,
+    Stopping,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Event {
+    pub sequence: u64,
+    pub terminal: Option<String>,
+    pub kind: EventKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<TerminalState>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Instance {
+    pub id: String,
+    pub pid: u32,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Phase {
+pub enum Phase {
     Ready,
     Stopping,
     Stopped,
@@ -33,7 +169,7 @@ pub(crate) enum Phase {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
-pub(crate) enum TerminalState {
+pub enum TerminalState {
     Running,
     Stopping,
     Exited { code: Option<i32> },
@@ -42,29 +178,102 @@ pub(crate) enum TerminalState {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct TerminalStatus {
-    pub(crate) terminal: String,
-    pub(crate) pid: u32,
-    pub(crate) state: TerminalState,
-    pub(crate) title: String,
-    pub(crate) cwd: String,
+pub struct TerminalStatus {
+    pub terminal: String,
+    pub pid: u32,
+    pub state: TerminalState,
+    pub title: String,
+    pub cwd: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) screen: Option<String>,
+    pub screen: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
-pub(crate) enum Reply {
-    Status { phase: Phase, terminals: usize },
-    Terminal { status: TerminalStatus },
-    Error { message: String },
+pub enum Reply {
+    Hello {
+        version: u32,
+        capabilities: Vec<String>,
+    },
+    Status {
+        phase: Phase,
+        terminals: usize,
+    },
+    Terminal {
+        status: TerminalStatus,
+    },
+    Terminals {
+        terminals: Vec<TerminalStatus>,
+        next: Option<u64>,
+    },
+    Text {
+        text: String,
+    },
+    Events {
+        events: Vec<Event>,
+        next: u64,
+        resync: bool,
+    },
+    Ok,
+    Error {
+        code: i32,
+        message: String,
+    },
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct Response {
-    pub(crate) instance: Instance,
+pub struct Response {
+    pub instance: Instance,
     #[serde(flatten)]
-    pub(crate) reply: Reply,
+    pub reply: Reply,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Call {
+    pub jsonrpc: String,
+    pub id: u64,
+    #[serde(flatten)]
+    pub request: Request,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct IncomingCall {
+    pub jsonrpc: String,
+    pub id: u64,
+    pub method: String,
+    pub params: Option<Value>,
+}
+
+impl IncomingCall {
+    pub(crate) fn request(self) -> Result<Request, (i32, &'static str)> {
+        if self.jsonrpc != "2.0" {
+            return Err((-32600, "unsupported JSON RPC version"));
+        }
+        if !METHODS.contains(&self.method.as_str()) {
+            return Err((-32601, "unknown method"));
+        }
+        let mut value = serde_json::json!({ "method": self.method });
+        if let Some(params) = self.params {
+            value["params"] = params;
+        }
+        serde_json::from_value(value).map_err(|_| (-32602, "invalid method parameters"))
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Answer {
+    pub jsonrpc: String,
+    pub id: u64,
+    pub instance: Instance,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Outcome {
+    Result(Reply),
+    Error { code: i32, message: String },
 }
 
 pub(crate) fn read<T: DeserializeOwned>(stream: &mut impl Read) -> io::Result<T> {
@@ -83,15 +292,29 @@ pub(crate) fn read<T: DeserializeOwned>(stream: &mut impl Read) -> io::Result<T>
 }
 
 pub(crate) fn write<T: Serialize>(stream: &mut impl Write, value: &T) -> io::Result<()> {
-    let payload = serde_json::to_vec(value)?;
-    if payload.len() > MAX_FRAME {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "message exceeds 64 KiB",
-        ));
+    let mut frame = BoundedFrame(Vec::new());
+    serde_json::to_writer(&mut frame, value)?;
+    stream.write_all(&(frame.0.len() as u32).to_be_bytes())?;
+    stream.write_all(&frame.0)
+}
+
+struct BoundedFrame(Vec<u8>);
+
+impl Write for BoundedFrame {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if data.len() > MAX_FRAME - self.0.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "message exceeds 64 KiB",
+            ));
+        }
+        self.0.extend_from_slice(data);
+        Ok(data.len())
     }
-    stream.write_all(&(payload.len() as u32).to_be_bytes())?;
-    stream.write_all(&payload)
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -198,7 +198,11 @@ Windows 使用限制到当前用户 SID 的本地命名管道，首管道实例�
 
 ## 9. IPC、Control CLI 与 Events
 
-IPC 负责跨进程命令、结果、Terminal Surface、资源与事件。Control CLI + JSON RPC + Events 已确认；GUI 的高频 Surface/Blob 传输不强制使用 JSON。逻辑消息可以在同一或多个物理连接承载，具体 Transport、编码、异步 Runtime、协议库、帧格式与版本机制待验证及详细设计。Windows Named Pipe、Unix Domain Socket 是候选，而非已完成选型。
+控制通道复用同用户端点，Windows 使用 Named Pipe，Linux 和 macOS 使用 Unix Domain Socket。Daemon 与 Control CLI 共用 IPC 库。每个连接执行一个带请求 ID 的 JSON RPC 2.0 调用。四字节大端长度前缀限制消息为 64 KiB。响应包含请求 ID、Daemon 实例身份和结果或结构化错误。能力查询返回协议版本。
+
+控制入口提供启动、状态、停止、Terminal 创建、列表、检查、关闭、输入、Resize、有界历史读取以及配置与 Palette 更新。Terminal ID 包含 Daemon 实例身份。创建请求显式包含目录，并可提供程序、参数、环境、尺寸、Runtime 配置和 Palette。Terminal 仍归 Daemon 持有。
+
+事件使用有界全局日志及实例内单调游标，保留最近 256 条，以最多 8 条一页返回。有明确顺序的生命周期通知记录在该日志中。Metadata 和 Surface 事件指示读取最新状态。慢连接可在游标失效后重新读取列表和状态，并从新游标继续。事件长轮询最多占用八个连接中的两个。
 
 IPC 设计基线：明确请求目标与结果，稳定对象身份、断线重连、完整快照及版本一致性；后台 PTY Drain 不受 GUI 或慢 CLI 阻塞；对消息长度、队列、图片、资源及错误行为施加边界；不能无条件丢弃输入或生命周期控制事件。首个验证采用最小完整 Surface，Delta、Scroll Patch、Blob 去重等优化按后续实测决定，不预建完整高性能协议。
 

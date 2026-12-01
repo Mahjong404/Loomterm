@@ -680,27 +680,61 @@ impl<T> Term<T> {
 
     /// Convert range between two points to a String.
     pub fn bounds_to_string(&self, start: Point, end: Point) -> String {
+        self.bounds_to_string_limited(start, end, usize::MAX)
+    }
+
+    /// Read a range up to a UTF-8 byte limit, without materializing the remainder.
+    pub fn bounds_to_string_limited(&self, start: Point, end: Point, max_bytes: usize) -> String {
         let mut res = String::new();
 
         for line in (start.line.0..=end.line.0).map(Line::from) {
             let start_col = if line == start.line { start.column } else { Column(0) };
             let end_col = if line == end.line { end.column } else { self.last_column() };
 
-            res += &self.line_to_string(line, start_col..end_col, line == end.line);
+            if !self.append_line(
+                line,
+                start_col..end_col,
+                line == end.line,
+                &mut res,
+                max_bytes,
+            ) {
+                return res;
+            }
         }
 
-        res.strip_suffix('\n').map(str::to_owned).unwrap_or(res)
+        if res.ends_with('\n') {
+            res.pop();
+        }
+        res
     }
 
     /// Convert a single line in the grid to a String.
     fn line_to_string(
         &self,
         line: Line,
-        mut cols: Range<Column>,
+        cols: Range<Column>,
         include_wrapped_wide: bool,
     ) -> String {
         let mut text = String::new();
+        self.append_line(line, cols, include_wrapped_wide, &mut text, usize::MAX);
+        text
+    }
 
+    fn append_line(
+        &self,
+        line: Line,
+        mut cols: Range<Column>,
+        include_wrapped_wide: bool,
+        text: &mut String,
+        max_bytes: usize,
+    ) -> bool {
+        let mut push = |c: char| {
+            if max_bytes - text.len() < c.len_utf8() {
+                return false;
+            }
+            text.push(c);
+            true
+        };
         let grid_line = &self.grid[line];
         let line_length = cmp::min(grid_line.line_length(), cols.end + 1);
 
@@ -727,12 +761,10 @@ impl<T> Term<T> {
             }
 
             if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
-                // Push cells primary character.
-                text.push(cell.c);
-
-                // Push zero-width characters.
-                for c in cell.zerowidth().into_iter().flatten() {
-                    text.push(*c);
+                if !push(cell.c)
+                    || !cell.zerowidth().into_iter().flatten().copied().all(&mut push)
+                {
+                    return false;
                 }
             }
         }
@@ -740,20 +772,22 @@ impl<T> Term<T> {
         if cols.end >= self.columns() - 1
             && (line_length.0 == 0
                 || !self.grid[line][line_length - 1].flags.contains(Flags::WRAPLINE))
+            && !push('\n')
         {
-            text.push('\n');
+            return false;
         }
 
-        // If wide char is not part of the selection, but leading spacer is, include it.
+        // A leading spacer represents the wide character on the next physical line.
         if line_length == self.columns()
             && line_length.0 >= 2
             && grid_line[line_length - 1].flags.contains(Flags::LEADING_WIDE_CHAR_SPACER)
             && include_wrapped_wide
+            && line < self.bottommost_line()
         {
-            text.push(self.grid[line - 1i32][Column(0)].c);
+            return push(self.grid[line + 1i32][Column(0)].c);
         }
 
-        text
+        true
     }
 
     /// Terminal content required for rendering.

@@ -1,8 +1,9 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, VecDeque},
     path::PathBuf,
     sync::{
         Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     task::{Wake, Waker},
@@ -14,20 +15,21 @@ use alacritty_terminal::{
     index::{Column, Line, Point},
 };
 use anyhow::{Context, ensure};
-use loomterm_runtime::term::{Pty, RuntimeConfig, ShutdownOutcome, TerminalPalette, shell, spawn};
+use loomterm_runtime::term::{Pty, ShutdownOutcome, spawn};
 
 use crate::{
     platform::WakeHandle,
-    protocol::{TerminalState, TerminalStatus},
+    protocol::{LaunchSpec, TerminalState, TerminalStatus},
 };
 
-const COLUMNS: usize = 80;
-const ROWS: usize = 24;
+mod controls;
+
 const RECENT_EXITS: usize = 32;
 
 struct Terminal {
     pty: Pty,
     stopping: bool,
+    activity: Arc<Activity>,
 }
 
 struct Completion {
@@ -44,13 +46,40 @@ impl Wake for Completion {
     }
 }
 
+struct Activity {
+    terminal: u64,
+    pending: AtomicBool,
+    sender: Sender<u64>,
+    wake: WakeHandle,
+}
+
+impl Activity {
+    fn mark(&self) {
+        if !self.pending.swap(true, Ordering::AcqRel) && self.sender.send(self.terminal).is_ok() {
+            self.wake.wake();
+        }
+    }
+}
+
+impl Wake for Activity {
+    fn wake(self: Arc<Self>) {
+        self.mark();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.mark();
+    }
+}
+
 pub(crate) struct Registry {
     instance: String,
-    terminals: HashMap<u64, Terminal>,
+    terminals: BTreeMap<u64, Terminal>,
     recent: VecDeque<(u64, TerminalStatus)>,
     next_terminal: u64,
     completed: Receiver<u64>,
     completion: Sender<u64>,
+    changed: Receiver<u64>,
+    activity: Sender<u64>,
     wake: WakeHandle,
     integration_dir: PathBuf,
     integrated: bool,
@@ -59,13 +88,16 @@ pub(crate) struct Registry {
 impl Registry {
     pub(crate) fn new(instance: String, wake: WakeHandle, integration_dir: PathBuf) -> Self {
         let (completion, completed) = mpsc::channel();
+        let (activity, changed) = mpsc::channel();
         Self {
             instance,
-            terminals: HashMap::new(),
+            terminals: BTreeMap::new(),
             recent: VecDeque::new(),
             next_terminal: 1,
             completed,
             completion,
+            changed,
+            activity,
             wake,
             integration_dir,
             integrated: false,
@@ -76,46 +108,40 @@ impl Registry {
         self.terminals.len()
     }
 
-    pub(crate) fn create(
-        &mut self,
-        cwd: PathBuf,
-        program: &[String],
-    ) -> anyhow::Result<TerminalStatus> {
-        ensure!(
-            cwd.is_absolute(),
-            "Terminal working directory must be absolute"
-        );
-        ensure!(cwd.is_dir(), "Terminal working directory does not exist");
+    pub(crate) fn create_launch(&mut self, spec: LaunchSpec) -> anyhow::Result<TerminalStatus> {
+        let (size, cell) = controls::dimensions(spec.size)?;
+        let config = spec
+            .config
+            .map(controls::config)
+            .transpose()?
+            .unwrap_or_default();
+        let palette = spec.palette.map(controls::palette).unwrap_or_default();
+        let launch =
+            self.prepare_launch(spec.cwd, &spec.program, spec.env, spec.shell_integration)?;
         let terminal = self.next_terminal;
-        self.next_terminal = terminal.checked_add(1).context("Terminal IDs exhausted")?;
-        let launch = if let Some((program, arguments)) = program.split_first() {
-            shell::command(program, arguments, cwd)?
-        } else {
-            if !self.integrated {
-                shell::install(&self.integration_dir)?;
-                self.integrated = true;
-            }
-            shell::launch("", &[], cwd, &self.integration_dir)?
-        };
-        let (pty, events) = spawn(
-            &launch,
-            (COLUMNS, ROWS),
-            (8, 16),
-            RuntimeConfig::default(),
-            TerminalPalette::default(),
-        )?;
+        let next = terminal.checked_add(1).context("Terminal IDs exhausted")?;
+        let (pty, events) = spawn(&launch, size, cell, config, palette)?;
         drop(events);
+        self.next_terminal = next;
         pty.wake_on_shutdown(Waker::from(Arc::new(Completion {
             terminal,
             sender: self.completion.clone(),
             wake: self.wake.clone(),
         })));
+        let activity = Arc::new(Activity {
+            terminal,
+            pending: AtomicBool::new(false),
+            sender: self.activity.clone(),
+            wake: self.wake.clone(),
+        });
+        pty.wake_on_activity(Waker::from(activity.clone()));
         let status = self.status(terminal, &pty, TerminalState::Running, false);
         self.terminals.insert(
             terminal,
             Terminal {
                 pty,
                 stopping: false,
+                activity,
             },
         );
         Ok(status)
@@ -130,12 +156,14 @@ impl Registry {
         Ok(self.status(id, &terminal.pty, terminal.state(), true))
     }
 
-    pub(crate) fn close(&mut self, id: &str) -> anyhow::Result<TerminalStatus> {
+    pub(crate) fn close(&mut self, id: &str) -> anyhow::Result<(TerminalStatus, bool)> {
         let number = self.terminal_id(id)?;
-        if let Some(terminal) = self.terminals.get_mut(&number) {
+        let first = self.terminals.get_mut(&number).is_some_and(|terminal| {
+            let first = !terminal.stopping;
             terminal.stop();
-        }
-        self.inspect(id)
+            first
+        });
+        self.inspect(id).map(|status| (status, first))
     }
 
     pub(crate) fn stop_all(&mut self) {
@@ -185,7 +213,10 @@ impl Registry {
         failure.map_or(Ok(()), Err)
     }
 
-    pub(crate) fn finish_completed(&mut self) -> Option<String> {
+    pub(crate) fn finish_completed(
+        &mut self,
+        mut exited: impl FnMut(TerminalStatus),
+    ) -> Option<String> {
         let mut failure = None;
         while let Ok(id) = self.completed.try_recv() {
             let terminal = self
@@ -209,9 +240,24 @@ impl Registry {
             if self.recent.len() == RECENT_EXITS {
                 self.recent.pop_front();
             }
+            exited(status.clone());
             self.recent.push_back((id, status));
         }
         failure
+    }
+
+    pub(crate) fn take_changes(&mut self) -> Vec<String> {
+        // Keep markers set while draining. An emitting PTY can contribute only one
+        // entry to this batch, including when output arrives faster than requests.
+        let changed: Vec<_> = self.changed.try_iter().collect();
+        changed
+            .into_iter()
+            .filter_map(|id| {
+                let terminal = self.terminals.get(&id)?;
+                terminal.activity.pending.store(false, Ordering::Release);
+                Some(self.make_id(id))
+            })
+            .collect()
     }
 
     fn terminal_id(&self, id: &str) -> anyhow::Result<u64> {
@@ -221,6 +267,10 @@ impl Registry {
             "Terminal belongs to a different Daemon instance"
         );
         terminal.parse().context("Invalid Terminal ID")
+    }
+
+    fn make_id(&self, id: u64) -> String {
+        format!("{}:{id}", self.instance)
     }
 
     fn status(&self, id: u64, pty: &Pty, state: TerminalState, screen: bool) -> TerminalStatus {
@@ -234,14 +284,14 @@ impl Registry {
         });
         let screen = screen.then(|| {
             let term = pty.term.lock();
-            let text = term.bounds_to_string(
+            term.bounds_to_string_limited(
                 Point::new(Line(0), Column(0)),
-                Point::new(term.bottommost_line(), Column(term.columns() - 1)),
-            );
-            bounded(text, 6144)
+                Point::new(term.bottommost_line(), term.last_column()),
+                controls::MAX_TEXT_BYTES,
+            )
         });
         TerminalStatus {
-            terminal: format!("{}:{id}", self.instance),
+            terminal: self.make_id(id),
             pid: pty.pid,
             state,
             title,

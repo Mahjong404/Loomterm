@@ -149,7 +149,11 @@ Reuse ELYTerminal's three-column layout for Tabs and Groups, Terminal and splits
 
 ## 9. IPC, Control CLI, and Events
 
-Use local IPC for commands, results, terminal Surface, resources, and events. Control CLI uses JSON RPC and Events. Select high-frequency Surface and resource encoding by measurement. Logical messages may share a transport or use distinct channels. Named pipes and Unix Domain Sockets are candidates. Transport, framing, serialization, and version negotiation remain implementation choices.
+The control channel reuses the same-user endpoint. Windows uses named pipes, and Linux and macOS use Unix domain sockets. The Daemon and Control CLI share the IPC library. Each connection carries one JSON RPC 2.0 call with a request ID. A four-byte big-endian length caps messages at 64 KiB. Responses carry the request ID, Daemon instance identity, and either a result or a structured error. Capability discovery returns the protocol version.
+
+Methods cover start, status, stop, Terminal creation, list, inspect, close, input, resize, bounded history reads, and Runtime configuration and palette updates. The Terminal ID includes the Daemon instance identity. Creation explicitly supplies a working directory and can carry a program, arguments, environment, geometry, Runtime configuration, and palette. The Daemon owns the Terminal.
+
+Events use a bounded journal and an instance-scoped monotonic cursor. The journal retains 256 entries and serves at most eight per page. Lifecycle notices are ordered. Metadata and Surface events signal that clients can read current state. When a cursor expires, clients read the current list and state and resume from the new cursor. Long polls can occupy at most two of eight connection slots.
 
 Enforce per-user and product-instance identity, request validation, and bounds on frames, queues, images, and resources. Keep PTY drain independent of GUI and slow CLI clients. Preserve reliable delivery or explicit errors for input and lifecycle controls. Use stable object identities, state revisions, reconnect, and full snapshots. Begin with bounded full snapshots and evaluate deltas, scroll patches, and blob deduplication against measurements.
 

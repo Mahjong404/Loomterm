@@ -2,6 +2,7 @@ use std::{
     fmt::Write as _,
     io,
     path::PathBuf,
+    sync::Arc,
     sync::mpsc::{self, Receiver, Sender, SyncSender},
     thread::{self, Scope},
     time::{Duration, Instant},
@@ -10,16 +11,13 @@ use std::{
 use anyhow::Context;
 
 use crate::{
-    REQUEST_TIME,
+    REQUEST_TIME, STOP_TIME,
+    events::Journal,
     platform::{Accept, Connection, Endpoint, Server, WakeHandle},
-    protocol::{self, Instance, Phase, Reply, Request, Response},
+    protocol::{self, Answer, EventKind, IncomingCall, Instance, Outcome, Phase, Reply, Request},
     registry::{Registry, bounded},
 };
 
-#[cfg(all(test, windows))]
-mod supervised_tests;
-
-pub(crate) const STOP_TIME: Duration = Duration::from_secs(10);
 const MAX_CLIENTS: usize = 8;
 
 struct Stop {
@@ -37,12 +35,14 @@ struct Clients {
     wake: WakeHandle,
     outgoing: Sender<Message>,
     incoming: Receiver<Message>,
+    journal: Arc<Journal>,
 }
 
 struct Client {
     wake: WakeHandle,
     messages: Sender<Message>,
     instance: Instance,
+    journal: Arc<Journal>,
 }
 
 pub(crate) fn run(
@@ -74,7 +74,19 @@ fn serve<'scope>(
     let mut cleanup_error = None;
 
     loop {
-        let failure = registry.finish_completed();
+        let failure = registry.finish_completed(|status| {
+            clients
+                .journal
+                .push(Some(status.terminal), EventKind::Exited, Some(status.state));
+        });
+        for terminal in registry.take_changes() {
+            clients
+                .journal
+                .push(Some(terminal.clone()), EventKind::Metadata, None);
+            clients
+                .journal
+                .push(Some(terminal), EventKind::Surface, None);
+        }
         if stopping && let Some(failure) = failure {
             cleanup_error.get_or_insert(failure);
         }
@@ -82,7 +94,7 @@ fn serve<'scope>(
         if stopping && registry.len() == 0 {
             if let Some(stop) = current_stop.take() {
                 let reply = match cleanup_error {
-                    Some(message) => Reply::Error { message },
+                    Some(message) => error(message),
                     None => Reply::Status {
                         phase: Phase::Stopped,
                         terminals: 0,
@@ -111,6 +123,13 @@ fn serve<'scope>(
                 }
             };
             let reply = match request {
+                Request::Hello => Reply::Hello {
+                    version: protocol::VERSION,
+                    capabilities: protocol::CAPABILITIES
+                        .iter()
+                        .map(|name| (*name).into())
+                        .collect(),
+                },
                 Request::Status => Reply::Status {
                     phase: if stopping {
                         Phase::Stopping
@@ -119,12 +138,60 @@ fn serve<'scope>(
                     },
                     terminals: registry.len(),
                 },
-                Request::Create { .. } if stopping => error("Daemon is stopping"),
-                Request::Create { cwd, program } => terminal(registry.create(cwd, &program)),
+                Request::Create(_) if stopping => error("Daemon is stopping"),
+                Request::Create(spec) => {
+                    let result = registry.create_launch(spec);
+                    if let Ok(status) = &result {
+                        clients.journal.push(
+                            Some(status.terminal.clone()),
+                            EventKind::Created,
+                            Some(status.state.clone()),
+                        );
+                    }
+                    terminal(result)
+                }
+                Request::List { after, limit } => {
+                    let terminals = registry.list(after, limit);
+                    let next = terminals
+                        .last()
+                        .and_then(|status| status.terminal.rsplit_once(':')?.1.parse().ok());
+                    Reply::Terminals { terminals, next }
+                }
                 Request::Inspect { terminal: id } => terminal(registry.inspect(&id)),
-                Request::Close { terminal: id } => terminal(registry.close(&id)),
+                Request::Close { terminal: id } => {
+                    let result = registry.close(&id);
+                    if let Ok((status, true)) = &result {
+                        clients.journal.push(
+                            Some(id),
+                            EventKind::Stopping,
+                            Some(status.state.clone()),
+                        );
+                    }
+                    terminal(result.map(|(status, _)| status))
+                }
+                Request::Input { terminal, bytes } => unit(registry.input(&terminal, bytes)),
+                Request::Resize { terminal, size } => unit(registry.resize(&terminal, size)),
+                Request::Read {
+                    terminal,
+                    offset,
+                    lines,
+                } => match registry.read(&terminal, offset, lines) {
+                    Ok(text) => Reply::Text { text },
+                    Err(cause) => error(format!("{cause:#}")),
+                },
+                Request::Configure {
+                    terminal,
+                    config,
+                    palette,
+                } => unit(registry.configure(&terminal, config, palette)),
+                Request::Events { .. } => {
+                    unreachable!("event waits are handled by the connection worker")
+                }
                 Request::Stop if current_stop.is_some() => error("Daemon stop already in progress"),
                 Request::Stop => {
+                    if !stopping {
+                        clients.journal.push(None, EventKind::Stopping, None);
+                    }
                     stopping = true;
                     idle_deadline = None;
                     registry.stop_all();
@@ -158,9 +225,9 @@ fn serve<'scope>(
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => {
                 if let Some(stop) = current_stop.take() {
-                    let _ = stop.reply.send(Reply::Error {
-                        message: format!("Daemon listener failed during shutdown: {error}"),
-                    });
+                    let _ = stop.reply.send(self::error(format!(
+                        "Daemon listener failed during shutdown: {error}"
+                    )));
                 }
                 registry.stop_all();
                 registry
@@ -188,6 +255,7 @@ impl Clients {
             wake,
             outgoing,
             incoming,
+            journal: Arc::new(Journal::default()),
         }
     }
 
@@ -201,6 +269,7 @@ impl Clients {
             wake: self.wake.clone(),
             messages: self.outgoing.clone(),
             instance: instance.clone(),
+            journal: self.journal.clone(),
         };
         self.active += 1;
         let _ = thread::Builder::new()
@@ -212,13 +281,35 @@ impl Clients {
 impl Client {
     fn serve(self, mut connection: Connection) {
         connection.set_deadline(Instant::now() + REQUEST_TIME);
-        if let Ok(request) = protocol::read(&mut connection) {
-            let (response, reply) = mpsc::sync_channel(1);
-            self.send(Message::Request(request, response));
-            if let Ok(reply) = reply.recv_timeout(STOP_TIME + REQUEST_TIME) {
-                respond(connection, &self.instance, reply);
-            }
-        }
+        let Ok(call) = protocol::read::<IncomingCall>(&mut connection) else {
+            return;
+        };
+        let id = call.id;
+        let outcome = match call.request() {
+            Err((code, message)) => Outcome::Error {
+                code,
+                message: message.into(),
+            },
+            Ok(request) => match match request {
+                Request::Events { after, wait_ms } => self.journal.read(after, wait_ms),
+                request => {
+                    let limit = if matches!(request, Request::Stop) {
+                        STOP_TIME + REQUEST_TIME
+                    } else {
+                        REQUEST_TIME
+                    };
+                    let (response, reply) = mpsc::sync_channel(1);
+                    self.send(Message::Request(request, response));
+                    reply
+                        .recv_timeout(limit)
+                        .unwrap_or_else(|_| error("request timed out; its outcome may be unknown"))
+                }
+            } {
+                Reply::Error { code, message } => Outcome::Error { code, message },
+                reply => Outcome::Result(reply),
+            },
+        };
+        respond(connection, &self.instance, id, outcome);
     }
 
     fn send(&self, message: Message) {
@@ -234,14 +325,33 @@ impl Drop for Client {
     }
 }
 
-fn respond(mut connection: Connection, instance: &Instance, reply: Reply) {
+fn respond(mut connection: Connection, instance: &Instance, id: u64, outcome: Outcome) {
     connection.set_deadline(Instant::now() + REQUEST_TIME);
-    let response = Response {
+    let response = Answer {
+        jsonrpc: "2.0".into(),
+        id,
         instance: instance.clone(),
-        reply,
+        outcome,
     };
     if protocol::write(&mut connection, &response).is_ok() {
         let _ = connection.finish_response();
+    }
+}
+
+fn unit(result: anyhow::Result<()>) -> Reply {
+    match result {
+        Ok(()) => Reply::Ok,
+        Err(cause)
+            if cause
+                .downcast_ref::<io::Error>()
+                .is_some_and(|error| error.kind() == io::ErrorKind::WouldBlock) =>
+        {
+            Reply::Error {
+                code: -32002,
+                message: cause.to_string(),
+            }
+        }
+        Err(cause) => error(format!("{cause:#}")),
     }
 }
 
@@ -254,6 +364,7 @@ fn terminal(result: anyhow::Result<protocol::TerminalStatus>) -> Reply {
 
 fn error(message: impl Into<String>) -> Reply {
     Reply::Error {
+        code: -32000,
         message: bounded(message.into(), 1024),
     }
 }
@@ -281,12 +392,14 @@ mod tests {
     };
 
     use super::*;
-    use crate::{exchange, retry, unavailable};
+    use crate::client::{Client as RpcClient, retry, unavailable};
+    use crate::protocol::{GridSize, LaunchSpec};
 
     #[test]
     fn a_stalled_control_client_does_not_block_status_or_stop() {
         let root = TestDirectory::new();
         let endpoint = Endpoint::new(&root.0).unwrap();
+        let client = RpcClient::new(root.0.clone()).unwrap();
         thread::scope(|scope| {
             let server = scope.spawn(|| {
                 run(
@@ -307,8 +420,9 @@ mod tests {
             stalled.write_all(&[0]).unwrap();
 
             let response_time = REQUEST_TIME / 2;
-            let ready =
-                exchange(&endpoint, &Request::Status, Instant::now() + response_time).unwrap();
+            let ready = client
+                .exchange(Request::Status, Instant::now() + response_time)
+                .unwrap();
             assert!(matches!(
                 ready.reply,
                 Reply::Status {
@@ -316,8 +430,23 @@ mod tests {
                     terminals: 0
                 }
             ));
-            let stopped =
-                exchange(&endpoint, &Request::Stop, Instant::now() + response_time).unwrap();
+            let mut invalid = endpoint.connect(Instant::now() + response_time).unwrap();
+            protocol::write(
+                &mut invalid,
+                &serde_json::json!({
+                    "jsonrpc": "2.0", "id": 47, "method": "resize", "params": {}
+                }),
+            )
+            .unwrap();
+            let invalid: Answer = protocol::read(&mut invalid).unwrap();
+            assert_eq!(invalid.id, 47);
+            assert!(matches!(
+                invalid.outcome,
+                Outcome::Error { code: -32602, .. }
+            ));
+            let stopped = client
+                .exchange(Request::Stop, Instant::now() + response_time)
+                .unwrap();
             assert_eq!(ready.instance.id, stopped.instance.id);
             assert!(matches!(
                 stopped.reply,
@@ -328,6 +457,144 @@ mod tests {
             ));
 
             drop(stalled);
+            server.join().unwrap();
+        });
+    }
+
+    #[test]
+    fn real_terminal_input_and_lifecycle_are_visible_at_the_control_endpoint() {
+        let root = TestDirectory::new();
+        let endpoint = Endpoint::new(&root.0).unwrap();
+        let client = RpcClient::new(root.0.clone()).unwrap();
+        thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                run(
+                    &endpoint,
+                    root.0.join("integration"),
+                    Duration::from_secs(3),
+                )
+                .unwrap();
+            });
+            let deadline = Instant::now() + REQUEST_TIME;
+            let ready = loop {
+                match client.request(Request::Hello) {
+                    Ok(response) => break response,
+                    Err(error) if unavailable(&error) => retry(deadline).unwrap(),
+                    Err(error) => panic!("query capabilities: {error}"),
+                }
+            };
+            let instance = ready.instance.id;
+            assert!(matches!(ready.reply, Reply::Hello { .. }));
+
+            #[cfg(windows)]
+            let (program, input) = (
+                vec!["cmd.exe".into(), "/D".into(), "/Q".into()],
+                "echo %LOOMTERM_RPC_PROBE%\r",
+            );
+            #[cfg(unix)]
+            let (program, input) = (
+                vec!["/bin/sh".into(), "-i".into()],
+                "printf '%s\\n' \"$LOOMTERM_RPC_PROBE\"\n",
+            );
+            let request = |request| {
+                let response = client.request(request).unwrap();
+                assert_eq!(response.instance.id, instance);
+                response.reply
+            };
+            let marker = "rpc-variable-retained";
+            let Reply::Terminal { status } = request(Request::Create(LaunchSpec {
+                cwd: root.0.clone(),
+                program,
+                env: vec![("LOOMTERM_RPC_PROBE".into(), marker.into())],
+                shell_integration: Some(false),
+                size: GridSize::default(),
+                config: None,
+                palette: None,
+            })) else {
+                panic!("create real terminal");
+            };
+            let terminal = status.terminal;
+            let Reply::Terminals { terminals, .. } = request(Request::List { after: 0, limit: 4 })
+            else {
+                panic!("list live terminals");
+            };
+            assert_eq!(terminals[0].terminal, terminal);
+            assert!(matches!(
+                request(Request::Resize {
+                    terminal: terminal.clone(),
+                    size: GridSize {
+                        columns: 92,
+                        ..GridSize::default()
+                    },
+                }),
+                Reply::Ok
+            ));
+            assert!(matches!(
+                request(Request::Input {
+                    terminal: terminal.clone(),
+                    bytes: input.as_bytes().to_vec()
+                }),
+                Reply::Ok
+            ));
+            let deadline = Instant::now() + STOP_TIME;
+            loop {
+                let Reply::Text { text } = request(Request::Read {
+                    terminal: terminal.clone(),
+                    offset: 0,
+                    lines: 24,
+                }) else {
+                    panic!("read shell output");
+                };
+                if text.contains(marker) {
+                    break;
+                }
+                retry(deadline).expect("shell echoes the environment value through the PTY");
+            }
+            assert!(matches!(
+                request(Request::Close {
+                    terminal: terminal.clone()
+                }),
+                Reply::Terminal { .. }
+            ));
+            let mut cursor = 0;
+            let mut created = false;
+            let mut exited = false;
+            let deadline = Instant::now() + STOP_TIME;
+            while !exited {
+                let Reply::Events {
+                    events,
+                    next,
+                    resync: false,
+                } = request(Request::Events {
+                    after: cursor,
+                    wait_ms: 250,
+                })
+                else {
+                    panic!("read terminal lifecycle events");
+                };
+                for event in events {
+                    if event.terminal.as_deref() == Some(&terminal) {
+                        created |= matches!(event.kind, EventKind::Created);
+                        if matches!(event.kind, EventKind::Exited) {
+                            assert!(matches!(
+                                event.state,
+                                Some(protocol::TerminalState::Stopped)
+                            ));
+                            exited = true;
+                        }
+                    }
+                }
+                cursor = next;
+                assert!(Instant::now() < deadline, "terminal shutdown event");
+            }
+            assert!(created);
+            assert!(matches!(
+                request(Request::Stop),
+                Reply::Status {
+                    phase: Phase::Stopped,
+                    ..
+                }
+            ));
             server.join().unwrap();
         });
     }
