@@ -137,7 +137,7 @@ Use an independently controllable OS-level per-user process. On-demand startup i
 
 The lifecycle implementation runs in `loomterm-daemon`. On-demand startup verifies the instance through its live same-user endpoint. A new run generates a new instance ID. The Registry owns each Terminal Runtime and reclaims it on Worker completion. Explicit stop rejects new Terminals and waits for resource reclamation. If a request times out, the Daemon retains the Runtimes that are still shutting down.
 
-Windows uses a local named pipe restricted to the current user SID. The first pipe instance provides exclusive binding. Launch confirms that the Daemon is outside the caller's Job and reports a clear failure when that is unavailable. Unix uses a lock and domain socket in a private directory, checks the peer UID, and starts the background process in its own session.
+Windows uses a local named pipe restricted to the current user SID. The first pipe instance provides exclusive binding. A caller reuses a ready instance or requests an OS-permitted breakaway when starting one. Status reports `independent` or `host_managed` based on the serving process's actual Job membership. In either mode, the Daemon owns its Runtimes and Loomterm leaves it running when a Client exits. In host-managed mode, work terminals can be lost if the external Job or host terminates the Daemon. Callers can require independent mode with `start --require-independent`. Unix uses a lock and domain socket in a private directory, checks the peer UID, and starts the background process in its own session.
 
 The existing GUI still runs its Runtime in-process. The remote Client work will implement GUI Detach. Login startup follows in OS integration.
 

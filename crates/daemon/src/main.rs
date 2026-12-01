@@ -9,7 +9,7 @@ use loomterm_daemon::{
 };
 
 const USAGE: &str = "loomterm-daemon [--state-dir DIR] [--idle-seconds SECONDS] \
-    <start|status|stop|hello|new [--cwd DIR] [--env NAME=VALUE] [-- PROGRAM ARGS...]|list|inspect ID|close ID|send ID TEXT|rpc METHOD [PARAMS_JSON]>";
+    <start [--require-independent]|status|stop|hello|new [--cwd DIR] [--env NAME=VALUE] [-- PROGRAM ARGS...]|list|inspect ID|close ID|send ID TEXT|rpc METHOD [PARAMS_JSON]>";
 
 fn main() -> ExitCode {
     match run() {
@@ -45,9 +45,14 @@ fn run() -> anyhow::Result<()> {
         }
     };
     let root = root.map_or_else(default_root, Ok)?;
+    let require_independent = matches!(command.as_str(), "start" | "serve")
+        && args.next().map_or(Ok(false), |arg| {
+            ensure!(arg == "--require-independent", "{USAGE}");
+            Ok::<_, anyhow::Error>(true)
+        })?;
     if command == "serve" {
         ensure!(args.next().is_none(), "{USAGE}");
-        return loomterm_daemon::serve(&root, idle);
+        return loomterm_daemon::serve(&root, idle, require_independent);
     }
     let client = Client::new(root).context("prepare Daemon endpoint")?;
     let executable = env::current_exe()?;
@@ -87,6 +92,7 @@ fn run() -> anyhow::Result<()> {
             }
             client.request(request).context("contact Loomterm Daemon")?
         }
+        None if require_independent => client.start_independent(&executable, idle)?,
         None => client.start(&executable, idle)?,
     };
     if let Reply::Error { code, message } = &response.reply {

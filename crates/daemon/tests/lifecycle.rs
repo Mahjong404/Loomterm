@@ -204,12 +204,14 @@ fn production_start_capability() {
 #[cfg_attr(windows, ignore = "requires an independent Windows Daemon host")]
 fn independent_daemon_owns_real_shells_and_can_restart() {
     let instance = Instance::new();
+    let start = ["start", "--require-independent"];
     let calls: Vec<_> = (0..5)
-        .map(|_| instance.command(&["start"]).spawn().unwrap())
+        .map(|_| instance.command(&start).spawn().unwrap())
         .collect();
     let handles: Vec<_> = calls.into_iter().map(collect).map(response).collect();
     let identity = &handles[0]["instance"];
     assert!(identity["id"].as_str().is_some());
+    assert_eq!(identity["lifecycle"], "independent");
     for handle in &handles {
         assert_eq!(&handle["instance"], identity);
         assert_eq!(handle["phase"], "ready");
@@ -254,7 +256,8 @@ fn independent_daemon_owns_real_shells_and_can_restart() {
     ));
     await_idle();
     assert!(!instance.output(&["status"]).status.success());
-    let replacement = instance.call(&["start"]);
+    let replacement = instance.call(&start);
+    assert_eq!(replacement["instance"]["lifecycle"], "independent");
     assert_ne!(&replacement["instance"]["id"], &identity["id"]);
     assert!(!instance.output(&["inspect", terminal]).status.success());
     assert_eq!(instance.call(&["stop"])["phase"], "stopped");

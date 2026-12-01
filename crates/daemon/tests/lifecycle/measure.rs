@@ -1,6 +1,7 @@
 use std::{
-    io, mem,
+    fs, io, mem,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    process::{Command, Output},
     thread,
     time::{Duration, Instant},
 };
@@ -16,14 +17,17 @@ use windows_sys::Win32::{
     },
 };
 
-use super::{Instance, TIMEOUT, terminal_id, wait_shell};
+use serde_json::Value;
+
+use super::{Instance, TIMEOUT, hold_shell, response, terminal_id, wait};
 
 const SAMPLES: usize = 7;
 const IDLE_SAMPLE: Duration = Duration::from_secs(1);
 
 #[test]
-#[ignore = "run explicitly on a Windows release-capable host with a detachable Daemon"]
+#[ignore = "run explicitly on a Windows release-capable host"]
 fn windows_release_daemon_resources() {
+    let mut lifecycle = None;
     let mut startup = Vec::new();
     let mut shutdown = Vec::new();
     let mut empty_private_bytes = Vec::new();
@@ -34,9 +38,11 @@ fn windows_release_daemon_resources() {
     for _ in 0..SAMPLES {
         let instance = Instance::new();
         let start = Instant::now();
-        let reply = instance.call(&["start"]);
+        let reply = request(&instance, &mut instance.command(&["start"]));
         startup.push(start.elapsed());
         assert_eq!(reply["phase"], "ready");
+        let actual = reply["instance"]["lifecycle"].as_str().unwrap();
+        assert_eq!(lifecycle.get_or_insert_with(|| actual.to_owned()), actual);
         let pid = &reply["instance"]["pid"];
         let daemon = Process::open(u32::try_from(pid.as_u64().unwrap()).unwrap());
         empty_private_bytes.push(daemon.private_bytes());
@@ -45,22 +51,44 @@ fn windows_release_daemon_resources() {
         thread::sleep(IDLE_SAMPLE);
         idle_cpu.push(daemon.cpu() - cpu);
 
-        let shells = [instance.work(), instance.work()].map(|worker| {
-            wait_shell(&instance, terminal_id(&worker));
+        let launch = || {
+            request(
+                &instance,
+                instance
+                    .command(&["new", "--cwd"])
+                    .arg(&instance.root)
+                    .arg("--")
+                    .args(hold_shell()),
+            )
+        };
+        let shells = [launch(), launch()].map(|worker| {
+            super::until("real Shell output", || {
+                let reply = request(
+                    &instance,
+                    &mut instance.command(&["inspect", terminal_id(&worker)]),
+                );
+                super::screen_contains(&reply, "PROBE_READY").then_some(())
+            });
             Process::open(u32::try_from(worker["status"]["pid"].as_u64().unwrap()).unwrap())
         });
         active_private_bytes.push(daemon.private_bytes());
         active_handles.push(daemon.handle_count());
 
         let stop = Instant::now();
-        assert_eq!(instance.call(&["stop"])["phase"], "stopped");
+        assert_eq!(
+            request(&instance, &mut instance.command(&["stop"]))["phase"],
+            "stopped"
+        );
         daemon.wait_for_exit();
         for shell in shells {
             shell.wait_for_exit();
         }
         shutdown.push(stop.elapsed());
     }
-    eprintln!("Release samples={SAMPLES}; idle CPU sampled after {IDLE_SAMPLE:?} without requests");
+    eprintln!(
+        "Release lifecycle={}, samples={SAMPLES}; idle CPU sampled after {IDLE_SAMPLE:?} without requests",
+        lifecycle.unwrap()
+    );
     summarize("start CLI to ready", &mut startup);
     summarize("stop CLI to daemon and both Shells exiting", &mut shutdown);
     summarize("empty daemon private bytes", &mut empty_private_bytes);
@@ -71,6 +99,22 @@ fn windows_release_daemon_resources() {
     summarize("empty daemon handles", &mut empty_handles);
     summarize("daemon handles with two Terminals", &mut active_handles);
     summarize("empty daemon idle CPU time", &mut idle_cpu);
+}
+
+fn request(instance: &Instance, command: &mut Command) -> Value {
+    let stdout = instance.root.join("measure.stdout");
+    let stderr = instance.root.join("measure.stderr");
+    let mut child = command
+        .stdout(fs::File::create(&stdout).unwrap())
+        .stderr(fs::File::create(&stderr).unwrap())
+        .spawn()
+        .unwrap();
+    wait(&mut child).expect("bounded measurement command");
+    response(Output {
+        status: child.wait().unwrap(),
+        stdout: fs::read(stdout).unwrap(),
+        stderr: fs::read(stderr).unwrap(),
+    })
 }
 
 fn summarize<T: Ord + std::fmt::Debug>(name: &str, values: &mut [T]) {
