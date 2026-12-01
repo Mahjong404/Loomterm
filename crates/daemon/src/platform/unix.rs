@@ -339,7 +339,7 @@ fn peer_uid(stream: &UnixStream) -> io::Result<libc::uid_t> {
     }
 }
 
-pub(crate) fn spawn_detached(command: &mut Command) -> io::Result<Child> {
+pub(crate) fn spawn_detached(command: &mut Command, _: bool) -> io::Result<Child> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -357,6 +357,6 @@ pub(crate) fn spawn_detached(command: &mut Command) -> io::Result<Child> {
     command.spawn()
 }
 
-pub(crate) fn verify_detached() -> io::Result<()> {
-    Ok(())
+pub(crate) fn lifecycle(_: bool) -> io::Result<crate::protocol::Lifecycle> {
+    Ok(crate::protocol::Lifecycle::Independent)
 }

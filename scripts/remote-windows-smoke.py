@@ -1,4 +1,4 @@
-"""Run with a Release bin directory and its matching loomterm_daemon libtest executable."""
+"""Run with a Release bin directory and either --production or its Daemon libtest executable."""
 import ctypes as c
 from ctypes import wintypes as w
 import json
@@ -49,8 +49,9 @@ def owned_window(pid, title):
 def smoke(bins, host, root):
     state = root / "state"
     measure = "--measure" in sys.argv[3:]
-    env = dict(os.environ, LOOMTERM_TEST_SUPERVISED_DAEMON_ROOT=str(root),
-               LOOMTERM_ROOT=str(root / "product"), RUST_BACKTRACE="1")
+    env = dict(os.environ, LOOMTERM_ROOT=str(root / "product"), RUST_BACKTRACE="1")
+    if host is not None:
+        env["LOOMTERM_TEST_SUPERVISED_DAEMON_ROOT"] = str(root)
     if measure:
         env["RUST_LOG"] = "info,elyterminal::term::paint=trace"
     options = dict(cwd=root, env=env, creationflags=sp.CREATE_NO_WINDOW)
@@ -59,13 +60,16 @@ def smoke(bins, host, root):
     title = "Loomterm remote " + secrets.token_hex(4)
 
     def rpc(*args, optional=False):
-        p = sp.run([daemon, "--state-dir", state, *args], capture_output=True,
-                   text=True, encoding="utf-8", timeout=12, **options)
-        if p.returncode and optional:
-            return None
-        if p.returncode:
-            raise RuntimeError(p.stderr)
-        return json.loads(p.stdout)
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            p = sp.run([daemon, "--state-dir", state, *args], stdin=sp.DEVNULL,
+                       stdout=stdout, stderr=stderr, timeout=15, **options)
+            if p.returncode and optional:
+                return None
+            if p.returncode:
+                stderr.seek(0)
+                raise RuntimeError(stderr.read().decode("utf-8", errors="replace"))
+            stdout.seek(0)
+            return json.load(stdout)
 
     def attach():
         start = time.perf_counter()
@@ -122,10 +126,19 @@ def smoke(bins, host, root):
         print(f"{label} Enter dispatch to first-row paint trace, five samples ms {samples}; "
               f"median {statistics.median(samples):.2f}, max {max(samples):.2f}", flush=True)
 
-    server = sp.Popen([host, "--exact", "server::supervised_tests::supervised_daemon_child", "--nocapture"], **options)
+    server = None
+    production = None
     try:
-        ready = wait(lambda: rpc("status", optional=True))
-        assert ready["instance"]["pid"] == server.pid
+        if host is None:
+            import psutil
+            ready = rpc("start")
+            assert ready["phase"] == "ready"
+            production = psutil.Process(ready["instance"]["pid"])
+            print(f'Production Daemon {production.pid}: {ready["instance"]["lifecycle"]}', flush=True)
+        else:
+            server = sp.Popen([host, "--exact", "server::supervised_tests::supervised_daemon_child", "--nocapture"], **options)
+            ready = wait(lambda: rpc("status", optional=True))
+            assert ready["instance"]["pid"] == server.pid
         shell = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
         status = rpc("new", "--cwd", str(root), "--", str(shell), "/d", "/q", "/k", f"title {title}")["status"]
         terminal = status["terminal"]
@@ -133,23 +146,27 @@ def smoke(bins, host, root):
         rpc("send", terminal, f"set LOOMTERM_SMOKE_SECRET={secret}\r")
         p, hwnd = attach()
         if measure:
-            profile("Remote", hwnd, root / "gui-0.log", [server, p])
+            profile("Remote", hwnd, root / "gui-0.log", [production or server, p])
         normal_close(p, hwnd)
         p, _ = attach()
         p.kill()
         p.wait(timeout=10)
 
         p, hwnd = attach()
-        rpc("send", terminal, "echo RECONNECTED-%LOOMTERM_SMOKE_SECRET%\r")
+        rpc("send", terminal, "echo RECONNECTED-%LOOMTERM_SMOKE_SECRET% & cd\r")
 
         def same_shell():
             reply = rpc("inspect", terminal)
             assert ready["instance"] == reply["instance"] and status["pid"] == reply["status"]["pid"]
-            return "RECONNECTED-" + secret in (reply["status"].get("screen") or "")
+            screen = reply["status"].get("screen") or ""
+            return "RECONNECTED-" + secret in screen and str(root).casefold() in screen.casefold()
         wait(same_shell)
         normal_close(p, hwnd)
         rpc("stop")
-        assert server.wait(timeout=15) == 0
+        if production is not None:
+            production.wait(timeout=15)
+        else:
+            assert server.wait(timeout=15) == 0
         if measure:
             log = root / "embedded.log"
             with log.open("wb") as output:
@@ -159,13 +176,16 @@ def smoke(bins, host, root):
             hwnd = wait(lambda: owned_window(embedded.pid, title))
             profile("Embedded", hwnd, log, [embedded])
             normal_close(embedded, hwnd)
-        print("Normal and forced GUI exits preserved the shell variable across reattach.", flush=True)
+        print("Normal and forced GUI exits preserved the shell variable and working directory across reattach.", flush=True)
     finally:
         for p in windows:
             if p.poll() is None:
                 p.terminate()
                 p.wait(timeout=10)
-        if server.poll() is None:
+        if production is not None and production.is_running():
+            rpc("stop", optional=True)
+            production.wait(timeout=15)
+        if server is not None and server.poll() is None:
             try:
                 rpc("stop", optional=True)
                 server.wait(timeout=15)
@@ -177,4 +197,5 @@ def smoke(bins, host, root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ltr-") as directory:
-        smoke(Path(sys.argv[1]).resolve(strict=True), Path(sys.argv[2]).resolve(strict=True), Path(directory))
+        host = None if sys.argv[2] == "--production" else Path(sys.argv[2]).resolve(strict=True)
+        smoke(Path(sys.argv[1]).resolve(strict=True), host, Path(directory))

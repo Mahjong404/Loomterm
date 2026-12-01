@@ -19,18 +19,35 @@ use windows_sys::Win32::System::Threading::{
 
 pub(crate) use pipe::{Connection, Endpoint, Server, WakeHandle};
 
-pub(crate) fn spawn_detached(command: &mut Command) -> io::Result<Child> {
-    let mut flags = CREATE_NO_WINDOW;
-    if in_job(current_process())? {
-        flags |= breakaway_flag(job_limits()?)?;
-    }
+pub(crate) fn spawn_detached(command: &mut Command, strict: bool) -> io::Result<Child> {
+    let flag = if in_job(current_process())? {
+        match breakaway_flag(job_limits()?) {
+            Ok(flag) => flag,
+            Err(_) if !strict => 0,
+            Err(error) => return Err(error),
+        }
+    } else {
+        0
+    };
 
-    let mut child = command
-        .creation_flags(flags)
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    let mut child = match command.creation_flags(CREATE_NO_WINDOW | flag).spawn() {
+        Err(error)
+            if !strict
+                && flag == CREATE_BREAKAWAY_FROM_JOB
+                && error.raw_os_error()
+                    == Some(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32) =>
+        {
+            command.creation_flags(CREATE_NO_WINDOW).spawn()?
+        }
+        result => result?,
+    };
+    if !strict {
+        return Ok(child);
+    }
     let error = match in_job(child.as_raw_handle()) {
         Ok(false) => return Ok(child),
         Ok(true) => job_error("created Daemon process is still in a Job"),
@@ -59,11 +76,14 @@ fn breakaway_flag(limits: u32) -> io::Result<u32> {
     }
 }
 
-pub(crate) fn verify_detached() -> io::Result<()> {
-    if in_job(current_process())? {
+pub(crate) fn lifecycle(strict: bool) -> io::Result<crate::protocol::Lifecycle> {
+    use crate::protocol::Lifecycle;
+    if !in_job(current_process())? {
+        Ok(Lifecycle::Independent)
+    } else if strict {
         Err(job_error("serve process is still in a Job"))
     } else {
-        Ok(())
+        Ok(Lifecycle::HostManaged)
     }
 }
 

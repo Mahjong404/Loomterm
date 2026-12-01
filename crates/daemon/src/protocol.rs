@@ -205,6 +205,14 @@ pub struct Event {
 pub struct Instance {
     pub id: String,
     pub pid: u32,
+    pub lifecycle: Lifecycle,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lifecycle {
+    Independent,
+    HostManaged,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
