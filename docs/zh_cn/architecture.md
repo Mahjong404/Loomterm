@@ -184,7 +184,7 @@ Kitty 协议解析、Image Store 和 Placement 权威状态位于 Daemon；GPUI 
 
 生命周期实现由 `loomterm-daemon` 独立运行。按需启动通过已就绪的同用户端点确认实例。每次启动生成新的实例 ID，Registry 持有该实例下各 Terminal 的 Runtime，按 Worker 完成通知回收。显式停止停止接纳新 Terminal，并等待实际回收。请求超时后，Daemon 继续持有正在回收的 Runtime。
 
-Windows 使用限制到当前用户 SID 的本地命名管道，首管道实例提供排他绑定。调用者先复用已就绪实例，否则优先请求 Windows 允许的脱离方式。Status 根据服务进程的实际 Job 成员关系报告 `independent` 或 `host_managed`。两种模式都由 Daemon 单独持有 Runtime，Loomterm 不因 Client 退出终止 Daemon。宿主管理模式下，外部 Job 或宿主终止 Daemon 时，工作 Terminal 可能丢失。调用者可用 `start --require-independent` 要求独立模式。Unix 使用私有目录中的实例锁和 Unix Domain Socket，核对对端 UID，后台进程建立独立会话。
+Windows 使用限制到当前用户 SID 的本地命名管道，首管道实例提供排他绑定。优先复用已就绪实例，其次使用 Windows 允许的脱离方式或普通后台创建。Status 根据服务进程的实际 Job 查询报告 `independent`、`host_managed`、`host_managed_kill_on_close` 或 `unknown`。Kill-on-close 只描述已查到的直接所属 Job，外层 Job 仍可终止 Daemon 和工作 Terminal。Daemon 单独持有 Runtime，Client 退出时继续服务。需要确认实例脱离 Job 的调用者可显式使用 `start --require-independent`。Unix 使用私有目录中的实例锁和 Unix Domain Socket，核对对端 UID，后台进程建立独立会话。
 
 正常 Detach 与 Daemon stop 是两个不同操作。现有 GUI 继续以进程内方式运行。GUI Detach 随远程 Client 接入，登录自启随系统集成实施。
 

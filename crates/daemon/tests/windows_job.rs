@@ -95,7 +95,10 @@ fn host_managed_daemon_survives_launcher_exit_and_restarts_after_job_close() {
     let initial = launcher_reply(&directory.0, &mut launcher);
     assert_eq!(initial["ok"], true, "{initial}");
     let created = &initial["reply"];
-    assert_eq!(created["instance"]["lifecycle"], "host_managed");
+    assert_eq!(
+        created["instance"]["lifecycle"],
+        "host_managed_kill_on_close"
+    );
     let terminal = created["status"]["terminal"].as_str().unwrap();
     let daemon = observe_process(&created["instance"]["pid"]);
     let shell = observe_process(&created["status"]["pid"]);
@@ -127,7 +130,7 @@ fn host_managed_daemon_survives_launcher_exit_and_restarts_after_job_close() {
         &["start", "--require-independent"],
     ));
     assert!(!strict.status.success());
-    assert!(String::from_utf8_lossy(&strict.stderr).contains("host-managed"));
+    assert!(String::from_utf8_lossy(&strict.stderr).contains("independent instance was required"));
     assert_eq!(
         call(&directory.0, &["start"])["instance"],
         created["instance"]

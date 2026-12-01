@@ -79,7 +79,8 @@ impl Client {
                         ensure!(
                             !require_independent
                                 || response.instance.lifecycle == Lifecycle::Independent,
-                            "running Daemon is host-managed; an independent instance was required"
+                            "running Daemon reports lifecycle {:?}; an independent instance was required",
+                            response.instance.lifecycle
                         );
                         return Ok(response);
                     }

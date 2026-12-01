@@ -213,6 +213,8 @@ pub struct Instance {
 pub enum Lifecycle {
     Independent,
     HostManaged,
+    HostManagedKillOnClose,
+    Unknown,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
