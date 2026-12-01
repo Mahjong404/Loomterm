@@ -154,7 +154,7 @@ impl Server {
                     match self.reader.read(&mut bytes) {
                         Ok(0) => return Err(io::ErrorKind::BrokenPipe.into()),
                         Ok(count) if count < bytes.len() => return Ok(Accept::Woken),
-                        Ok(_) => (),
+                        Ok(_) => {}
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                             return Ok(Accept::Woken);
                         }

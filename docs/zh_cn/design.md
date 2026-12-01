@@ -61,6 +61,8 @@ Windows 的 `through_conpty::readiness::windows_headless_runtime_combines_shell_
 
 `loomterm-daemon` 提供生命周期控制与有界状态读取。连接使用长度前缀和 JSON 请求，最大片段为 64 KiB，每个连接执行一个请求，最多同时处理八个连接。此入口支持验证真实终端创建、查找和退出。正式 JSON RPC 方法、Events、重连与登录自启由各自后续 Feature 接入。
 
+Windows CI 执行受监督服务回归和禁止 Breakaway 的生产启动负向用例。在 Job 外运行 `./scripts/loomterm-msvc.ps1 -Action DaemonAcceptance`，核对候选 SHA，执行独立启动、Kill-on-close、拒绝和 Release 资源测量。Windows x64 的正向结果是合并前置条件，ARM64 的实际环境与结果单独记录。
+
 ## 当前待定设计
 
 - 现有进程内事件通道会为仍存活但读取缓慢的 Receiver 保留待处理消息。Headless 只读状态时可释放 Receiver。IPC Feature 决定队列上限，以及重连时的状态刷新、绘制唤醒合并和桌面副作用对应的交付策略。

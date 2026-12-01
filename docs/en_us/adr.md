@@ -54,6 +54,10 @@ Put the terminal engine that already runs without a GPUI Application in `loomter
 
 Launchers read readiness and a randomly generated instance ID from the same-user control endpoint. Windows retains ownership of the first named pipe instance. Unix holds an exclusive file lock across socket binding and cleanup. OS-owned resources arbitrate startup, shutdown, and crash recovery. Terminal IDs identify their owning instance, and Runtime Workers wake the Registry after shutdown. The Daemon waits for connections, completions, and idle deadlines.
 
+### Verify Windows service behavior and process independence separately
+
+Hosted Windows CI starts a supervised Server child from the test harness, reusing the production endpoint, Registry, and real ConPTY. It also verifies that production launch rejects a restrictive Job. Independence acceptance starts outside a Job so the tests control the entire Job hierarchy and can verify retained Shell state after killing the launcher. Runners inside a Job report `BLOCKED_ENV` in their check summary. PR independence acceptance uses native evidence for the final candidate commit.
+
 ### Reuse tabs and splits with separate Pane and Terminal identities
 
 Preserve optional grouping and split layout while separating work identity from layout leaves and GPUI entities. Move, group, and rename operations retain the Terminal. The product uses one active GUI and a shared control and events boundary for multiple CLI callers. [Domain model](architecture.md#4-domain-model)

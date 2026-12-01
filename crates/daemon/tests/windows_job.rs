@@ -27,6 +27,7 @@ const PROBE_DIR: &str = "LOOMTERM_TEST_JOB_LAUNCHER_DIR";
 const PROBE_TIME: Duration = Duration::from_secs(25);
 
 #[test]
+#[ignore = "requires an independent Windows Daemon host"]
 fn restartable_daemon_survives_a_killed_launcher_job_when_breakaway_is_permitted() {
     let directory = TestDirectory::new();
     let (job, mut launcher) = launch_in_job(&directory.0, true);

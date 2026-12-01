@@ -16,6 +16,9 @@ use crate::{
     registry::{Registry, bounded},
 };
 
+#[cfg(all(test, windows))]
+mod supervised_tests;
+
 pub(crate) const STOP_TIME: Duration = Duration::from_secs(10);
 const MAX_CLIENTS: usize = 8;
 

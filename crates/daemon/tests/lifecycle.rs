@@ -190,6 +190,7 @@ fn observe_idle_exit(_: &Instance, pid: u32) -> impl FnOnce() + use<> {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "requires an independent Windows Daemon host")]
 fn independent_daemon_owns_real_shells_and_can_restart() {
     let instance = Instance::new();
     let calls: Vec<_> = (0..5)

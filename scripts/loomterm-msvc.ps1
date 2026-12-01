@@ -1,6 +1,6 @@
 param(
     [string]$RustBin,
-    [ValidateSet('Metadata','Check','Build','Test','Clippy','All')][string]$Action = 'All'
+    [ValidateSet('Metadata','Check','Build','Test','Clippy','DaemonAcceptance','All')][string]$Action = 'All'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -68,6 +68,9 @@ function Invoke-LoomtermCargo([string[]]$Arguments) {
 
 Push-Location -LiteralPath $repoRoot
 try {
+    if ($Action -eq 'DaemonAcceptance') {
+        & (Join-Path $PSScriptRoot 'daemon-windows-host.ps1') -Target 'x86_64-pc-windows-msvc'
+    }
     if ($Action -in 'Metadata','All') {
         Invoke-LoomtermCargo @('metadata','--locked','--format-version','1','--filter-platform','x86_64-pc-windows-msvc') | Out-Null
         Invoke-LoomtermCargo @('tree','--locked','--target','x86_64-pc-windows-msvc','-e','normal,build') | Out-Null

@@ -54,6 +54,10 @@ SettingsStore 在应用侧保存配置。Runtime 启动和实时更新共用只�
 
 启动者通过同用户控制端点读取就绪状态和随机生成的实例 ID。Windows 使用持续持有的首命名管道实例，Unix 使用独占文件锁保护 Socket 绑定及清理。这样并发启动、退出和崩溃恢复依赖操作系统持有的资源。Terminal ID 包含所属实例标识，退出完成由已有 Runtime Worker 唤醒 Registry。后台等待由连接、完成通知及空闲期限驱动。
 
+### 分开验证 Windows 服务功能和进程独立性
+
+托管 Windows CI 使用测试程序启动受监督的 Server 子进程，复用生产端点、Registry 和真实 ConPTY。它另行验证受限 Job 下的生产启动拒绝。独立性验收从 Job 外启动，以便控制整个测试 Job 层级并验证强制终止启动者后的 Shell 状态。处于 Job 的 Runner 在检查摘要记录 `BLOCKED_ENV`。PR 的独立性验收使用最终候选提交对应的原生结果。
+
 ### 复用 Tab 和 Split，分离 Pane 与 Terminal
 
 保留上游可选分组与分割布局，把工作身份从布局叶节点和 GPUI Entity 中分离。移动、分组与重命名沿用同一 Terminal。产品采用单活动 GUI，多个 CLI 调用通过共享的控制与事件边界访问 Daemon。[对象关系](architecture.md#4-domain-与对象关系)
