@@ -13,7 +13,7 @@ use anyhow::Context;
 use crate::{
     REQUEST_TIME, STOP_TIME,
     events::Journal,
-    platform::{Accept, Connection, Endpoint, Server, WakeHandle},
+    platform::{Accept, Connection, Endpoint, GuiOwner, Server, WakeHandle},
     protocol::{
         self, Answer, EventKind, IncomingCall, Instance, Outcome, Phase, Reply, Request,
         SURFACE_EXPIRED,
@@ -28,6 +28,7 @@ const GUI_LEASE_MS: u32 = 6000;
 struct GuiLease {
     token: String,
     expires: Instant,
+    owner: GuiOwner,
 }
 
 #[cfg(test)]
@@ -39,7 +40,7 @@ struct Stop {
 }
 
 enum Message {
-    Request(Request, SyncSender<Reply>),
+    Request(Request, SyncSender<Reply>, GuiOwner),
     Searched {
         terminal: String,
         lease: String,
@@ -140,8 +141,8 @@ fn serve<'scope>(
         }
 
         while let Ok(message) = clients.incoming.try_recv() {
-            let (request, response) = match message {
-                Message::Request(request, response) => (request, response),
+            let (request, response, owner) = match message {
+                Message::Request(request, response, owner) => (request, response, owner),
                 Message::Searched {
                     terminal,
                     lease,
@@ -333,7 +334,7 @@ fn serve<'scope>(
                         }
                     }
                 }
-                Request::GuiAttach { token } => gui_attach(&mut gui, token),
+                Request::GuiAttach { token } => gui_attach(&mut gui, token, owner),
                 Request::GuiDetach { token } => {
                     if gui.as_ref().is_some_and(|lease| lease.token == token) {
                         gui = None;
@@ -457,7 +458,12 @@ impl Client {
                         REQUEST_TIME
                     };
                     let (response, reply) = mpsc::sync_channel(1);
-                    self.send(Message::Request(request, response));
+                    let owner = if matches!(request, Request::GuiAttach { token: None }) {
+                        GuiOwner::from_connection(&connection)
+                    } else {
+                        GuiOwner::default()
+                    };
+                    self.send(Message::Request(request, response, owner));
                     reply
                         .recv_timeout(limit)
                         .unwrap_or_else(|_| error("request timed out; its outcome may be unknown"))
@@ -544,23 +550,29 @@ fn error(message: impl Into<String>) -> Reply {
 }
 
 fn identity() -> anyhow::Result<Instance> {
-    let mut nonce = [0_u8; 16];
-    getrandom::fill(&mut nonce)
-        .map_err(|error| anyhow::anyhow!("create Daemon identity: {error}"))?;
-    let mut id = String::with_capacity(nonce.len() * 2);
-    for byte in nonce {
-        write!(id, "{byte:02x}").expect("writing a String is infallible");
-    }
     Ok(Instance {
-        id,
+        id: random_token()?,
         pid: std::process::id(),
         lifecycle: crate::platform::lifecycle(false)?,
     })
 }
 
-fn gui_attach(gui: &mut Option<GuiLease>, token: Option<String>) -> Reply {
+fn random_token() -> anyhow::Result<String> {
+    let mut nonce = [0_u8; 16];
+    getrandom::fill(&mut nonce).map_err(|error| anyhow::anyhow!("create Daemon token: {error}"))?;
+    let mut token = String::with_capacity(nonce.len() * 2);
+    for byte in nonce {
+        write!(token, "{byte:02x}").expect("writing a String is infallible");
+    }
+    Ok(token)
+}
+
+fn gui_attach(gui: &mut Option<GuiLease>, token: Option<String>, owner: GuiOwner) -> Reply {
     let now = Instant::now();
-    if gui.as_ref().is_some_and(|lease| lease.expires <= now) {
+    if gui
+        .as_ref()
+        .is_some_and(|lease| lease.expires <= now || (token.is_none() && lease.owner.exited()))
+    {
         *gui = None;
     }
     let expires = now + Duration::from_millis(u64::from(GUI_LEASE_MS));
@@ -578,13 +590,14 @@ fn gui_attach(gui: &mut Option<GuiLease>, token: Option<String>) -> Reply {
         (Some(_), Some(_)) => return error("GUI lease belongs to another client"),
         (None, Some(_)) => return error("GUI lease has expired"),
         (None, None) => {
-            let token = match identity() {
-                Ok(identity) => identity.id,
+            let token = match random_token() {
+                Ok(token) => token,
                 Err(cause) => return error(cause.to_string()),
             };
             *gui = Some(GuiLease {
                 token: token.clone(),
                 expires,
+                owner,
             });
             token
         }
