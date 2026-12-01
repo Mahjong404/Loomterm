@@ -57,9 +57,15 @@ The native probe saves the input and output console modes, restores them after r
 
 After the early shutdown fix and combined regression land, the independent Runtime build target precedes the User Daemon lifecycle. The IPC event queue, image transport, and default-terminal activation remain part of their respective features.
 
+## User Daemon lifecycle
+
+`loomterm-daemon` exposes lifecycle control and bounded state inspection. Connections carry one length-prefixed JSON request of up to 64 KiB, with up to eight connections served concurrently. This entry point exercises real Terminal creation, lookup, and shutdown. Later features add formal JSON RPC methods, Events, reconnection, and login startup.
+
+Windows service acceptance covers production host-managed startup and supervised regressions. The controlled Job test verifies shell state after launcher exit, process and endpoint loss on Job closure, and rejection of the old Terminal ID by a new instance. `DaemonAcceptance` separately runs the `start --require-independent` probe and strict positive cases. Windows x64 and ARM64 hosted environments reported `BLOCKED_ENV` due to Job restrictions. The strict positive cases remain a separate coverage gap. Ordinary service acceptance uses observed startup, interaction, shutdown, and reclamation.
+
 ## Open implementation decisions
 
 - The in-process event channel retains pending messages while a slow receiver stays open. Headless callers that only read state can drop the receiver. The IPC feature will define queue bounds, refresh on reconnect, redraw coalescing, and delivery of desktop effects.
-- Validate Daemon endpoint ACLs, readiness, and instance identity with the lifecycle and IPC features. Candidates include Windows Named Pipe and Unix Domain Socket.
-- The idle condition in [Architecture](architecture.md) requires an empty Terminal, task, and Client set. Determine the timeout from startup cost and resident resources.
+- Formal IPC reuses the lifecycle endpoint and same-user identity and defines method versioning, reconnect, and multi-connection semantics.
+- The idle timeout defaults to 60 seconds. Startup cost and resident resource measurements can inform later changes.
 - Use saturated PTY drain, reconnect, and current viewport visibility to evaluate surface encoding and queue capacity. Start with a bounded full snapshot.

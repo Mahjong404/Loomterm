@@ -1,0 +1,284 @@
+use std::{
+    fs, io,
+    path::PathBuf,
+    process::{Child, Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::Value;
+
+#[cfg(windows)]
+#[path = "lifecycle/measure.rs"]
+mod measure;
+
+#[cfg(windows)]
+#[path = "lifecycle/windows_host.rs"]
+mod windows_host;
+
+const EXE: &str = env!("CARGO_BIN_EXE_loomterm-daemon");
+const TIMEOUT: Duration = Duration::from_secs(25);
+
+struct Instance {
+    root: PathBuf,
+}
+
+impl Instance {
+    fn new() -> Self {
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).unwrap();
+        let root =
+            std::env::temp_dir().join(format!("loom-daemon-{:016x}", u64::from_ne_bytes(random)));
+        fs::create_dir(&root).unwrap();
+        Self { root }
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(EXE);
+        command
+            .arg("--state-dir")
+            .arg(self.root.join("state"))
+            .args(["--idle-seconds", "3"])
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    fn output(&self, args: &[&str]) -> Output {
+        collect(self.command(args).spawn().unwrap())
+    }
+
+    fn call(&self, args: &[&str]) -> Value {
+        response(self.output(args))
+    }
+
+    fn work(&self) -> Value {
+        let child = self
+            .command(&["new", "--cwd"])
+            .arg(&self.root)
+            .arg("--")
+            .args(hold_shell())
+            .spawn()
+            .unwrap();
+        response(collect(child))
+    }
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        let _ = fs::write(self.root.join("release"), b"stop");
+        if let Ok(mut child) = self
+            .command(&["stop"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            let _ = wait(&mut child);
+        }
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn wait(child: &mut Child) -> io::Result<()> {
+    let deadline = Instant::now() + TIMEOUT;
+    while child.try_wait()?.is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    Ok(())
+}
+
+fn collect(mut child: Child) -> Output {
+    wait(&mut child).expect("bounded Daemon command");
+    child.wait_with_output().unwrap()
+}
+
+fn response(output: Output) -> Value {
+    assert!(
+        output.status.success(),
+        "Daemon CLI: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn until<T>(expectation: &str, mut check: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        if let Some(value) = check() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "waiting for {expectation}");
+        thread::sleep(Duration::from_millis(35));
+    }
+}
+
+#[cfg(unix)]
+fn hold_shell() -> [&'static str; 3] {
+    [
+        "/bin/sh",
+        "-c",
+        r#"value=daemon-retained; printf 'PROBE_READY\n'; n=0; while [ ! -f ./release ] && [ "$n" -lt 45 ]; do sleep 1; n=$((n+1)); done; printf '%s:%s\n' "$value" "${PWD##*/}"; exit 37"#,
+    ]
+}
+
+#[cfg(windows)]
+fn hold_shell() -> [&'static str; 5] {
+    [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        r#"$value='daemon-retained'; [Console]::WriteLine('PROBE_READY'); $end=[DateTime]::UtcNow.AddSeconds(45); while (!(Test-Path -LiteralPath 'release') -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 100 }; [Console]::WriteLine($value+':'+(Get-Item -LiteralPath '.').Name); exit 37"#,
+    ]
+}
+
+fn terminal_id(reply: &Value) -> &str {
+    reply["status"]["terminal"].as_str().unwrap()
+}
+
+fn screen_contains(reply: &Value, marker: &str) -> bool {
+    reply["status"]["screen"]
+        .as_str()
+        .is_some_and(|screen| screen.contains(marker))
+}
+
+fn wait_shell(instance: &Instance, terminal: &str) {
+    until("real Shell output", || {
+        let inspect = instance.call(&["inspect", terminal]);
+        screen_contains(&inspect, "PROBE_READY").then_some(())
+    });
+}
+
+#[cfg(unix)]
+fn observe_idle_exit(instance: &Instance, _: u32) -> impl FnOnce() + use<> {
+    let endpoint = instance.root.join("state").join("control.sock");
+    assert!(endpoint.exists());
+    move || {
+        until("Daemon removes its idle endpoint", || {
+            (!endpoint.exists()).then_some(())
+        })
+    }
+}
+
+#[cfg(windows)]
+fn observe_idle_exit(_: &Instance, pid: u32) -> impl FnOnce() + use<> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::WAIT_OBJECT_0,
+        System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+    };
+
+    // SAFETY: the process ID comes from the live endpoint, and the returned handle is owned.
+    let handle = unsafe {
+        let raw = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        assert!(
+            !raw.is_null(),
+            "open Daemon: {}",
+            io::Error::last_os_error()
+        );
+        OwnedHandle::from_raw_handle(raw)
+    };
+    move || {
+        // SAFETY: the captured handle remains live until the wait completes.
+        let result =
+            unsafe { WaitForSingleObject(handle.as_raw_handle(), TIMEOUT.as_millis() as u32) };
+        assert_eq!(result, WAIT_OBJECT_0, "Daemon idle exit");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "run by Windows independence acceptance"]
+fn production_start_capability() {
+    windows_host::check_production_start();
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "requires an independent Windows Daemon host")]
+fn independent_daemon_owns_real_shells_and_can_restart() {
+    let instance = Instance::new();
+    let start = ["start", "--require-independent"];
+    let calls: Vec<_> = (0..5)
+        .map(|_| instance.command(&start).spawn().unwrap())
+        .collect();
+    let handles: Vec<_> = calls.into_iter().map(collect).map(response).collect();
+    let identity = &handles[0]["instance"];
+    assert!(identity["id"].as_str().is_some());
+    assert_eq!(identity["lifecycle"], "independent");
+    for handle in &handles {
+        assert_eq!(&handle["instance"], identity);
+        assert_eq!(handle["phase"], "ready");
+    }
+    let first = instance.work();
+    let another = instance.work();
+    let terminal = terminal_id(&first);
+    let separate = terminal_id(&another);
+    assert_ne!(terminal, separate);
+    assert_ne!(first["status"]["pid"], another["status"]["pid"]);
+    wait_shell(&instance, terminal);
+    wait_shell(&instance, separate);
+    let active = instance.call(&["status"]);
+    assert_eq!(&active["instance"], identity);
+    assert_eq!(active["terminals"], 2);
+    let await_idle = observe_idle_exit(&instance, identity["pid"].as_u64().unwrap() as u32);
+
+    let closed = instance.call(&["close", separate]);
+    assert!(matches!(
+        closed["status"]["state"]["outcome"].as_str(),
+        Some("stopping" | "stopped")
+    ));
+    until("separate Shell stops", || {
+        let status = instance.call(&["inspect", separate]);
+        (status["status"]["state"]["outcome"] == "stopped").then_some(())
+    });
+    assert_eq!(
+        instance.call(&["inspect", terminal])["status"]["state"]["outcome"],
+        "running"
+    );
+    fs::write(instance.root.join("release"), b"finish").unwrap();
+    let final_state = until("real exit status and preserved Shell state", || {
+        let status = instance.call(&["inspect", terminal]);
+        (status["status"]["state"]["outcome"] == "exited").then_some(status)
+    });
+    assert_eq!(final_state["status"]["state"]["code"], 37);
+    assert_eq!(final_state["status"]["pid"], first["status"]["pid"]);
+    let folder = instance.root.file_name().unwrap().to_str().unwrap();
+    assert!(screen_contains(
+        &final_state,
+        &format!("daemon-retained:{folder}")
+    ));
+    await_idle();
+    assert!(!instance.output(&["status"]).status.success());
+    let replacement = instance.call(&start);
+    assert_eq!(replacement["instance"]["lifecycle"], "independent");
+    assert_ne!(&replacement["instance"]["id"], &identity["id"]);
+    assert!(!instance.output(&["inspect", terminal]).status.success());
+    assert_eq!(instance.call(&["stop"])["phase"], "stopped");
+}
+
+#[cfg(unix)]
+#[test]
+fn recovers_a_stale_socket_but_preserves_a_non_socket_endpoint() {
+    use std::os::unix::{fs::DirBuilderExt, net::UnixListener};
+
+    let instance = Instance::new();
+    let state = instance.root.join("state");
+    fs::DirBuilder::new().mode(0o700).create(&state).unwrap();
+    let endpoint = state.join("control.sock");
+    let listener = UnixListener::bind(&endpoint).unwrap();
+    drop(listener);
+    assert_eq!(instance.call(&["start"])["phase"], "ready");
+    assert_eq!(instance.call(&["stop"])["phase"], "stopped");
+    assert!(!endpoint.exists());
+
+    fs::write(&endpoint, b"preserve this file").unwrap();
+    assert!(!instance.output(&["start"]).status.success());
+    assert_eq!(fs::read(&endpoint).unwrap(), b"preserve this file");
+}

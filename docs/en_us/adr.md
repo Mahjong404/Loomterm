@@ -50,6 +50,18 @@ Reuse the EventLoop and two-second idle policy so headless sessions can compact 
 
 Put the terminal engine that already runs without a GPUI Application in `loomterm-runtime`. The GUI and Daemon both depend directly on this implementation. A separate package lets CI verify the actual dependency closure against the workspace lockfile. Shell quoting, prompt marks, clipboard protocol data, and logical graphics belong to the Runtime. Drag and drop, navigation, permission UI, and GPU textures belong to the Client.
 
+### Identify the Daemon through its local endpoint
+
+Launchers read readiness and a randomly generated instance ID from the same-user control endpoint. Windows retains ownership of the first named pipe instance. Unix holds an exclusive file lock across socket binding and cleanup. OS-owned resources arbitrate startup, shutdown, and crash recovery. Terminal IDs identify their owning instance, and Runtime Workers wake the Registry after shutdown. The Daemon waits for connections, completions, and idle deadlines.
+
+### Verify Windows service behavior and process independence separately
+
+V04 observed a Shell inside a Job retain its variables and working directory across Client exit. Closing the final handle to a controlled kill-on-close Job terminates its members. A three-level test also showed that explicit breakaway can leave a process in an ancestor Job. WezTerm uses `DETACHED_PROCESS` for console isolation and permits its server to run within a Job. [Windows Jobs](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [WezTerm startup source](https://github.com/wezterm/wezterm/blob/20240203-110809-5046fc22/wezterm-mux-server/src/main.rs#L145-L154)
+
+Loomterm first reuses a ready same-user instance. Startup prefers breakaway when immediate Job permissions allow it and can attempt ordinary background creation if the query fails or the OS denies explicit breakaway. The server reports its own Job state. The original Herdr includes immediate Job kill-on-close in its readiness check. Herdr Core permits ordinary background creation in general environments. Loomterm permits compatible startup, reports kill-on-close as a risk diagnostic, and retains explicit strict startup. Strict startup checks both the new process and the instance that wins the endpoint. Herdr's `ExecGroup` owns a separate Job for work process cleanup. Loomterm retains ConPTY close, drain, and reap ordering and the existing Handoff ownership boundary. [Herdr CLI](https://github.com/herdrdev/herdr/blob/e8d7d9705a7a2c89cef4dd42079379f05685af87/src/platform/windows.rs#L1656-L1701) · [Herdr Core](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/crates/herdr-core/src/platform/windows.rs#L574-L674) · [ExecGroup](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/crates/herdr-core/src/platform/windows_exec.rs#L124-L176)
+
+Windows startup disables handle inheritance in `CreateProcessW`. This lets CLI callers see EOF after the launcher exits while the Daemon remains live.
+
 ### Reuse tabs and splits with separate Pane and Terminal identities
 
 Preserve optional grouping and split layout while separating work identity from layout leaves and GPUI entities. Move, group, and rename operations retain the Terminal. The product uses one active GUI and a shared control and events boundary for multiple CLI callers. [Domain model](architecture.md#4-domain-model)

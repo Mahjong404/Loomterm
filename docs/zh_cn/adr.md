@@ -50,6 +50,18 @@ SettingsStore 在应用侧保存配置。Runtime 启动和实时更新共用只�
 
 将已能脱离 GPUI Application 运行的终端内核放入 `loomterm-runtime`。GUI 与 Daemon 都直接依赖这份实现。独立包使 CI 能用锁定依赖验证实际编译闭包。引用规则、Prompt 标记、剪贴板协议数据和逻辑图像留在 Runtime，拖放、导航、授权界面和 GPU 纹理由 Client 处理。
 
+### 用本地端点确认 Daemon 实例
+
+启动者通过同用户控制端点读取就绪状态和随机生成的实例 ID。Windows 使用持续持有的首命名管道实例，Unix 使用独占文件锁保护 Socket 绑定及清理。这样并发启动、退出和崩溃恢复依赖操作系统持有的资源。Terminal ID 包含所属实例标识，退出完成由已有 Runtime Worker 唤醒 Registry。后台等待由连接、完成通知及空闲期限驱动。
+
+### 分开验证 Windows 服务功能和进程独立性
+
+历史 V04 观察到仍在 Job 中的 Shell 可跨 Client 退出保留变量和目录。受控 Kill-on-close Job 在最后一个句柄关闭时会终止成员。受控三层实验也证明显式脱离后仍可能属于祖先 Job。WezTerm 的 Windows 启动通过 `DETACHED_PROCESS` 隔离控制台，服务路径允许处于 Job 中。[Windows Job](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [WezTerm 启动源码](https://github.com/wezterm/wezterm/blob/20240203-110809-5046fc22/wezterm-mux-server/src/main.rs#L145-L154)
+
+Loomterm 先复用同用户已就绪实例。创建时根据直接所属 Job 的权限优先尝试脱离，查询失败或显式脱离被系统拒绝时仍可尝试普通后台创建。服务进程报告自身的 Job 状态。原版 Herdr 将直接 Job 的 Kill-on-close 纳入就绪判断，新版 Core 在一般环境允许普通后台进程。Loomterm 采用兼容启动，将 Kill-on-close 作为风险诊断，并保留显式严格启动。严格启动检查新进程和最终取得端点的实际实例。Herdr `ExecGroup` 的受管进程 Job 属于另一层回收契约。Loomterm 继续使用 ConPTY 的关闭、排水和回收顺序，Handoff 保持自己的资源边界。[Herdr CLI](https://github.com/herdrdev/herdr/blob/e8d7d9705a7a2c89cef4dd42079379f05685af87/src/platform/windows.rs#L1656-L1701) · [Herdr Core](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/crates/herdr-core/src/platform/windows.rs#L574-L674) · [ExecGroup](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/crates/herdr-core/src/platform/windows_exec.rs#L124-L176)
+
+Windows 启动使用 `CreateProcessW` 禁用句柄继承，避免 Daemon 持有启动者的输出管道，导致 CLI 调用方无法读到 EOF。
+
 ### 复用 Tab 和 Split，分离 Pane 与 Terminal
 
 保留上游可选分组与分割布局，把工作身份从布局叶节点和 GPUI Entity 中分离。移动、分组与重命名沿用同一 Terminal。产品采用单活动 GUI，多个 CLI 调用通过共享的控制与事件边界访问 Daemon。[对象关系](architecture.md#4-domain-与对象关系)

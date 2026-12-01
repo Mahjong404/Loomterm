@@ -4255,6 +4255,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "loomterm-daemon"
+version = "0.2.7"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "dirs 7.0.0",
+ "getrandom 0.3.4",
+ "libc",
+ "loomterm-runtime",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "socket2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "loomterm-runtime"
 version = "0.2.7"
 dependencies = [

@@ -177,12 +177,16 @@ Kitty 协议解析、Image Store 和 Placement 权威状态位于 Daemon；GPUI 
 | 重新打开 GUI | 连接现有 Daemon，恢复原有工作 Terminal 和布局 |
 | 显式关闭 Pane / Tab | 实际关闭相应内容及其所属工作 Terminal，按现有交互保留必要确认；不与关闭窗口混淆 |
 | Daemon 有 Terminal、后台任务或 Client | 保持运行 |
-| 无 Terminal、任务及 Client | 延迟空闲退出；具体时间待定 |
+| 无 Terminal、任务及 Client | 生命周期实现默认延迟 60 秒退出，活动恢复时取消计时 |
 | 显式停止 Daemon | 明确终止后台运行时并有序清理工作资源 |
 | Daemon 重启／OS 重启 | 恢复布局、配置、启动信息；不承诺恢复原活进程 |
 | Daemon 崩溃 | 不承诺工作 PTY 或 Shell 可接管，报告故障并避免误认新运行时为旧运行时 |
 
-正常 Detach 与 Daemon stop 是两个不同操作。后台运行不依赖 GUI 进程持有的 Job Object、控制台或 OS Handle。Windows 优先验证进程独立性、ConPTY、句柄释放、退出和进程回收；macOS/Linux 保持对应的平台实现边界。具体后台启动手段及登录自启集成待验证后确定。
+生命周期实现由 `loomterm-daemon` 独立运行。按需启动通过已就绪的同用户端点确认实例。每次启动生成新的实例 ID，Registry 持有该实例下各 Terminal 的 Runtime，按 Worker 完成通知回收。显式停止停止接纳新 Terminal，并等待实际回收。请求超时后，Daemon 继续持有正在回收的 Runtime。
+
+Windows 使用限制到当前用户 SID 的本地命名管道，首管道实例提供排他绑定。优先复用已就绪实例，其次使用 Windows 允许的脱离方式或普通后台创建。Status 根据服务进程的实际 Job 查询报告 `independent`、`host_managed`、`host_managed_kill_on_close` 或 `unknown`。Kill-on-close 只描述已查到的直接所属 Job，外层 Job 仍可终止 Daemon 和工作 Terminal。Daemon 单独持有 Runtime，Client 退出时继续服务。需要确认实例脱离 Job 的调用者可显式使用 `start --require-independent`。Unix 使用私有目录中的实例锁和 Unix Domain Socket，核对对端 UID，后台进程建立独立会话。
+
+正常 Detach 与 Daemon stop 是两个不同操作。现有 GUI 继续以进程内方式运行。GUI Detach 随远程 Client 接入，登录自启随系统集成实施。
 
 ## 8. Client、窗口和输入控制
 
