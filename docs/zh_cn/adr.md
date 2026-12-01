@@ -46,6 +46,10 @@ SettingsStore 在应用侧保存配置。Runtime 启动和实时更新共用只�
 
 复用现有 EventLoop 和两秒空闲策略，使无 GUI 会话也能压缩历史。两张 Grid 以环形存储的物理槽位记录待维护位，滚动只标记进入历史的行，解包只标记生成解码副本的槽位。Resize、Reflow 和存储布局调整后按新边界重建索引。维护使用 Term 的非阻塞公平锁，每批最多 64 行，并按列宽降低上限。该策略保留现有 PackedRow 编码、视口保护和按需恢复，缩短长历史的单次持锁时间。两张 Grid 的可维护范围清空后，Worker 继续等待 PTY 或新的历史活动。[Runtime 与渲染](architecture.md#6-terminal-runtime-与渲染分离)
 
+### 独立编译 Terminal Runtime
+
+将已能脱离 GPUI Application 运行的终端内核放入 `loomterm-runtime`。GUI 与 Daemon 都直接依赖这份实现。独立包使 CI 能用锁定依赖验证实际编译闭包。引用规则、Prompt 标记、剪贴板协议数据和逻辑图像留在 Runtime，拖放、导航、授权界面和 GPU 纹理由 Client 处理。
+
 ### 复用 Tab 和 Split，分离 Pane 与 Terminal
 
 保留上游可选分组与分割布局，把工作身份从布局叶节点和 GPUI Entity 中分离。移动、分组与重命名沿用同一 Terminal。产品采用单活动 GUI，多个 CLI 调用通过共享的控制与事件边界访问 Daemon。[对象关系](architecture.md#4-domain-与对象关系)

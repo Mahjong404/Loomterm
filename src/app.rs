@@ -180,9 +180,18 @@ pub fn open(
 /// A session Windows handed over: a new row in the main window, else the first one.
 #[cfg(windows)]
 pub fn adopt(handoff: crate::defterm::Handoff, cx: &mut App) -> anyhow::Result<()> {
-    let title = handoff.title.clone();
+    let crate::defterm::Handoff {
+        pty,
+        launcher,
+        pid,
+        name,
+        title,
+    } = handoff;
     let started = crate::term::adopt(
-        handoff,
+        pty,
+        launcher,
+        pid,
+        name.as_deref(),
         SettingsStore::get(cx).runtime_config(),
         themes::runtime_palette(cx),
     )?;

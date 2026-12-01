@@ -103,8 +103,16 @@ jobs:
           "LOOMTERM_TEST_POWERSHELL=$exe" >> $env:GITHUB_ENV
       - name: Check formatting
         run: cargo fmt --all -- --check
+      - name: Check the headless Runtime dependency closure
+        shell: bash
+        run: |
+          cargo tree --locked -p loomterm-runtime --edges normal,build --prefix none > "$RUNNER_TEMP/runtime-dependencies"
+          if grep -E '^(ely-gpui|gpui|ash |d3d12 |metal |wgpu|windows[-_]capture)' "$RUNNER_TEMP/runtime-dependencies"; then
+            echo 'A GUI or renderer dependency reached loomterm-runtime.'
+            exit 1
+          fi
       - name: Check Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test on Linux
         if: runner.os == 'Linux'
         run: xvfb-run -a sh scripts/check.sh test

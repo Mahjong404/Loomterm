@@ -50,7 +50,7 @@ flowchart TB
   PTY <--> S[Shell / Agent CLI]
 ```
 
-Client and Daemon run in distinct OS processes. The Daemon has no runtime dependency on GPUI Application, Window, Entity, Renderer, or GPU resources. The compilation boundary follows the implementation evidence. The CLI can be called independently. Logical layers cover platform processes, engine, runtime and lifecycle, domain, protocol and transport, Client state, interaction, and presentation. Introduce crate boundaries where the dependencies or lifecycle warrant them.
+Client and Daemon run in distinct OS processes. The Daemon uses the terminal engine through the independently compiled `loomterm-runtime`. The Client owns GPUI and GPU resources. The CLI can be called independently. Logical layers cover platform processes, engine, runtime and lifecycle, domain, protocol and transport, Client state, interaction, and presentation. Introduce crate boundaries where the dependencies or lifecycle warrant them.
 
 ## 4. Domain model
 
@@ -89,7 +89,7 @@ The headless Runtime in the Daemon handles PTY I/O, VT parsing, shell and Agent 
 
 In the current in-process implementation, TerminalView holds the Runtime's `Pty` control entry point. It consumes events, handles desktop notifications, drives animation, and paints. The Runtime Worker exclusively owns the Alacritty EventLoop, parser state, history maintenance schedule, and raw PTY. Grid, image, and event receiver references may outlive the raw PTY.
 
-Headless callers can prepare shell integration, launch and control `Pty`, and read the grid, metadata, logical images, and exit outcome independently. The current Cargo package shares a compilation target with the GUI. Image pixels, animation frames, and placements belong to the Runtime's logical state. The Client currently schedules animation advancement and creates GPUI RenderImages and GPU caches. It also handles the system clipboard, desktop notifications, and user consent.
+Headless callers use the independent `loomterm-runtime` package to prepare shell integration, launch and control `Pty`, and read the grid, metadata, logical images, and exit outcome. Image pixels, animation frames, and placements belong to the Runtime's logical state. The Client currently schedules animation advancement and creates GPUI RenderImages and GPU caches. It also handles the system clipboard, desktop notifications, and user consent.
 
 After two seconds of idle PTY output and history access, the Runtime maintains scrollback for both grids in batches. Maintenance shares the EventLoop deadline, processes pending rows, and protects the viewport and one screen above it. Grid restores rows on demand. Scrolling, search, selection, and the Control CLI use the existing coordinates and read semantics. Maintenance shares the Term lock with parsing, resize, and configuration. The Worker handles PTY events and stop requests between batches and clears the maintenance deadline when both grids have no eligible work.
 
@@ -107,7 +107,7 @@ Metadata can be visible before the corresponding bytes reach the grid. Each read
 
 An explicit stop request is idempotent and prevents further input or platform resize submissions. The Worker preserves natural process status and distinguishes stop and failure. It publishes completion after the EventLoop and raw PTY have been released. The caller releases the Term and graphics locks before waiting with a deadline and joining the Worker. Dropping the View only requests stop. Normal app quit and restart wait in the background. Direct system termination is subject to platform shutdown deadlines.
 
-Windows continues draining output during HPCON closure, joins the pipe threads, and checks the work process. If a root process created by this Runtime remains after the console closes, the Runtime terminates it through the original process handle. Handoff waits for the console server, while the launcher describes the session. Unix closes the foreground inspection copy before hanging up and closing the master, then ends and reaps a work process still running after a short grace period. Independently detached child processes retain their OS-defined lifetimes.
+Windows continues draining output during HPCON closure. For a session it created, the Runtime resolves the work process exit before joining the pipe threads. If the root process remains after the console closes, the Runtime terminates it through the original process handle. Handoff waits for the console server, while the launcher describes the session. Unix closes the foreground inspection copy before hanging up and closing the master, then ends and reaps a work process still running after a short grace period. Independently detached child processes retain their OS-defined lifetimes.
 
 For bundled ConPTY sessions created by the Runtime, the existing pipe threads complete OpenConsole's startup DA1 handshake. Teardown waits with a deadline for the startup reply to be written, closes HPCON, drains output, and joins the pipe threads. The deadline lets an incomplete startup proceed into the existing shutdown path. The Runtime still reports completion after resource reclamation. Subsequent device-attribute queries from the work process use the regular protocol path.
 
@@ -170,6 +170,8 @@ Retain Files, Git, Diff, Settings, and shell integration. Extend Agent features 
 - Preserve pinned sources, provenance, licenses, and acceptance evidence. Release, system default changes, and history migration follow their respective authorization scope.
 
 ## 13. Current implementation and open work
+
+`loomterm-runtime` is a standalone Cargo library. It provides PTY ownership, launch and configuration, shell integration, metadata, history maintenance, and logical graphics. Its build script stages the target's bundled ConPTY files. The GUI and Daemon share this Runtime. GPUI, Ely components, GPU textures, and system clipboard integration belong to the Client. CI checks the Runtime dependency closure independently.
 
 | Preflight evidence | Result |
 | --- | --- |
