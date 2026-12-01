@@ -58,7 +58,7 @@ SettingsStore 在应用侧保存配置。Runtime 启动和实时更新共用只�
 
 历史 V04 观察到仍在 Job 中的 Shell 可跨 Client 退出保留变量和目录。受控 Kill-on-close Job 在最后一个句柄关闭时会终止成员。受控三层实验也证明显式脱离后仍可能属于祖先 Job。WezTerm 的 Windows 启动通过 `DETACHED_PROCESS` 隔离控制台，服务路径允许处于 Job 中。[Windows Job](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [WezTerm 启动源码](https://github.com/wezterm/wezterm/blob/20240203-110809-5046fc22/wezterm-mux-server/src/main.rs#L145-L154)
 
-Loomterm 先复用同用户已就绪实例，再按直接所属 Job 的权限选择显式脱离或普通创建。服务进程根据自身 Job 成员关系报告生命周期能力。兼容启动保留同一套服务、实例互斥与资源所有权。严格启动在绑定端点前验证子进程，并检查最终赢得端点的实例能力。普通使用可接受宿主管理模式，需要独立性的调用者应显式要求它。Windows CI 验证受监督服务与正式宿主管理启动，包括强杀启动者、关闭 Job 和重启。独立性通过生产入口另行验证，环境阻塞独立报告。
+Loomterm 先复用同用户已就绪实例。创建时根据直接所属 Job 的权限优先尝试脱离，查询失败或显式脱离被系统拒绝时仍可尝试普通后台创建。服务进程报告自身的 Job 状态。原版 Herdr 将直接 Job 的 Kill-on-close 纳入就绪判断，新版 Core 在一般环境允许普通后台进程。Loomterm 采用兼容启动，将 Kill-on-close 作为风险诊断，并保留显式严格启动。严格启动检查新进程和最终取得端点的实际实例。Herdr `ExecGroup` 的受管进程 Job 属于另一层回收契约。Loomterm 继续使用 ConPTY 的关闭、排水和回收顺序，Handoff 保持自己的资源边界。[Herdr CLI](https://github.com/herdrdev/herdr/blob/e8d7d9705a7a2c89cef4dd42079379f05685af87/src/platform/windows.rs#L1656-L1701) · [Herdr Core](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/crates/herdr-core/src/platform/windows.rs#L574-L674) · [ExecGroup](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/crates/herdr-core/src/platform/windows_exec.rs#L124-L176)
 
 Windows 启动使用 `CreateProcessW` 禁用句柄继承，避免 Daemon 持有启动者的输出管道，导致 CLI 调用方无法读到 EOF。
 

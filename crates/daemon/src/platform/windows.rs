@@ -9,9 +9,9 @@ use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::JobObjects::{
-    IsProcessInJob, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-    QueryInformationJobObject,
+    IsProcessInJob, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, GetCurrentProcess,
@@ -21,14 +21,17 @@ pub(crate) use pipe::{Connection, Endpoint, Server, WakeHandle};
 use process::DaemonProcess;
 
 pub(crate) fn spawn_detached(command: &mut Command, strict: bool) -> io::Result<DaemonProcess> {
-    let flag = if in_job(current_process())? {
-        match breakaway_flag(job_limits()?) {
-            Ok(flag) => flag,
-            Err(_) if !strict => 0,
-            Err(error) => return Err(error),
+    let policy = in_job(current_process()).and_then(|assigned| {
+        if assigned {
+            job_limits().and_then(breakaway_flag)
+        } else {
+            Ok(0)
         }
-    } else {
-        0
+    });
+    let flag = match policy {
+        Ok(flag) => flag,
+        Err(_) if !strict => 0,
+        Err(error) => return Err(error),
     };
 
     let spawn = |flag| {
@@ -77,12 +80,17 @@ fn breakaway_flag(limits: u32) -> io::Result<u32> {
 
 pub(crate) fn lifecycle(strict: bool) -> io::Result<crate::protocol::Lifecycle> {
     use crate::protocol::Lifecycle;
-    if !in_job(current_process())? {
-        Ok(Lifecycle::Independent)
-    } else if strict {
-        Err(job_error("serve process is still in a Job"))
-    } else {
-        Ok(Lifecycle::HostManaged)
+    match in_job(current_process()) {
+        Ok(false) => Ok(Lifecycle::Independent),
+        Ok(true) if strict => Err(job_error("serve process is still in a Job")),
+        Ok(true) => match job_limits() {
+            Ok(limits) if limits & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE != 0 => {
+                Ok(Lifecycle::HostManagedKillOnClose)
+            }
+            _ => Ok(Lifecycle::HostManaged),
+        },
+        Err(error) if strict => Err(error),
+        Err(_) => Ok(Lifecycle::Unknown),
     }
 }
 

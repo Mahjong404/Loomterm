@@ -61,7 +61,7 @@ After the early shutdown fix and combined regression land, the independent Runti
 
 `loomterm-daemon` exposes lifecycle control and bounded state inspection. Connections carry one length-prefixed JSON request of up to 64 KiB, with up to eight connections served concurrently. This entry point exercises real Terminal creation, lookup, and shutdown. Later features add formal JSON RPC methods, Events, reconnection, and login startup.
 
-Windows CI runs supervised service, production host-managed startup, and strict-mode rejection regressions. A controlled Job test checks that the Shell still reports its variable and directory after launcher termination. It then closes the Job, observes process and endpoint loss, and checks that a new instance rejects the old Terminal ID. `DaemonAcceptance` selects the test executable from Cargo build artifacts and runs the `start --require-independent` probe from the current host. Independence tests follow observed readiness and shutdown. Host restrictions are reported as `BLOCKED_ENV`, with x64 and ARM64 evidence tracked separately. Host-managed Release measurements can run independently.
+Windows service acceptance covers production host-managed startup and supervised regressions. The controlled Job test verifies shell state after launcher exit, process and endpoint loss on Job closure, and rejection of the old Terminal ID by a new instance. `DaemonAcceptance` separately runs the `start --require-independent` probe and strict positive cases. Windows x64 and ARM64 hosted environments reported `BLOCKED_ENV` due to Job restrictions. The strict positive cases remain a separate coverage gap. Ordinary service acceptance uses observed startup, interaction, shutdown, and reclamation.
 
 ## Open implementation decisions
 

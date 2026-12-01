@@ -192,7 +192,8 @@ impl Cli {
                         ensure!(
                             !self.require_independent
                                 || response.instance.lifecycle == protocol::Lifecycle::Independent,
-                            "running Daemon is host-managed; an independent instance was required"
+                            "running Daemon lifecycle is {:?}; an independent instance was required",
+                            response.instance.lifecycle
                         );
                         return Ok(response);
                     }

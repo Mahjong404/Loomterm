@@ -29,6 +29,8 @@ pub(crate) struct Instance {
 pub(crate) enum Lifecycle {
     Independent,
     HostManaged,
+    HostManagedKillOnClose,
+    Unknown,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
