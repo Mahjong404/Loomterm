@@ -37,7 +37,10 @@ pub(super) struct LaunchDefaults {
 }
 
 impl LaunchDefaults {
-    pub(super) fn new(settings: &crate::settings::Settings, theme: &crate::themes::TerminalTheme) -> Self {
+    pub(super) fn new(
+        settings: &crate::settings::Settings,
+        theme: &crate::themes::TerminalTheme,
+    ) -> Self {
         use crate::settings::CursorStyle;
         use loomterm_daemon::protocol::{Config, Cursor, Palette};
         let cursor = match settings.cursor_style {
@@ -50,8 +53,17 @@ impl LaunchDefaults {
         let colors = theme.runtime_palette();
         let rgb = |value: alacritty_terminal::vte::ansi::Rgb| [value.r, value.g, value.b];
         Self {
-            config: Config { cursor, scrollback: config.scrollback, blink: config.cursor.blinking },
-            palette: Palette { ansi: colors.ansi.map(rgb), foreground: rgb(colors.foreground), background: rgb(colors.background), cursor: rgb(colors.cursor) },
+            config: Config {
+                cursor,
+                scrollback: config.scrollback,
+                blink: config.cursor.blinking,
+            },
+            palette: Palette {
+                ansi: colors.ansi.map(rgb),
+                foreground: rgb(colors.foreground),
+                background: rgb(colors.background),
+                cursor: rgb(colors.cursor),
+            },
         }
     }
 }
@@ -108,7 +120,10 @@ impl Publisher {
 }
 
 impl Connection {
-    pub(super) fn open(root: PathBuf, defaults: LaunchDefaults) -> std::io::Result<(Self, Updates, oneshot::Receiver<()>)> {
+    pub(super) fn open(
+        root: PathBuf,
+        defaults: LaunchDefaults,
+    ) -> std::io::Result<(Self, Updates, oneshot::Receiver<()>)> {
         let (sender, commands) = mpsc::sync_channel(64);
         let (wake, receive) = updates::channel(1);
         let pending = Arc::new(Mutex::new(Vec::new()));
