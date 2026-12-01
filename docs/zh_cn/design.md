@@ -69,7 +69,7 @@ Windows 的 `through_conpty::readiness::windows_headless_runtime_combines_shell_
 
 `loomterm-daemon` 提供生命周期控制与有界状态读取。连接使用长度前缀和 JSON 请求，最大片段为 64 KiB，每个连接执行一个请求，最多同时处理八个连接。此入口支持验证真实终端创建、查找和退出。正式 JSON RPC 方法、Events、重连与登录自启由各自后续 Feature 接入。
 
-Windows CI 执行受监督服务和禁止 Breakaway 的负向用例。`DaemonAcceptance` 使用 Cargo 构建清单选择实际测试程序，从当前宿主直接运行生产启动探针。仅当生产端点就绪且进程完成停止后才进入独立性与 Release 验收。环境限制记录为 `BLOCKED_ENV`；实际测试失败单独报告。Windows x64 需要最终候选的正向证据，ARM64 证据独立记录。
+Windows CI 执行受监督服务和禁止 Breakaway 的负向用例。`DaemonAcceptance` 使用 Cargo 构建清单选择实际测试程序，从当前宿主直接运行生产启动探针。仅当生产端点就绪且进程完成停止后才进入独立性与 Release 验收。环境限制记录为 `BLOCKED_ENV`；实际测试失败单独报告。Windows 测试分别检查显式、静默、两种权限并存及禁止脱离时的创建标志。Windows x64 需要最终候选的正向证据，ARM64 证据独立记录。
 
 ## 当前待定设计
 
