@@ -69,15 +69,15 @@ Domain
 - `src/app.rs`、`src/app/` 管理应用及窗口生命周期。
 - `src/workspace.rs`、`src/workspace/` 管理主界面、布局及会话操作。
 - `src/sessions.rs`、`src/sessions/` 定义会话、分组、保存及 Pane。
-- `src/term/pty.rs`、`src/term/pty/` 管理 PTY、Term、EventLoop 和基础协议回复。
-- `src/term/unix.rs` 实现 Unix PTY，`src/term/tap.rs` 及子模块处理输出和协议事件。
+- `crates/runtime/src/term/pty.rs` 及其子模块管理 PTY、Term、EventLoop 和退出。
+- `crates/runtime/src/term/` 提供 Unix PTY、Shell Integration、协议、状态和逻辑图形。
 - `src/term/view.rs`、`src/term/view/` 提供 TerminalView 与事件消费。
 - `src/term/frame.rs`、`src/term/paint.rs` 及其子模块提供渲染数据和绘制。
-- `src/term/graphics.rs`、`src/term/graphics/` 实现 Kitty Graphics。
+- `src/term/graphics.rs` 管理 Kitty Graphics 的 Client 纹理。
 - `src/term/input.rs`、`src/term/keys.rs` 及子模块处理键盘和 IME。
 - `src/term/pointer.rs`、`src/term/wheel.rs` 处理鼠标和滚动。
 - `src/term/clipboard.rs`、`src/term/clipboard/` 实现终端剪贴板协议。
-- `src/term/shell.rs`、`src/term/shell/` 与 `assets/shell-integration/` 提供 Shell Integration。
+- `assets/shell-integration/` 存放 Shell Integration 脚本。
 - `src/control.rs` 是现有程序化控制入口。
 - `src/defterm.rs`、`src/defterm/com.rs` 处理 Windows 默认 Terminal 与 Handoff。
 - `src/files.rs`、`src/git.rs` 及其子模块提供 Files 与 Git Panel。
@@ -115,6 +115,7 @@ cargo fmt --all -- --check
 ```
 
 使用 `-Action Check|Build|Test|Clippy` 按需运行单项，必要时用 `-RustBin` 指定工具链。
+用 `cargo test --locked -p loomterm-runtime` 独立验证 Runtime。
 原生 Smoke 入口是 `scripts/loomterm-smoke.py`，参数见 [Upstream](docs/zh_cn/upstream.md#验证)。
 Linux 和 macOS 参考现有平台脚本及 Upstream。发布前核对继承的外部目标配置。
 

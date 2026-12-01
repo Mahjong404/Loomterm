@@ -75,10 +75,10 @@ try {
     if ($Action -in 'Check','All') { Invoke-LoomtermCargo @('check','--locked','--all-targets','--target','x86_64-pc-windows-msvc') }
     if ($Action -in 'Build','All') { Invoke-LoomtermCargo @('build','--locked','--target','x86_64-pc-windows-msvc') }
     if ($Action -in 'Test','All') {
-        Invoke-LoomtermCargo @('test','--locked','--target','x86_64-pc-windows-msvc','--','--test-threads=1','--skip','defterm::tests::the_default_is_made_read_and_restored_under_its_keys','--skip','defterm::tests::restore_leaves_another_terminal_chosen','--skip','registry::','--skip','explorer::tests::the_menu_and_path_are_added_read_and_removed_under_their_keys','--skip','explorer::tests::an_expandable_entry_naming_the_folder_is_the_folder')
+        Invoke-LoomtermCargo @('test','--locked','--workspace','--target','x86_64-pc-windows-msvc','--','--test-threads=1','--skip','defterm::tests::the_default_is_made_read_and_restored_under_its_keys','--skip','defterm::tests::restore_leaves_another_terminal_chosen','--skip','registry::','--skip','explorer::tests::the_menu_and_path_are_added_read_and_removed_under_their_keys','--skip','explorer::tests::an_expandable_entry_naming_the_folder_is_the_folder')
     }
     if ($Action -in 'Clippy','All') {
-        & (Join-Path $rustRoot 'cargo-clippy.exe') clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+        & (Join-Path $rustRoot 'cargo-clippy.exe') clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
         if ($LASTEXITCODE -ne 0) { throw "Clippy exited $LASTEXITCODE" }
     }
 } finally {

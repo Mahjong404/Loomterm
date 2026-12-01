@@ -72,7 +72,7 @@ flowchart TB
   PTY <--> S[Shell / Agent CLI]
 ```
 
-Client 与 Daemon 是独立的 OS 进程；CLI 是可独立调用的程序化入口。GUI 不通过外层 Emulator 或嵌套完整 TUI 展示 Loomterm。Daemon 不依赖 GPUI Application、Window、Entity、Renderer 或 GPU 资源；具体编译期依赖切割需要验证。
+Client 与 Daemon 是独立的 OS 进程，CLI 是可独立调用的程序化入口。GUI 使用原生 GPUI 界面。Daemon 通过独立编译的 `loomterm-runtime` 使用终端内核，GPUI 和 GPU 资源由 Client 持有。
 
 逻辑上的职责分层为平台进程、Terminal Engine、Runtime/Lifecycle、Domain、Protocol/Transport、Client state、Client interaction、Presentation。该分层不是必须对应八个 Crate；物理目录与二进制封装待工程设计确定。
 
@@ -132,7 +132,7 @@ Daemon 中的 Runtime 负责无 GUI 时的 PTY I/O、VT 解析、Shell/Agent 状
 
 当前进程内实现中，`TerminalView` 持有 Runtime 的 `Pty` 控制入口，并负责展示事件、桌面通知、动画和绘制。Runtime Worker 独占 Alacritty EventLoop、解析状态、历史维护调度和原始 PTY。单独持有 Grid、图像或事件接收端不会延长原始 PTY 的生命周期。
 
-无 GUI 的调用方可以准备 Shell Integration、启动和控制 `Pty`，并独立读取 Grid、Metadata、逻辑图像与退出状态。现有 Cargo 包仍与 GUI 共用编译目标。图像像素、动画帧和 Placement 属于 Runtime 逻辑状态。Client 调度当前动画推进，并创建 GPUI RenderImage 和 GPU 缓存。系统剪贴板、桌面通知和用户许可由 Client 处理。
+无 GUI 的调用方可以通过独立的 `loomterm-runtime` 准备 Shell Integration、启动和控制 `Pty`，并读取 Grid、Metadata、逻辑图像与退出状态。图像像素、动画帧和 Placement 属于 Runtime 逻辑状态。Client 调度当前动画推进，并创建 GPUI RenderImage 和 GPU 缓存。系统剪贴板、桌面通知和用户许可由 Client 处理。
 
 Runtime 在 PTY 输出及历史访问空闲两秒后，分批维护活动和非活动 Grid 的 Scrollback。维护复用 EventLoop 的等待期限，只处理待维护行，并保留视口及其上方一屏。Grid 按需恢复历史行，滚动、搜索、选区及 Control CLI 沿用原有坐标和读取语义。维护与解析、Resize 和配置共用 Term 锁，Worker 在批次之间处理 PTY 事件和停止请求。两张 Grid 都无可维护行时，Worker 取消维护期限。
 
@@ -150,7 +150,7 @@ Metadata 可以先于 Grid 反映对应的字节。两者的读取各有同步�
 
 主动停止只提交一次，后续输入和平台尺寸消息停止提交。Worker 保留自然退出的实际状态、主动停止和异常结果，释放 EventLoop 及其原始 PTY 后才发布完成。调用方释放 Term 和图像锁后可限时等待结果并 join Worker。View 释放时只请求停止，应用正常退出和重启在后台等待这些完成结果。系统直接终止进程时，等待受平台注销时限约束。
 
-Windows 关闭 HPCON 时继续排水，等管道线程结束后检查工作进程。若本 Runtime 创建的根进程在控制台关闭后仍未退出，只通过启动时取得的原始进程 Handle 终止该进程。Handoff 等待实际 console server，launcher 只用于描述会话。Unix 先释放用于检查前台的 master 副本，再挂断并关闭原始 master，短暂宽限后结束仍存活的工作进程并回收。主动脱离终端的独立子进程遵循各自的操作系统生命周期。
+Windows 关闭 HPCON 时继续排水。Runtime 自建会话先处理工作进程退出，再 join 管道线程。若根进程在控制台关闭后仍未退出，只通过启动时取得的原始进程 Handle 终止该进程。Handoff 等待实际 console server，launcher 只用于描述会话。Unix 先释放用于检查前台的 master 副本，再挂断并关闭原始 master，短暂宽限后结束仍存活的工作进程并回收。主动脱离终端的独立子进程遵循各自的操作系统生命周期。
 
 对 Runtime 自建的 bundled ConPTY，现有管道线程直接完成 OpenConsole 启动 DA1 握手。关闭前限时等待启动回复写入，随后关闭 HPCON、继续排水并 join 管道线程。等待限时保证异常启动进入原有关闭流程，Runtime 完成结果仍以实际资源回收为准。程序后续发出的设备属性查询继续由常规协议路径回复。
 
@@ -235,7 +235,9 @@ Windows 为首要实现与原生验收平台；平台抽象保持 macOS、Linux 
 
 Windows 首选构建路径已通过 Rust 1.95.0 MSVC 原生构建、测试与启动 Smoke。Windows GNU 路径也已有原生构建与启动证据。Windows 物理键盘、鼠标、中文 IME 及完整桌面交互仍有待验收项。macOS/Linux 只有静态审查。真实系统 Handoff 专项验收仍待完成。各项待验收工作由相应 Feature 承接。
 
-物理 Crate 划分、Runtime 并发、IPC Transport/序列化、Surface 格式、资源预算、超时、空闲退出时长、持久化格式和 CLI 命令规范随实现验证确定。空闲退出条件仍依据第 7 节，时长没有独立确认值。
+`loomterm-runtime` 是独立的 Cargo Library。它提供 PTY、启动与配置、Shell Integration、状态、历史维护和逻辑图像，并负责按目标平台准备 bundled ConPTY。Loomterm GUI 和后续 Daemon 使用同一个 Runtime。GPUI、Ely 组件、GPU 纹理及系统剪贴板留在 Client。CI 单独检查 Runtime 的 Cargo 依赖闭包。
+
+Runtime 并发、IPC Transport/序列化、Surface 格式、资源预算、超时、空闲退出时长、持久化格式和 CLI 命令规范随实现验证确定。空闲退出条件仍依据第 7 节，时长没有独立确认值。
 
 
 ## 14. 源码证据索引

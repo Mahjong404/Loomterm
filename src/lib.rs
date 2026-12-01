@@ -19,7 +19,7 @@ pub mod registry;
 pub mod sessions;
 pub mod settings;
 pub mod term;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod testlog;
 #[cfg(all(test, target_os = "linux"))]
 mod testx11;

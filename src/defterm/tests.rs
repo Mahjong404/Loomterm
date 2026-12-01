@@ -16,7 +16,6 @@ fn the_default_is_made_read_and_restored_under_its_keys() {
         classes: &classes,
         startup: &startup,
     };
-    crate::term::beside_test().expect("ConPTY beside the test");
     let exe = std::env::current_exe().expect("this test");
     assert_eq!(read(&keys, &exe).expect("a read"), Default::Elsewhere);
     make(&keys, &exe).expect("made");

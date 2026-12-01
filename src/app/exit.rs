@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gpui::{App, Global};
 
-use crate::term::{stop_all, wait_all};
+use crate::term::stop_all;
 
 struct Exiting;
 impl Global for Exiting {}
@@ -11,7 +11,7 @@ pub(super) fn observe(cx: &App) {
     cx.on_app_quit(|cx| {
         let workers = stop_all();
         cx.background_executor().spawn(async move {
-            if !wait_all(&workers, Duration::from_millis(150)) {
+            if !workers.wait(Duration::from_millis(150)) {
                 log::warn!("app: system quit deadline reached with terminals still closing");
             }
         })
@@ -32,7 +32,7 @@ pub(crate) fn exit(restart: bool, cx: &mut App) {
             }
             cx.background_executor()
                 .spawn(async move {
-                    while !wait_all(&workers, Duration::from_secs(3)) {
+                    while !workers.wait(Duration::from_secs(3)) {
                         log::warn!("app: waiting for terminal resources to be released");
                     }
                 })

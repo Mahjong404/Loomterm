@@ -23,7 +23,7 @@ use gpui::{
 };
 
 use super::{
-    TerminalPalette, clipboard,
+    clipboard,
     find::Finder,
     fonts::look,
     frame::frame,
@@ -181,8 +181,11 @@ impl TerminalView {
                 }
                 cx.notify();
             }),
-            _palette: cx.observe_global::<TerminalPalette>(|view, cx| {
-                if view.pty.update_palette(*cx.global::<TerminalPalette>()) == ConfigUpdate::Applied
+            _palette: cx.observe_global::<themes::ActivePalette>(|view, cx| {
+                if view
+                    .pty
+                    .update_palette(cx.global::<themes::ActivePalette>().0)
+                    == ConfigUpdate::Applied
                 {
                     cx.notify();
                 }

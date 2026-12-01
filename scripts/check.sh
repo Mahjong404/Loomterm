@@ -10,14 +10,14 @@ run_tests() {
                 --skip explorer::tests::an_expandable_entry_naming_the_folder_is_the_folder
             ;;
     esac
-    cargo test --locked -- --test-threads=1 "$@"
+    cargo test --locked --workspace -- --test-threads=1 "$@"
 }
 
 case "${1:-all}" in
     test) run_tests ;;
     all)
         cargo fmt --all -- --check
-        cargo clippy --locked --all-targets -- -D warnings
+        cargo clippy --locked --workspace --all-targets -- -D warnings
         run_tests
         cargo build --locked
         ;;

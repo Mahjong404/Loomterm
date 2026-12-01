@@ -13,8 +13,8 @@ use ely_gpui_component::{
 
 mod diff;
 pub mod panel;
-#[cfg(any(windows, test))]
-pub(crate) mod wsl;
+#[cfg(windows)]
+pub(crate) use loomterm_runtime::term::wsl;
 
 pub use diff::diff;
 

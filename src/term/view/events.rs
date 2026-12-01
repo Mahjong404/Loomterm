@@ -15,7 +15,6 @@ impl TerminalView {
                 PtyEvent::Closed(outcome) => closed = Some(outcome),
                 PtyEvent::Folder(..) => folder_report = true,
                 PtyEvent::Title(_) => metadata = true,
-                #[cfg(not(test))]
                 PtyEvent::FolderChanged => folder_report = true,
                 PtyEvent::Term(event) => self.term_event(event, cx),
                 PtyEvent::Mouse(mode) => self.mouse = mode,

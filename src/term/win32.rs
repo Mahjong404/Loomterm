@@ -17,9 +17,6 @@ use windows_sys::Win32::{
 
 use super::keys::Action;
 
-/// The mode ConPTY sets, `CSI ? 9001 h`.
-pub const MODE: u32 = 9001;
-
 /// `keystroke` as ConPTY reads it, `CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`; none for a key no virtual key names.
 pub fn record(keystroke: &Keystroke, action: Action) -> Option<Vec<u8>> {
     let (key, enhanced) = virtual_key(&keystroke.key)?;
