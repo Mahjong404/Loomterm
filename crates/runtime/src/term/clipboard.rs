@@ -184,6 +184,17 @@ pub fn answer(kind: &str, status: &str, keys: &[(&str, &str)], payload: &[u8]) -
 
 /// A read's answers: OK, each type's data in chunks, DONE.
 pub fn answers(read: &Read, found: &[(String, Vec<u8>)], pass: &str) -> Vec<u8> {
+    bounded_answers(read, found, pass, usize::MAX, usize::MAX).expect("unbounded clipboard reply")
+}
+
+/// Encodes a complete reply within the transport limits, including encoded headers.
+pub fn bounded_answers(
+    read: &Read,
+    found: &[(String, Vec<u8>)],
+    pass: &str,
+    frame_limit: usize,
+    reply_limit: usize,
+) -> Option<Vec<u8>> {
     let pass = match pass {
         "" => String::new(),
         pass => STANDARD.encode_to_string(pass),
@@ -193,20 +204,69 @@ pub fn answers(read: &Read, found: &[(String, Vec<u8>)], pass: &str) -> Vec<u8> 
         Place::Clipboard => "",
     };
     let id = read.id.as_str();
-    let mut out = answer(
+    let mut out = Vec::new();
+    let mut append = |packet: Vec<u8>| {
+        if packet.len() > frame_limit || packet.len() > reply_limit - out.len() {
+            return None;
+        }
+        out.extend(packet);
+        Some(())
+    };
+    append(answer(
         "read",
         "OK",
         &[("loc", place), ("id", id), ("pw", &pass)],
         b"",
-    );
+    ))?;
     for (mime, data) in found {
         let mime = STANDARD.encode_to_string(mime);
         let keys = [("id", id), ("mime", mime.as_str()), ("pw", &pass)];
-        // An empty type, an empty list too, still answers.
-        for chunk in data.chunks(CHUNK).chain(data.is_empty().then_some(&[][..])) {
-            out.extend(answer("read", "DATA", &keys, chunk));
+        let header = answer("read", "DATA", &keys, b"");
+        if data.is_empty() {
+            append(header)?;
+            continue;
+        }
+        // Nonempty frames add a separator followed by padded base64.
+        let chunk_size = frame_limit.checked_sub(header.len() + 1)? / 4 * 3;
+        if chunk_size == 0 {
+            return None;
+        }
+        for chunk in data.chunks(chunk_size.min(CHUNK)) {
+            append(answer("read", "DATA", &keys, chunk))?;
         }
     }
-    out.extend(answer("read", "DONE", &[("id", id), ("pw", &pass)], b""));
-    out
+    append(answer("read", "DONE", &[("id", id), ("pw", &pass)], b""))?;
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_id_reduces_the_data_chunk_without_splitting_control_frames() {
+        let read = Read {
+            place: Place::Clipboard,
+            mimes: vec!["text/plain".into()],
+            id: "a".repeat(4000),
+            pass: None,
+        };
+        let found = [("text/plain".into(), vec![b'x'; CHUNK * 2])];
+        let limit = 8192;
+        let reply = bounded_answers(&read, &found, "", limit, 64 * 1024).unwrap();
+        let reply = String::from_utf8(reply).unwrap();
+        let frames: Vec<_> = reply.split_terminator("\x1b\\").collect();
+        assert!(frames.len() > 4);
+        assert!(frames.iter().all(|frame| frame.len() + 2 <= limit));
+        let decoded: Vec<_> = frames[1..frames.len() - 1]
+            .iter()
+            .flat_map(|frame| {
+                STANDARD
+                    .decode_to_vec(frame.rsplit_once(';').unwrap().1)
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(decoded, found[0].1);
+        assert!(bounded_answers(&read, &found, "", limit, reply.len() - 1).is_none());
+    }
 }

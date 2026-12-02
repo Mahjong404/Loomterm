@@ -5,9 +5,9 @@ use std::{
 
 use ely_gpui_component::overlays::Dialog;
 use gpui::{ClipboardItem, Context, SharedString, SystemNotification, Task};
-use loomterm_daemon::protocol::{DESKTOP_REPLY_MAX, DesktopRequest};
+use loomterm_daemon::protocol::{DESKTOP_REPLY_MAX, DESKTOP_REPLY_PART, DesktopRequest};
 use loomterm_runtime::term::{
-    clipboard::{LIST, Place, Read, answer, answers},
+    clipboard::{LIST, Place, Read, answer, answers, bounded_answers},
     notify::{self, Ask},
     pty::DesktopEvent,
 };
@@ -218,15 +218,8 @@ impl RemoteTerminal {
         cx: &mut Context<Self>,
     ) {
         let data = clipboard::found(item, &read.mimes);
-        let size: usize = data
-            .iter()
-            .map(|(mime, bytes)| mime.len() + bytes.len().div_ceil(3) * 4)
-            .sum();
-        let bytes = if size > DESKTOP_REPLY_MAX / 2 {
-            answer("read", "EFBIG", &[("id", &read.id)], b"")
-        } else {
-            answers(&read, &data, "")
-        };
+        let bytes = bounded_answers(&read, &data, "", DESKTOP_REPLY_PART, DESKTOP_REPLY_MAX)
+            .unwrap_or_else(|| answer("read", "EFBIG", &[("id", &read.id)], b""));
         self.desktop_reply(ticket, bytes, cx);
     }
 

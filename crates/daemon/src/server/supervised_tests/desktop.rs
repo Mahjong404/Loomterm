@@ -124,4 +124,14 @@ fn clipboard_write_commits_once_and_requires_its_active_lease() {
     let replacement = attach();
     assert!(matches!(commit(&lease, first), Reply::Error { .. }));
     assert!(matches!(commit(&replacement, first), Reply::Error { .. }));
+    let pending = collect(&replacement);
+    assert!(matches!(
+        fixture
+            .call(Request::Close {
+                terminal: terminal.clone()
+            })
+            .reply,
+        Reply::Terminal { .. }
+    ));
+    assert!(matches!(commit(&replacement, pending), Reply::Error { .. }));
 }
