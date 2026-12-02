@@ -313,6 +313,10 @@ impl RemoteTerminal {
                 }
             }
             Update::Notice(notice) => self.notice = Some(notice),
+            Update::Disconnected => {
+                self.desktop.clear_clipboard();
+                self.clear_notifications(cx);
+            }
             Update::Desktop(event) => self.desktop_event(event, cx),
             Update::DesktopCompleted { terminal, ticket } => {
                 self.desktop_completed(&terminal, ticket)

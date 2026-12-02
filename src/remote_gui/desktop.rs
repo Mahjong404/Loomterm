@@ -5,7 +5,9 @@ use std::{
 
 use ely_gpui_component::overlays::Dialog;
 use gpui::{ClipboardItem, Context, SharedString, SystemNotification, Task};
-use loomterm_daemon::protocol::{DESKTOP_REPLY_MAX, DESKTOP_REPLY_PART, DesktopRequest};
+use loomterm_daemon::protocol::{
+    DESKTOP_REPLY_MAX, DESKTOP_REPLY_PART, DesktopRequest, NOTIFICATION_LIMIT, NotificationReply,
+};
 use loomterm_runtime::term::{
     clipboard::{LIST, Place, Read, answer, answers, bounded_answers},
     notify::{self, Ask},
@@ -36,7 +38,9 @@ pub(super) struct Desktop {
 struct Posted {
     terminal: String,
     tag: SharedString,
-    count: u64,
+    id: Option<String>,
+    focus: bool,
+    report: bool,
     _expiry: Option<Task<()>>,
 }
 
@@ -268,6 +272,24 @@ impl RemoteTerminal {
         );
     }
 
+    pub(super) fn clear_notifications(&mut self, cx: &mut Context<Self>) {
+        for notice in self.desktop.notices.drain(..) {
+            if notify::CLOSES {
+                cx.dismiss_system_notification(&notice.tag);
+            }
+        }
+    }
+
+    fn notification_reply(&self, terminal: &str, response: NotificationReply) {
+        let _ = self.connection.send(
+            None,
+            Command::NotificationReply {
+                terminal: terminal.into(),
+                response,
+            },
+        );
+    }
+
     fn notification(&mut self, terminal: &str, ask: Ask, title: &str, cx: &mut Context<Self>) {
         let now = Instant::now();
         self.desktop
@@ -279,32 +301,55 @@ impl RemoteTerminal {
             }
             Ask::Close(id) => {
                 if notify::CLOSES {
-                    let tag = format!("{terminal}:{id}");
-                    self.desktop
-                        .notices
-                        .retain(|notice| notice.tag.as_ref() != tag);
-                    cx.dismiss_system_notification(&tag);
+                    self.desktop.notices.retain(|notice| {
+                        let keep = notice.terminal != terminal || notice.id.as_deref() != Some(&id);
+                        if !keep {
+                            cx.dismiss_system_notification(&notice.tag);
+                        }
+                        keep
+                    });
                 }
+                return;
+            }
+            Ask::Alive(id) => {
+                let active = self
+                    .desktop
+                    .notices
+                    .iter()
+                    .filter(|notice| notice.terminal == terminal)
+                    .filter_map(|notice| notice.id.clone())
+                    .collect();
+                self.notification_reply(terminal, NotificationReply::Alive { id, active });
                 return;
             }
             _ => return,
         };
+        let prior = notice.id.as_ref().and_then(|id| {
+            self.desktop
+                .notices
+                .iter()
+                .position(|prior| prior.terminal == terminal && prior.id.as_ref() == Some(id))
+        });
         if self.desktop.recent.iter().any(|(id, _)| id == terminal)
-            || self.desktop.recent.len() >= 32
+            || self.desktop.recent.len() >= NOTIFICATION_LIMIT
         {
             return;
         }
         self.desktop.recent.push_back((terminal.into(), now));
+        let removed = match prior {
+            Some(index) => self.desktop.notices.remove(index),
+            None if self.desktop.notices.len() >= NOTIFICATION_LIMIT => {
+                self.desktop.notices.pop_front()
+            }
+            None => None,
+        };
+        if notify::CLOSES
+            && let Some(removed) = removed
+        {
+            cx.dismiss_system_notification(&removed.tag);
+        }
         self.desktop.serial += 1;
-        let count = self.desktop.serial;
-        let tag: SharedString = notice
-            .id
-            .as_ref()
-            .map_or_else(
-                || format!("{terminal}#{count}"),
-                |id| format!("{terminal}:{id}"),
-            )
-            .into();
+        let tag: SharedString = format!("{terminal}#{}", self.desktop.serial).into();
         let body = reports::said(&notice);
         cx.show_system_notification(SystemNotification {
             tag: tag.clone(),
@@ -320,10 +365,6 @@ impl RemoteTerminal {
             },
             actions: Vec::new(),
         });
-        self.desktop.notices.retain(|notice| notice.tag != tag);
-        if self.desktop.notices.len() >= 64 {
-            self.desktop.notices.pop_front();
-        }
         let expiry = notice.expire.filter(|_| notify::CLOSES).map(|ms| {
             let tag = tag.clone();
             cx.spawn(async move |view, cx| {
@@ -335,7 +376,7 @@ impl RemoteTerminal {
                         .desktop
                         .notices
                         .iter()
-                        .position(|notice| notice.tag == tag && notice.count == count)
+                        .position(|notice| notice.tag == tag)
                     {
                         view.desktop.notices.remove(index);
                         cx.dismiss_system_notification(&tag);
@@ -343,10 +384,20 @@ impl RemoteTerminal {
                 });
             })
         });
+        if notice.close {
+            self.notification_reply(
+                terminal,
+                NotificationReply::Untracked {
+                    id: notice.id.clone().unwrap_or_else(|| "0".into()),
+                },
+            );
+        }
         self.desktop.notices.push_back(Posted {
             terminal: terminal.into(),
             tag,
-            count,
+            id: notice.id,
+            focus: notice.focus,
+            report: notice.report,
             _expiry: expiry,
         });
     }
@@ -361,6 +412,19 @@ impl RemoteTerminal {
             return false;
         };
         let notice = self.desktop.notices.remove(index).expect("found notice");
-        self.send(Command::Select(notice.terminal), cx)
+        if !self.tabs.iter().any(|tab| {
+            tab.terminal == notice.terminal && matches!(tab.state, super::TerminalState::Running)
+        }) {
+            return false;
+        }
+        if notice.report {
+            self.notification_reply(
+                &notice.terminal,
+                NotificationReply::Activated {
+                    id: notice.id.unwrap_or_else(|| "0".into()),
+                },
+            );
+        }
+        notice.focus && self.send(Command::Select(notice.terminal), cx)
     }
 }

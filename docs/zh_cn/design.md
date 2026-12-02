@@ -73,6 +73,10 @@ Windows 的 `through_conpty::readiness::windows_headless_runtime_combines_shell_
 
 Windows 普通服务验收覆盖正式宿主管理入口和受监督回归。受控 Job 测试验证启动者退出后保留 Shell 状态、关闭 Job 后进程和端点消失，以及新实例拒绝旧 Terminal ID。`DaemonAcceptance` 另行运行 `start --require-independent` 和严格正向测试。Windows x64 和 ARM64 托管环境均因 Job 限制报告 `BLOCKED_ENV`，严格正向作为专项缺口保留。普通服务按实际启动、交互、停止和回收结果验收。
 
+## Kitty 图像与桌面服务
+
+远程 Client 与 Daemon 独立刷新文字、控制操作及像素分页。循环动画可复用有界像素缓存。剪贴板和 OSC 99 通知复用平台 GPUI 操作，其中通知关闭和到期受平台支持限制。
+
 ## 当前待定设计
 
 - 现有进程内事件通道会为仍存活但读取缓慢的 Receiver 保留待处理消息。Headless 只读状态时可释放 Receiver。IPC Feature 决定队列上限，以及重连时的状态刷新、绘制唤醒合并和桌面副作用对应的交付策略。

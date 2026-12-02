@@ -12,6 +12,8 @@ pub const IMAGE_PAGE_BYTES: usize = 36 * 1024;
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ImageRef {
     pub version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<u64>,
     pub width: u32,
     pub height: u32,
 }
@@ -91,6 +93,7 @@ pub(super) fn capture<'a>(shown: impl Iterator<Item = Shown<'a>>) -> (Vec<ImageP
         placements.push(ImagePlacement {
             image: ImageRef {
                 version: picture.version,
+                animation: picture.animation,
                 width: picture.width,
                 height: picture.height,
             },

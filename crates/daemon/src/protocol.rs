@@ -12,6 +12,7 @@ pub const MAX_FRAME: usize = 64 * 1024;
 pub const VERSION: u32 = 1;
 pub const SURFACE_EXPIRED: i32 = -32010;
 pub const DESKTOP_BUSY: i32 = -32011;
+pub const NOTIFICATION_LIMIT: usize = 32;
 // An OSC 5522 refusal can echo the request ID and add framing and a status.
 pub const DESKTOP_REPLY_PART: usize = clipboard::BODY + 64;
 pub const DESKTOP_REPLY_MAX: usize = 64 * 1024 * 1024;
@@ -44,6 +45,7 @@ const METHODS: &[&str] = &[
     "desktop_event",
     "desktop_commit",
     "desktop_reply",
+    "notification_reply",
     "scroll",
     "search",
     "gui_attach",
@@ -139,6 +141,11 @@ pub enum Request {
         ticket: u64,
         bytes: String,
         finished: bool,
+    },
+    NotificationReply {
+        lease: String,
+        terminal: String,
+        response: NotificationReply,
     },
     Scroll {
         terminal: String,
@@ -374,6 +381,14 @@ pub struct DesktopRequest {
     pub terminal: String,
     pub ticket: u64,
     pub event: DesktopEvent,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NotificationReply {
+    Activated { id: String },
+    Alive { id: String, active: Vec<String> },
+    Untracked { id: String },
 }
 
 #[derive(Debug, Deserialize, Serialize)]

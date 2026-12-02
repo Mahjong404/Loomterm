@@ -16,8 +16,8 @@ use futures::channel::{mpsc as updates, oneshot};
 use loomterm_daemon::{
     Client,
     protocol::{
-        DesktopRequest, EventKind, GridSize, LaunchSpec, Reply, Request, TerminalState,
-        TerminalStatus,
+        DesktopRequest, EventKind, GridSize, LaunchSpec, NotificationReply, Reply, Request,
+        TerminalState, TerminalStatus,
     },
     remote_surface::RemoteSurface,
     surface::{ImageRef, SurfaceHeader},
@@ -28,15 +28,28 @@ mod images;
 
 pub(super) enum Command {
     Input(Vec<u8>),
-    Paste { text: String, bracketed: bool },
+    Paste {
+        text: String,
+        bracketed: bool,
+    },
     Resize(GridSize),
     Scroll(i32),
-    Search { query: String, backwards: bool },
+    Search {
+        query: String,
+        backwards: bool,
+    },
     Select(String),
     New,
     Close,
-    DesktopReply { ticket: u64, bytes: String },
+    DesktopReply {
+        ticket: u64,
+        bytes: String,
+    },
     DesktopCommit(u64),
+    NotificationReply {
+        terminal: String,
+        response: NotificationReply,
+    },
     Changed,
 }
 
@@ -91,6 +104,7 @@ pub(super) enum Update {
     Tabs(Vec<TerminalStatus>),
     Title(String, String),
     Notice(String),
+    Disconnected,
     Desktop(DesktopRequest),
     DesktopCommit {
         terminal: String,
@@ -138,10 +152,21 @@ type Selection = Arc<Mutex<(u64, String)>>;
 
 impl Publisher {
     fn publish(&mut self, update: Update) {
-        let selection = self.selection.as_ref().map(|(state, generation)| {
-            let guard = state.lock().unwrap();
-            (*generation == guard.0, guard)
-        });
+        let notification = matches!(
+            &update,
+            Update::Desktop(DesktopRequest {
+                event: loomterm_runtime::term::pty::DesktopEvent::Notice { .. },
+                ..
+            })
+        );
+        let selection =
+            self.selection
+                .as_ref()
+                .filter(|_| !notification)
+                .map(|(state, generation)| {
+                    let guard = state.lock().unwrap();
+                    (*generation == guard.0, guard)
+                });
         if selection.as_ref().is_some_and(|(current, _)| !current) {
             return;
         }
@@ -205,6 +230,7 @@ impl Connection {
                     publisher.publish(Update::Notice(format!("{error:#}")));
                 }
                 worker.close();
+                publisher.publish(Update::Disconnected);
                 let _ = finish.send(());
             })?;
         Ok((
@@ -422,6 +448,23 @@ fn run(
             if connection.is_closed() {
                 break;
             }
+            let command = match command {
+                Command::NotificationReply { terminal, response } => {
+                    let result = request(
+                        &session.client,
+                        Request::NotificationReply {
+                            lease: session.token.clone(),
+                            terminal,
+                            response,
+                        },
+                    );
+                    if !matches!(result, Ok(Reply::Ok)) {
+                        log::debug!("OSC 99 notification reply was not delivered");
+                    }
+                    continue;
+                }
+                command => command,
+            };
             if matches!(command, Command::Changed) {
                 continue;
             }
@@ -470,7 +513,10 @@ fn run(
             }
             let id = &terminal.terminal;
             let call = match command {
-                Command::Select(_) | Command::New | Command::Changed => continue,
+                Command::Select(_)
+                | Command::New
+                | Command::NotificationReply { .. }
+                | Command::Changed => continue,
                 Command::Search { query, backwards } => Request::Search {
                     terminal: id.clone(),
                     lease: session.token.clone(),

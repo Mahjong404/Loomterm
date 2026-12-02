@@ -102,11 +102,7 @@ fn serve<'scope>(
 
     loop {
         let failure = registry.finish_completed(|status| {
-            if gui.as_ref().and_then(|lease| lease.graphics.as_deref())
-                == Some(status.terminal.as_str())
-            {
-                desktop.focus(None, |_, _| {});
-            }
+            desktop.finish(&status.terminal);
             clients
                 .journal
                 .push(Some(status.terminal), EventKind::Exited, Some(status.state));
@@ -397,8 +393,7 @@ fn serve<'scope>(
                         Some(owner) if !stopping => {
                             match registry.graphics_focus(Some(&terminal)) {
                                 Ok(()) => {
-                                    let active = registry.desktop_active(&terminal);
-                                    desktop.focus(active.then_some(&terminal), |id, bytes| {
+                                    desktop.focus(Some(&terminal), |id, bytes| {
                                         let _ = registry.desktop_reply(id, bytes);
                                     });
                                     owner.graphics = Some(terminal);
@@ -452,6 +447,16 @@ fn serve<'scope>(
                         }
                         result => unit(result),
                     }
+                }),
+                Request::NotificationReply {
+                    lease,
+                    terminal,
+                    response,
+                } => gui_reply(gui.as_ref(), Some(&lease), || {
+                    unit(
+                        desktop::notification_reply(response)
+                            .and_then(|bytes| registry.desktop_reply(&terminal, bytes)),
+                    )
                 }),
                 Request::GuiAttach { token } => {
                     let fresh = token.is_none();

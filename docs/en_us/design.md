@@ -73,6 +73,10 @@ The experimental `loomterm --remote` window attaches through IPC, switches betwe
 
 Windows service acceptance covers production host-managed startup and supervised regressions. The controlled Job test verifies shell state after launcher exit, process and endpoint loss on Job closure, and rejection of the old Terminal ID by a new instance. `DaemonAcceptance` separately runs the `start --require-independent` probe and strict positive cases. Windows x64 and ARM64 hosted environments reported `BLOCKED_ENV` due to Job restrictions. The strict positive cases remain a separate coverage gap. Ordinary service acceptance uses observed startup, interaction, shutdown, and reclamation.
 
+## Kitty graphics and desktop services
+
+Remote text updates, controls, and pixel pages run independently. Looping animations can reuse a bounded pixel cache. Clipboard and OSC 99 use GPUI desktop operations, with notification close and expiry subject to platform support.
+
 ## Open implementation decisions
 
 - The in-process event channel retains pending messages while a slow receiver stays open. Headless callers that only read state can drop the receiver. The IPC feature will define queue bounds, refresh on reconnect, redraw coalescing, and delivery of desktop effects.

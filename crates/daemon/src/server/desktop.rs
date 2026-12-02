@@ -12,12 +12,38 @@ use loomterm_runtime::term::{
 
 use crate::{
     platform::WakeHandle,
-    protocol::{DESKTOP_REPLY_MAX, DESKTOP_REPLY_PART, DesktopRequest},
+    protocol::{
+        DESKTOP_REPLY_MAX, DESKTOP_REPLY_PART, DesktopRequest, NOTIFICATION_LIMIT,
+        NotificationReply,
+    },
 };
 
 const MAX_QUEUED: usize = 32;
 const LIFE: Duration = Duration::from_secs(15);
 const COMMIT: Duration = Duration::from_millis(250);
+
+pub(super) fn notification_reply(response: NotificationReply) -> anyhow::Result<Vec<u8>> {
+    let valid = |id: &str| {
+        id.len() <= 1024
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-+.".contains(&b))
+    };
+    let text = match response {
+        NotificationReply::Activated { id } if valid(&id) => notify::activated(&id),
+        NotificationReply::Untracked { id } if valid(&id) => notify::untracked(&id),
+        NotificationReply::Alive { id, active }
+            if valid(&id)
+                && active.len() <= NOTIFICATION_LIMIT
+                && active.iter().all(|id| valid(id)) =>
+        {
+            let ids: Vec<_> = active.iter().map(String::as_str).collect();
+            notify::alive(&id, &ids)
+        }
+        _ => anyhow::bail!("Invalid OSC 99 response"),
+    };
+    Ok(text.into_bytes())
+}
 
 pub(crate) struct Desktop {
     state: Mutex<State>,
@@ -68,22 +94,12 @@ impl Desktop {
                 ask: Ask::Query(id),
                 ..
             } => {
-                let (close, expire) = if notify::CLOSES {
-                    ("close,", ":w=1")
-                } else {
-                    ("", "")
-                };
-                return Some(
-                    format!(
-                        "\x1b]99;i={id}:p=?;a=focus:o=invisible:p=title,body,{close}?{expire}\x1b\\"
-                    )
-                    .into_bytes(),
-                );
+                return Some(notify::answer(id).into_bytes());
             }
             DesktopEvent::Notice {
                 ask: Ask::Alive(id),
                 ..
-            } => {
+            } if state.focus.is_none() || full => {
                 return Some(notify::alive(id, &[]).into_bytes());
             }
             DesktopEvent::Notice { .. } => {
@@ -164,8 +180,10 @@ impl Desktop {
         }
         let previous = state.focus.take();
         state.focus = next.map(str::to_owned);
-        state.queued.clear();
-        state.changed = false;
+        state
+            .queued
+            .retain(|offer| next.is_some() && matches!(offer.event, DesktopEvent::Notice { .. }));
+        state.changed = !state.queued.is_empty();
         let read = state.read.take();
         let write = state.write.take();
         drop(state);
@@ -175,6 +193,24 @@ impl Desktop {
                     deny(&terminal, answer(kind, "EPERM", &[("id", &item.id)], b""));
                 }
             }
+        }
+    }
+
+    pub(super) fn finish(&self, terminal: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.queued.retain(|offer| {
+            offer.terminal != terminal
+                || matches!(
+                    offer.event,
+                    DesktopEvent::Notice {
+                        ask: Ask::Show(_) | Ask::Close(_),
+                        ..
+                    }
+                )
+        });
+        if state.focus.as_deref() == Some(terminal) {
+            state.read = None;
+            state.write = None;
         }
     }
 

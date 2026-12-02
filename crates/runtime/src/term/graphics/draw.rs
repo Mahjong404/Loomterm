@@ -76,6 +76,7 @@ fn size(width: f32, height: f32) -> CellSize {
 #[derive(Clone, Copy)]
 pub struct Picture<'a> {
     pub version: u64,
+    pub animation: Option<u64>,
     pub width: u32,
     pub height: u32,
     pub rgba: &'a Arc<Vec<u8>>,
@@ -181,6 +182,13 @@ impl Shared {
             layer: Layer::of(kept.display.z),
             picture: Picture {
                 version: image.shown_version(),
+                animation: image
+                    .animation
+                    .as_ref()
+                    .filter(|animation| {
+                        animation.count() > 1 && animation.state != super::frames::State::Stopped
+                    })
+                    .map(|_| image.generation),
                 width: image.width,
                 height: image.height,
                 rgba: image.shown(),
