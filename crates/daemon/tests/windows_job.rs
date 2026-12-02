@@ -24,21 +24,21 @@ use windows_sys::Win32::System::Threading::{
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_loomterm-daemon");
 const PROBE_DIR: &str = "LOOMTERM_TEST_JOB_LAUNCHER_DIR";
-const REQUIRE_INDEPENDENT: &str = "LOOMTERM_TEST_JOB_REQUIRE_INDEPENDENT";
 const PROBE_TIME: Duration = Duration::from_secs(25);
 
 #[test]
-#[ignore = "requires an independent Windows Daemon host"]
+#[ignore = "requires a Windows host that permits leaving the controlled Job"]
 fn restartable_daemon_survives_a_killed_launcher_job_when_breakaway_is_permitted() {
     let directory = TestDirectory::new();
     let (job, mut launcher) = launch_in_job(&directory.0, true, true);
     let initial = launcher_reply(&directory.0, &mut launcher);
     assert_eq!(initial["ok"], true, "{initial}");
     let created = &initial["reply"];
-    assert_eq!(created["instance"]["lifecycle"], "independent");
     let terminal = created["status"]["terminal"].as_str().unwrap();
     let daemon = observe_process(&created["instance"]["pid"]);
     let shell = observe_process(&created["status"]["pid"]);
+    assert!(!is_member(&job, &daemon));
+    assert!(!is_member(&job, &shell));
     until("Shell reports readiness", || {
         let reply = call(&directory.0, &["inspect", terminal]);
         screen_contains(&reply, "JOB_PROBE_READY").then_some(())
@@ -67,45 +67,19 @@ fn restartable_daemon_survives_a_killed_launcher_job_when_breakaway_is_permitted
 }
 
 #[test]
-fn restrictive_job_refuses_start_and_leaves_no_daemon_endpoint() {
+fn daemon_survives_launcher_exit_and_restarts_after_job_close() {
     let directory = TestDirectory::new();
-    let (_job, mut launcher) = launch_in_job(&directory.0, false, true);
-    let reply = launcher_reply(&directory.0, &mut launcher);
-    assert_eq!(reply["ok"], false, "{reply}");
-    assert!(
-        reply["error"]
-            .as_str()
-            .unwrap()
-            .contains("immediate Job prohibits breakaway"),
-        "{reply}"
-    );
-    launcher.stdin.as_mut().unwrap().write_all(b"q").unwrap();
-    assert!(wait_for(&mut launcher).success());
-    assert!(
-        !output(&mut daemon_command(&directory.0, &["status"]))
-            .status
-            .success()
-    );
-}
-
-#[test]
-fn host_managed_daemon_survives_launcher_exit_and_restarts_after_job_close() {
-    let directory = TestDirectory::new();
-    let (job, mut launcher) = launch_in_job(&directory.0, false, false);
+    let (job, mut launcher) = launch_in_job(&directory.0, false, true);
     let initial = launcher_reply(&directory.0, &mut launcher);
     assert_eq!(initial["ok"], true, "{initial}");
     let created = &initial["reply"];
-    assert_eq!(
-        created["instance"]["lifecycle"],
-        "host_managed_kill_on_close"
-    );
     let terminal = created["status"]["terminal"].as_str().unwrap();
     let daemon = observe_process(&created["instance"]["pid"]);
     let shell = observe_process(&created["status"]["pid"]);
     assert!(is_member(&job, &launcher));
     assert!(is_member(&job, &daemon));
     assert!(is_member(&job, &shell));
-    until("host-managed Shell readiness", || {
+    until("Shell readiness in a Job", || {
         let reply = call(&directory.0, &["inspect", terminal]);
         screen_contains(&reply, "JOB_PROBE_READY").then_some(())
     });
@@ -125,12 +99,6 @@ fn host_managed_daemon_survives_launcher_exit_and_restarts_after_job_close() {
         "Shell reports its retained variable and working directory",
         || screen_contains(&call(&directory.0, &["inspect", terminal]), &marker).then_some(()),
     );
-    let strict = output(&mut daemon_command(
-        &directory.0,
-        &["start", "--require-independent"],
-    ));
-    assert!(!strict.status.success());
-    assert!(String::from_utf8_lossy(&strict.stderr).contains("independent instance was required"));
     assert_eq!(
         call(&directory.0, &["start"])["instance"],
         created["instance"]
@@ -158,6 +126,8 @@ fn host_managed_daemon_survives_launcher_exit_and_restarts_after_job_close() {
     assert!(wait_for(&mut replacement).success());
     let next_daemon = observe_process(&next["reply"]["instance"]["pid"]);
     let next_shell = observe_process(&next["reply"]["status"]["pid"]);
+    assert!(is_member(&replacement_job, &next_daemon));
+    assert!(is_member(&replacement_job, &next_shell));
     assert_eq!(call(&directory.0, &["stop"])["phase"], "stopped");
     assert_eq!(poll_process(&next_daemon, PROBE_TIME), WAIT_OBJECT_0);
     assert_eq!(poll_process(&next_shell, PROBE_TIME), WAIT_OBJECT_0);
@@ -172,12 +142,7 @@ fn launcher_job_probe() {
     let directory = PathBuf::from(directory);
     let mut gate = [0];
     io::stdin().read_exact(&mut gate).unwrap();
-    let strict = env::var_os(REQUIRE_INDEPENDENT).is_some();
-    let mut start = daemon_command(&directory, &["start"]);
-    if strict {
-        start.arg("--require-independent");
-    }
-    let started = output(&mut start);
+    let started = output(&mut daemon_command(&directory, &["start"]));
     let powershell =
         env::var_os("LOOMTERM_TEST_POWERSHELL").unwrap_or_else(|| "powershell.exe".into());
     let result = if started.status.success() {
@@ -205,13 +170,15 @@ fn launcher_job_probe() {
     io::stdin().read_exact(&mut gate).unwrap();
 }
 
-fn launch_in_job(directory: &Path, breakaway: bool, strict: bool) -> (OwnedHandle, Child) {
+fn launch_in_job(directory: &Path, breakaway: bool, kill_on_close: bool) -> (OwnedHandle, Child) {
     let reply = directory.join("launcher.json");
     if reply.exists() {
         fs::remove_file(reply).unwrap();
     }
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if kill_on_close {
+        limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    }
     if breakaway {
         limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_BREAKAWAY_OK;
     }
@@ -240,13 +207,7 @@ fn launch_in_job(directory: &Path, breakaway: bool, strict: bool) -> (OwnedHandl
         "configure test Job: {}",
         io::Error::last_os_error()
     );
-    let mut command = Command::new(env::current_exe().unwrap());
-    if strict {
-        command.env(REQUIRE_INDEPENDENT, "1");
-    } else {
-        command.env_remove(REQUIRE_INDEPENDENT);
-    }
-    let mut launcher = command
+    let mut launcher = Command::new(env::current_exe().unwrap())
         .args(["--exact", "launcher_job_probe", "--nocapture"])
         .env(PROBE_DIR, directory)
         .stdin(Stdio::piped())

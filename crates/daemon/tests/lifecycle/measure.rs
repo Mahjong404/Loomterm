@@ -27,7 +27,6 @@ const IDLE_SAMPLE: Duration = Duration::from_secs(1);
 #[test]
 #[ignore = "run explicitly on a Windows release-capable host"]
 fn windows_release_daemon_resources() {
-    let mut lifecycle = None;
     let mut startup = Vec::new();
     let mut shutdown = Vec::new();
     let mut empty_private_bytes = Vec::new();
@@ -41,8 +40,6 @@ fn windows_release_daemon_resources() {
         let reply = request(&instance, &mut instance.command(&["start"]));
         startup.push(start.elapsed());
         assert_eq!(reply["phase"], "ready");
-        let actual = reply["instance"]["lifecycle"].as_str().unwrap();
-        assert_eq!(lifecycle.get_or_insert_with(|| actual.to_owned()), actual);
         let pid = &reply["instance"]["pid"];
         let daemon = Process::open(u32::try_from(pid.as_u64().unwrap()).unwrap());
         empty_private_bytes.push(daemon.private_bytes());
@@ -85,10 +82,7 @@ fn windows_release_daemon_resources() {
         }
         shutdown.push(stop.elapsed());
     }
-    eprintln!(
-        "Release lifecycle={}, samples={SAMPLES}; idle CPU sampled after {IDLE_SAMPLE:?} without requests",
-        lifecycle.unwrap()
-    );
+    eprintln!("Release samples={SAMPLES}; idle CPU sampled after {IDLE_SAMPLE:?} without requests");
     summarize("start CLI to ready", &mut startup);
     summarize("stop CLI to daemon and both Shells exiting", &mut shutdown);
     summarize("empty daemon private bytes", &mut empty_private_bytes);
