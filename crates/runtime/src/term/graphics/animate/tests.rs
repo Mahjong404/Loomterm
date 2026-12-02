@@ -193,6 +193,43 @@ fn a_hidden_session_s_gaps_start_afresh() {
 }
 
 #[test]
+fn remote_clock_catches_up_after_hidden_cycles_and_preserves_frame_identity() {
+    let mut s = animated();
+    send(&mut s, "a=f,i=5,s=1,v=1,z=50", &B);
+    s.feed("\x1b_Ga=a,i=5,r=1,z=100,s=3\x1b\\");
+    let mut shared = s.shared.lock().unwrap();
+    let sample = |shared: &mut super::super::Shared, elapsed| {
+        let now = shared
+            .screen()
+            .store
+            .get(5)
+            .unwrap()
+            .animation
+            .as_ref()
+            .unwrap()
+            .phase_start
+            .unwrap()
+            + Duration::from_millis(elapsed);
+        let (_, next) = shared.tick_visible(now);
+        let image = shared.screen().store.get(5).unwrap();
+        (
+            image.animation.as_ref().unwrap().current,
+            image.shown_version(),
+            next,
+        )
+    };
+    let root = sample(&mut shared, 0);
+    let next = sample(&mut shared, 100);
+    assert_eq!(next.0, 1);
+    assert_ne!(next.1, root.1);
+    assert_eq!(
+        sample(&mut shared, 60_125),
+        (1, next.1, Some(Duration::from_millis(25)))
+    );
+    assert_eq!(sample(&mut shared, 60_150), root);
+}
+
+#[test]
 fn compose_copies_a_rectangle_between_frames() {
     let mut s = animated();
     send(&mut s, "a=f,i=5,s=1,v=1,q=1", &[0; 4]);

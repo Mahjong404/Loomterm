@@ -5,7 +5,7 @@ use std::{
 };
 
 use loomterm_runtime::term::{
-    clipboard::{Packet, answer},
+    clipboard::{BODY, Packet, answer},
     notify::{self, Ask},
     pty::{DesktopEvent, DesktopSink},
 };
@@ -92,7 +92,7 @@ impl Desktop {
                 }
             }
             DesktopEvent::Store { text, .. } => {
-                if !active || full || state.write.is_some() || text.len() > DESKTOP_REPLY_PART {
+                if !active || full || state.write.is_some() || text.len() > BODY {
                     return None;
                 }
                 ticket = state.pending("", false, true);

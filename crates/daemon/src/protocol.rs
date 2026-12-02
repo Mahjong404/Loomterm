@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::surface::{ImagePage, SurfaceChunk, SurfaceUpdate};
-use loomterm_runtime::term::pty::DesktopEvent;
+use loomterm_runtime::term::{clipboard, pty::DesktopEvent};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -12,7 +12,8 @@ pub const MAX_FRAME: usize = 64 * 1024;
 pub const VERSION: u32 = 1;
 pub const SURFACE_EXPIRED: i32 = -32010;
 pub const DESKTOP_BUSY: i32 = -32011;
-pub const DESKTOP_REPLY_PART: usize = 8192;
+// An OSC 5522 refusal can echo the request ID and add framing and a status.
+pub const DESKTOP_REPLY_PART: usize = clipboard::BODY + 64;
 pub const DESKTOP_REPLY_MAX: usize = 64 * 1024 * 1024;
 pub const CAPABILITIES: &[&str] = &[
     "terminal.v1",
