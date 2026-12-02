@@ -1,10 +1,10 @@
 //! Placements as the view draws them: under, between, over text.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use super::{
     Shared,
-    place::{Kind, Placement, Screen},
+    place::{Kind, Placement},
     store::Image,
     unicode::Run,
 };
@@ -78,7 +78,7 @@ pub struct Picture<'a> {
     pub version: u64,
     pub width: u32,
     pub height: u32,
-    pub rgba: &'a [u8],
+    pub rgba: &'a Arc<Vec<u8>>,
 }
 
 /// A placement to paint, in cells from the grid's top-left.
@@ -90,6 +90,17 @@ pub struct Shown<'a> {
 }
 
 impl Shared {
+    pub fn has_placements(&self) -> bool {
+        !self.screens[usize::from(self.alt)].placements.is_empty()
+    }
+
+    pub fn has_virtual_placements(&self) -> bool {
+        self.screens[usize::from(self.alt)]
+            .placements
+            .iter()
+            .any(|placement| placement.kind == Kind::Virtual)
+    }
+
     /// Returns visible placements in paint order for the given viewport.
     pub fn shown<'a>(
         &'a self,
@@ -103,8 +114,25 @@ impl Shared {
         let mut drawn = Vec::new();
         // A virtual placement's top-left: its placeholders' least column and row.
         let mut corners: HashMap<u64, (f32, f32)> = HashMap::new();
+        let mut named = HashMap::new();
+        let mut virtuals = HashMap::new();
+        if !runs.is_empty() {
+            for kept in &screen.placements {
+                if kept.id != 0 {
+                    named.insert((kept.image, kept.id), kept);
+                }
+                if kept.kind == Kind::Virtual {
+                    virtuals.entry(kept.image).or_insert(kept);
+                }
+            }
+        }
         for run in runs {
-            let Some(target) = target(screen, run) else {
+            let target = if run.placement == 0 {
+                virtuals.get(&run.image)
+            } else {
+                named.get(&(run.image, run.placement))
+            };
+            let Some(&target) = target else {
                 continue;
             };
             let Some(image) = screen.store.get(target.image) else {
@@ -117,12 +145,10 @@ impl Shared {
             );
             let cells = size(run.width as f32, 1.);
             let clip = CellBounds::new(point(run.column as f32, run.row as f32), cells);
-            drawn.push((
-                target,
-                image,
-                fitted(target, image, cell, run),
-                clip.intersect(&grid),
-            ));
+            let clip = clip.intersect(&grid);
+            if clip.size.width > 0. && clip.size.height > 0. {
+                drawn.push((target, image, fitted(target, image, cell, run), clip));
+            }
         }
         for kept in &screen.placements {
             let (Some(image), Some((root, columns, lines))) =
@@ -141,34 +167,34 @@ impl Shared {
             };
             let corner = (corner.0 + columns as f32, corner.1 + lines as f32);
             if let Some((whole, clip)) = placed(kept, image, cell, corner) {
-                drawn.push((kept, image, whole, clip.intersect(&grid)));
+                let clip = clip.intersect(&grid);
+                if clip.size.width > 0. && clip.size.height > 0. {
+                    drawn.push((kept, image, whole, clip));
+                }
             }
         }
         drawn.sort_by_key(|(kept, image, ..)| {
             let z = kept.display.z;
             (Layer::of(z), z, image.id, kept.serial)
         });
-        drawn
-            .into_iter()
-            .filter(|(_, _, _, clip)| clip.size.width > 0. && clip.size.height > 0.)
-            .map(|(kept, image, whole, clip)| Shown {
-                layer: Layer::of(kept.display.z),
-                picture: Picture {
-                    version: image.version,
-                    width: image.width,
-                    height: image.height,
-                    rgba: image.shown(),
-                },
-                whole,
-                clip,
-            })
+        drawn.into_iter().map(|(kept, image, whole, clip)| Shown {
+            layer: Layer::of(kept.display.z),
+            picture: Picture {
+                version: image.shown_version(),
+                width: image.width,
+                height: image.height,
+                rgba: image.shown(),
+            },
+            whole,
+            clip,
+        })
     }
 
     /// Versions still in either screen's image store, including hidden images.
     pub fn image_versions(&self) -> impl Iterator<Item = u64> + '_ {
         self.screens
             .iter()
-            .flat_map(|screen| screen.store.images().map(|image| image.version))
+            .flat_map(|screen| screen.store.images().map(Image::shown_version))
     }
 }
 
@@ -194,20 +220,6 @@ fn placed(
         size(image.width as f32 * kx, image.height as f32 * ky),
     );
     Some((whole, CellBounds::new(corner, area)))
-}
-
-/// A run's placement: its id's, else the oldest virtual one.
-fn target<'a>(screen: &'a Screen, run: &Run) -> Option<&'a Placement> {
-    let mut of = screen
-        .placements
-        .iter()
-        .filter(|kept| kept.image == run.image);
-    match run.placement {
-        0 => of
-            .filter(|kept| kept.kind == Kind::Virtual)
-            .min_by_key(|kept| kept.serial),
-        id => of.find(|kept| kept.id == id),
-    }
 }
 
 /// The whole image `run` shows, fitted as Ghostty fits.

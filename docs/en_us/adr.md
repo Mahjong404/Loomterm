@@ -75,3 +75,9 @@ Short-lived connections share one request protocol. Events use long polling with
 The Daemon retains one viewport capture for each of up to four recently viewed Terminals. Pages identify the instance, Terminal and revision. Row deltas also identify the base revision. The Client replaces its render cache after validating all pages and fetches a fresh snapshot on expiry. A time-limited lease admits one active GUI. Releasing the lease leaves Terminals in the Registry.
 
 Windows can reclaim a GUI lease on the next attach after the peer's process handle signals exit. This avoids waiting for expiry after a crash and permits a single handle per owner. The Daemon obtains the identity from the pipe, then retains the handle across requests. It relies on expiry if it cannot obtain a handle.
+
+### Version image pixels and page them separately
+
+The Daemon projects placements and immutable pixel references under the existing Term-to-Graphics lock order. Placements can share a pixel version. Surface updates carry references, and a separate Client worker fetches and validates 36 KiB pixel pages. Text updates can reuse the same version. Replacement, deletion, and Terminal switches invalidate old work. Each viewport can project up to 128 placements and 64 MiB of distinct pixels, with pages carried by the existing 64 KiB control frame. Large-image measurements inform further changes to base64 and short-lived connections.
+
+Clipboard requests are scoped to the GUI lease, active Terminal, and request identifier. The Client reuses the existing consent interaction and claims authorization once before committing an OS clipboard write. The Daemon bounds the queue and request lifetime. Read replies are delivered as complete OSC frames, and extended-protocol writes use the existing pending input budget.

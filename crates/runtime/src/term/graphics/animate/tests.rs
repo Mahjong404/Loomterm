@@ -106,7 +106,7 @@ fn the_clock_steps_frames_by_their_gaps_as_kitty_does() {
         (
             image.animation.as_ref().unwrap().current,
             next,
-            image.version,
+            image.shown_version(),
         )
     };
     let (first, next, version) = tick(0);
@@ -217,7 +217,7 @@ fn compose_copies_a_rectangle_between_frames() {
     }
     // Apart, one frame composes onto itself.
     s.feed("\x1b_Ga=c,i=5,r=1,c=1,w=1,X=1,x=0,C=1,q=1\x1b\\");
-    assert_eq!(image(&s, 5).pixels, [B, B].concat());
+    assert_eq!(image(&s, 5).pixels.as_slice(), [B, B].concat());
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn a_frame_delete_takes_its_frame_and_a_capital_takes_a_still_image() {
     assert_eq!(image(&s, 5).size(), 4 * 4);
     // r=0 takes the first; the next becomes the image.
     s.feed("\x1b_Ga=d,d=f,i=5\x1b\\");
-    assert_eq!(image(&s, 5).pixels, [[8; 4], B].concat());
+    assert_eq!(image(&s, 5).pixels.as_slice(), [[8; 4], B].concat());
     assert_eq!(shown(&s), [[8; 4], B].concat());
     s.feed("\x1b_Ga=d,d=f,i=5\x1b\\");
     assert_eq!(

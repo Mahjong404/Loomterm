@@ -26,7 +26,7 @@ use alacritty_terminal::{
 };
 
 use command::{Command, Quiet};
-pub use draw::{CellBounds, Layer, Picture, Shown};
+pub use draw::{CellBounds, CellPoint, CellSize, Layer, Picture, Shown};
 use load::Loading;
 use place::{Display, Pick, Screen};
 use reply::{Error, Ids, Reply};

@@ -65,7 +65,9 @@ Windows 的 `through_conpty::readiness::windows_headless_runtime_combines_shell_
 
 ## 用户 Daemon 生命周期
 
-实验入口 `loomterm --remote` 通过 IPC 附加和切换 Daemon 持有的 Terminal，使用本地视口缓存绘制。Windows Release Smoke 连接生产宿主管理 Daemon，在 GUI 正常关闭和强制结束后核对原 Shell 的变量和工作目录。改用对端进程句柄回收租约后，单次强制退出重连至窗口可见耗时 343 毫秒。用户桌面审查及 Ready 候选矩阵仍待完成。Kitty 图像、桌面授权和 Split 布局持久化由后续切片承接。
+实验入口 `loomterm --remote` 通过 IPC 附加和切换 Daemon 持有的 Terminal，使用本地视口缓存绘制。Windows Release Smoke 连接生产宿主管理 Daemon，在 GUI 正常关闭和强制结束后核对原 Shell 的变量和工作目录。改用对端进程句柄回收租约后，单次强制退出重连至窗口可见耗时 343 毫秒。#16 完成人工桌面审查和四平台验收后合入。
+
+2E 在远程入口接入 Kitty 图像版本、像素分页、动画时钟、剪贴板请求及基础桌面通知。远程通知支持显示和聚焦，活动通知列表与点击报告仍有差距。验收重点包括跨进程像素替换与删除、断线重连、剪贴板租约失效，以及大图传输期间的普通输入。Split 布局持久化由后续切片承接。
 
 `loomterm-daemon` 提供生命周期控制与有界状态读取。连接使用长度前缀和 JSON 请求，最大片段为 64 KiB，每个连接执行一个请求，最多同时处理八个连接。此入口支持验证真实终端创建、查找和退出。正式 JSON RPC 方法、Events、重连与登录自启由各自后续 Feature 接入。
 

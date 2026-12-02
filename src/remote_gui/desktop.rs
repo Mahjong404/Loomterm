@@ -1,0 +1,373 @@
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
+
+use ely_gpui_component::overlays::Dialog;
+use gpui::{ClipboardItem, Context, SharedString, SystemNotification, Task};
+use loomterm_daemon::protocol::{DESKTOP_REPLY_MAX, DesktopRequest};
+use loomterm_runtime::term::{
+    clipboard::{LIST, Place, Read, answer, answers},
+    notify::{self, Ask},
+    pty::DesktopEvent,
+};
+
+use super::{Command, RemoteTerminal};
+use crate::{
+    sessions::plain,
+    term::{
+        clipboard::{self, Asking, Session, Step},
+        reports,
+    },
+};
+
+#[derive(Default)]
+pub(super) struct Desktop {
+    clipboard: Session,
+    read_ticket: Option<u64>,
+    write_ticket: Option<u64>,
+    prepared: Option<(u64, Place, Option<String>, ClipboardItem)>,
+    grant: Option<(u64, String, Place)>,
+    recent: VecDeque<(String, Instant)>,
+    notices: VecDeque<Posted>,
+    serial: u64,
+}
+
+struct Posted {
+    terminal: String,
+    tag: SharedString,
+    count: u64,
+    _expiry: Option<Task<()>>,
+}
+
+impl Desktop {
+    pub(super) fn clear_clipboard(&mut self) {
+        self.clipboard = Session::default();
+        self.read_ticket = None;
+        self.write_ticket = None;
+        self.prepared = None;
+        self.grant = None;
+    }
+}
+
+impl RemoteTerminal {
+    pub(super) fn desktop_event(&mut self, request: DesktopRequest, cx: &mut Context<Self>) {
+        let DesktopRequest {
+            terminal,
+            ticket,
+            event,
+        } = request;
+        if let DesktopEvent::Notice { ask, title } = event {
+            self.notification(&terminal, ask, &title, cx);
+            return;
+        }
+        if self.active.as_deref() != Some(&terminal) || self.finished.is_some() {
+            return;
+        }
+        match event {
+            DesktopEvent::Store { primary, text } => {
+                if !primary || clipboard::primary() {
+                    let place = if primary {
+                        Place::Primary
+                    } else {
+                        Place::Clipboard
+                    };
+                    self.prepare_write(ticket, place, None, ClipboardItem::new_string(text), cx);
+                }
+            }
+            DesktopEvent::Clipboard(packet) => {
+                use loomterm_runtime::term::clipboard::Packet;
+                match packet {
+                    Packet::Write { .. } => self.desktop.write_ticket = Some(ticket),
+                    Packet::Read(_) => {}
+                    _ if self.desktop.write_ticket != Some(ticket) => return,
+                    _ => {}
+                }
+                match self.desktop.clipboard.heard(packet, clipboard::primary()) {
+                    Step::Nothing => {}
+                    Step::Answer(bytes) => self.desktop_reply(ticket, bytes, cx),
+                    Step::Store(place, id, item) => {
+                        self.prepare_write(ticket, place, Some(id), item, cx)
+                    }
+                    Step::Read(read) => self.ask_clipboard(ticket, read, cx),
+                }
+            }
+            DesktopEvent::Notice { .. } => unreachable!("notification handled above"),
+        }
+    }
+
+    fn prepare_write(
+        &mut self,
+        ticket: u64,
+        place: Place,
+        id: Option<String>,
+        item: ClipboardItem,
+        cx: &mut Context<Self>,
+    ) {
+        self.desktop.prepared = Some((ticket, place, id, item));
+        if !self.send(Command::DesktopCommit(ticket), cx) {
+            self.desktop.prepared = None;
+        }
+    }
+
+    pub(super) fn desktop_commit(
+        &mut self,
+        terminal: &str,
+        ticket: u64,
+        until: Instant,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active.as_deref() != Some(terminal) || self.finished.is_some() {
+            return;
+        }
+        let Some((_, place, id, item)) = self
+            .desktop
+            .prepared
+            .take_if(|(pending, ..)| *pending == ticket)
+        else {
+            return;
+        };
+        if Instant::now() >= until {
+            return;
+        }
+        let status = if clipboard::busy() {
+            "EBUSY"
+        } else {
+            clipboard::store(place, item.clone(), cx);
+            if id.is_none() || clipboard::holds(clipboard::load(place, cx).as_ref(), &item) {
+                "DONE"
+            } else {
+                "EIO"
+            }
+        };
+        if let Some(id) = id {
+            self.desktop_reply(ticket, answer("write", status, &[("id", &id)], b""), cx);
+        }
+    }
+
+    fn ask_clipboard(&mut self, ticket: u64, read: Read, cx: &mut Context<Self>) {
+        let refuse = |status| answer("read", status, &[("id", &read.id)], b"");
+        if read.place == Place::Primary && !clipboard::primary() {
+            return self.desktop_reply(ticket, refuse("ENOSYS"), cx);
+        }
+        if clipboard::busy() {
+            return self.desktop_reply(ticket, refuse("EBUSY"), cx);
+        }
+        let item = clipboard::load(read.place, cx);
+        if read.mimes.iter().all(|mime| mime == LIST)
+            || self.desktop.clipboard.granted(&read, Instant::now())
+        {
+            return self.answer_clipboard(ticket, read, item.as_ref(), cx);
+        }
+        self.desktop.read_ticket = Some(ticket);
+        self.desktop.clipboard.asking = Some(Asking { read, item });
+        cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(15))
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                if view.desktop.read_ticket == Some(ticket) {
+                    view.desktop.read_ticket = None;
+                    view.desktop.clipboard.asking = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn clipboard_prompt(&self, cx: &Context<Self>) -> Option<Dialog> {
+        let asking = self.desktop.clipboard.asking.as_ref()?;
+        let ticket = self.desktop.read_ticket?;
+        let view = cx.entity();
+        Some(clipboard::read_prompt(
+            asking,
+            cx,
+            move |allow, always, cx| {
+                view.update(cx, |view, cx| {
+                    if view.desktop.read_ticket != Some(ticket) {
+                        return;
+                    }
+                    view.desktop.read_ticket = None;
+                    let Some(Asking { read, item }) = view.desktop.clipboard.asking.take() else {
+                        return;
+                    };
+                    if allow {
+                        if always && let Some(pass) = &read.pass {
+                            view.desktop.grant = Some((ticket, pass.word.clone(), read.place));
+                        }
+                        view.answer_clipboard(ticket, read, item.as_ref(), cx);
+                    } else {
+                        view.desktop_reply(
+                            ticket,
+                            answer("read", "EPERM", &[("id", &read.id)], b""),
+                            cx,
+                        );
+                    }
+                    cx.notify();
+                })
+            },
+        ))
+    }
+
+    fn answer_clipboard(
+        &mut self,
+        ticket: u64,
+        read: Read,
+        item: Option<&ClipboardItem>,
+        cx: &mut Context<Self>,
+    ) {
+        let data = clipboard::found(item, &read.mimes);
+        let size: usize = data
+            .iter()
+            .map(|(mime, bytes)| mime.len() + bytes.len().div_ceil(3) * 4)
+            .sum();
+        let bytes = if size > DESKTOP_REPLY_MAX / 2 {
+            answer("read", "EFBIG", &[("id", &read.id)], b"")
+        } else {
+            answers(&read, &data, "")
+        };
+        self.desktop_reply(ticket, bytes, cx);
+    }
+
+    fn desktop_reply(&mut self, ticket: u64, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if let Ok(bytes) = String::from_utf8(bytes) {
+            self.send(Command::DesktopReply { ticket, bytes }, cx);
+        }
+    }
+
+    pub(super) fn desktop_completed(&mut self, terminal: &str, ticket: u64) {
+        if self.active.as_deref() == Some(terminal)
+            && let Some((_, word, place)) = self
+                .desktop
+                .grant
+                .take_if(|(pending, ..)| *pending == ticket)
+        {
+            self.desktop.clipboard.always(word, place);
+        }
+    }
+
+    pub(super) fn clipboard_paste_event(&mut self, cx: &mut Context<Self>) {
+        if clipboard::busy() {
+            return;
+        }
+        let Ok(word) = self
+            .desktop
+            .clipboard
+            .once(Place::Clipboard, Instant::now())
+        else {
+            return;
+        };
+        let read = Read {
+            place: Place::Clipboard,
+            mimes: vec![LIST.into()],
+            id: String::new(),
+            pass: None,
+        };
+        let item = clipboard::load(Place::Clipboard, cx);
+        self.send(
+            Command::Input(answers(
+                &read,
+                &clipboard::found(item.as_ref(), &read.mimes),
+                &word,
+            )),
+            cx,
+        );
+    }
+
+    fn notification(&mut self, terminal: &str, ask: Ask, title: &str, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        self.desktop
+            .recent
+            .retain(|(_, shown)| now.duration_since(*shown) < Duration::from_secs(3));
+        let notice = match ask {
+            Ask::Show(notice) if self.active.as_deref() != Some(terminal) || !self.focused => {
+                notice
+            }
+            Ask::Close(id) => {
+                if notify::CLOSES {
+                    let tag = format!("{terminal}:{id}");
+                    self.desktop
+                        .notices
+                        .retain(|notice| notice.tag.as_ref() != tag);
+                    cx.dismiss_system_notification(&tag);
+                }
+                return;
+            }
+            _ => return,
+        };
+        if self.desktop.recent.iter().any(|(id, _)| id == terminal)
+            || self.desktop.recent.len() >= 32
+        {
+            return;
+        }
+        self.desktop.recent.push_back((terminal.into(), now));
+        self.desktop.serial += 1;
+        let count = self.desktop.serial;
+        let tag: SharedString = notice
+            .id
+            .as_ref()
+            .map_or_else(
+                || format!("{terminal}#{count}"),
+                |id| format!("{terminal}:{id}"),
+            )
+            .into();
+        let body = reports::said(&notice);
+        cx.show_system_notification(SystemNotification {
+            tag: tag.clone(),
+            title: if title.is_empty() {
+                crate::workspace::TITLE.into()
+            } else {
+                plain(title).into()
+            },
+            body: if cfg!(target_os = "linux") {
+                reports::escape(&body).into()
+            } else {
+                body.into()
+            },
+            actions: Vec::new(),
+        });
+        self.desktop.notices.retain(|notice| notice.tag != tag);
+        if self.desktop.notices.len() >= 64 {
+            self.desktop.notices.pop_front();
+        }
+        let expiry = notice.expire.filter(|_| notify::CLOSES).map(|ms| {
+            let tag = tag.clone();
+            cx.spawn(async move |view, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(u64::from(ms)))
+                    .await;
+                let _ = view.update(cx, |view, cx| {
+                    if let Some(index) = view
+                        .desktop
+                        .notices
+                        .iter()
+                        .position(|notice| notice.tag == tag && notice.count == count)
+                    {
+                        view.desktop.notices.remove(index);
+                        cx.dismiss_system_notification(&tag);
+                    }
+                });
+            })
+        });
+        self.desktop.notices.push_back(Posted {
+            terminal: terminal.into(),
+            tag,
+            count,
+            _expiry: expiry,
+        });
+    }
+
+    pub(super) fn notification_pressed(&mut self, tag: &str, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self
+            .desktop
+            .notices
+            .iter()
+            .position(|notice| notice.tag.as_ref() == tag)
+        else {
+            return false;
+        };
+        let notice = self.desktop.notices.remove(index).expect("found notice");
+        self.send(Command::Select(notice.terminal), cx)
+    }
+}

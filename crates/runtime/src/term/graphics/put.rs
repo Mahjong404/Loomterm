@@ -62,7 +62,9 @@ impl Graphics {
             cursor.line.0,
             cursor.column.0
         );
-        screen.place(placement);
+        if let Err(error) = screen.place(placement) {
+            return Some(Reply::failed(placed, error));
+        }
         drop(shared);
         // Only a grid placement moves the cursor, per kitty's spec.
         if kind == Kind::Grid && !display.stay {

@@ -339,6 +339,10 @@ impl RemoteTerminal {
                 "f" => self.open_find(window, cx),
                 "c" => self.copy(cx),
                 "v" => {
+                    if self.modes.contains(TermMode::PASTE_EVENTS) {
+                        self.clipboard_paste_event(cx);
+                        return true;
+                    }
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                         let bracketed = self.modes.contains(TermMode::BRACKETED_PASTE);
                         if text.len() > loomterm_daemon::protocol::MAX_FRAME {

@@ -2,13 +2,13 @@
 
 use std::time::Instant;
 
-use gpui::{ClipboardItem, Context};
+use gpui::{App, ClipboardItem, Context};
 
 use super::{Asking, LIST, Packet, Place, Read, Step, answer, answers, found, holds};
 use crate::term::view::TerminalView;
 
 /// Whether a primary selection exists: Linux's, unless Wayland lacks it.
-fn primary() -> bool {
+pub(crate) fn primary() -> bool {
     #[cfg(target_os = "linux")]
     return crate::blur::primary_selection();
     #[cfg(not(target_os = "linux"))]
@@ -17,7 +17,7 @@ fn primary() -> bool {
 
 /// Whether another program holds Windows' clipboard open.
 #[cfg(windows)]
-fn busy() -> bool {
+pub(crate) fn busy() -> bool {
     use windows_sys::Win32::System::DataExchange::{CloseClipboard, OpenClipboard};
     // SAFETY: opened for no window, closed at once.
     if unsafe { OpenClipboard(std::ptr::null_mut()) } == 0 {
@@ -28,7 +28,7 @@ fn busy() -> bool {
 }
 
 #[cfg(not(windows))]
-fn busy() -> bool {
+pub(crate) fn busy() -> bool {
     false
 }
 
@@ -148,7 +148,7 @@ impl TerminalView {
     }
 }
 
-fn load(place: Place, cx: &mut Context<TerminalView>) -> Option<ClipboardItem> {
+pub(crate) fn load(place: Place, cx: &App) -> Option<ClipboardItem> {
     match place {
         Place::Clipboard => cx.read_from_clipboard(),
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -158,7 +158,7 @@ fn load(place: Place, cx: &mut Context<TerminalView>) -> Option<ClipboardItem> {
     }
 }
 
-fn store(place: Place, item: ClipboardItem, cx: &mut Context<TerminalView>) {
+pub(crate) fn store(place: Place, item: ClipboardItem, cx: &mut App) {
     match place {
         Place::Clipboard => cx.write_to_clipboard(item),
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]

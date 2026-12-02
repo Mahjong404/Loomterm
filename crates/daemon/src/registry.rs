@@ -15,12 +15,13 @@ use alacritty_terminal::{
     index::{Column, Line, Point},
 };
 use anyhow::{Context, ensure};
-use loomterm_runtime::term::{Pty, Shell, ShutdownOutcome, State, spawn};
+use loomterm_runtime::term::{Pty, Shell, ShutdownOutcome, State, pty::spawn_with_desktop};
 
 use crate::{
     platform::WakeHandle,
     protocol::{AgentPhase, LaunchSpec, ShellPhase, TerminalState, TerminalStatus},
-    surface::{Publisher, Surface, SurfaceChunk, SurfaceUpdate},
+    server::desktop::Desktop,
+    surface::{ImagePage, Publisher, Surface, SurfaceChunk, SurfaceUpdate},
 };
 
 mod controls;
@@ -114,6 +115,23 @@ impl Registry {
         self.terminals.len()
     }
 
+    pub(crate) fn graphics_tick(&self, id: &str, now: Instant) -> (bool, Option<Duration>) {
+        self.terminal_id(id)
+            .ok()
+            .and_then(|id| self.terminals.get(&id))
+            .map_or((false, None), |terminal| {
+                terminal.pty.graphics().tick_visible(now)
+            })
+    }
+
+    pub(crate) fn graphics_focus(&mut self, id: Option<&str>) -> anyhow::Result<()> {
+        if let Some(id) = id {
+            self.terminal_id(id)?;
+        }
+        self.surfaces.focus(id.map(str::to_owned));
+        Ok(())
+    }
+
     pub(crate) fn surface(
         &mut self,
         id: &str,
@@ -123,7 +141,8 @@ impl Registry {
         let Some(terminal) = self.terminals.get(&number) else {
             return self.surfaces.cached(id, since);
         };
-        let surface = Surface::capture(&terminal.pty.term.lock(), 0)?;
+        terminal.pty.graphics().tick_visible(Instant::now());
+        let surface = Surface::capture_pty(&terminal.pty)?;
         self.surfaces.publish(id, since, surface)
     }
 
@@ -136,6 +155,17 @@ impl Registry {
     ) -> anyhow::Result<SurfaceChunk> {
         self.terminal_id(id)?;
         self.surfaces.page(id, revision, start, row)
+    }
+
+    pub(crate) fn image_page(
+        &self,
+        id: &str,
+        revision: u64,
+        version: u64,
+        offset: usize,
+    ) -> anyhow::Result<ImagePage> {
+        self.terminal_id(id)?;
+        self.surfaces.image_page(id, revision, version, offset)
     }
 
     pub(crate) fn scroll(&self, id: &str, lines: i32) -> anyhow::Result<()> {
@@ -154,7 +184,11 @@ impl Registry {
         Ok(())
     }
 
-    pub(crate) fn create_launch(&mut self, spec: LaunchSpec) -> anyhow::Result<TerminalStatus> {
+    pub(crate) fn create_launch(
+        &mut self,
+        spec: LaunchSpec,
+        desktop: &Arc<Desktop>,
+    ) -> anyhow::Result<TerminalStatus> {
         let (size, cell) = controls::dimensions(spec.size)?;
         let config = spec
             .config
@@ -166,7 +200,8 @@ impl Registry {
             self.prepare_launch(spec.cwd, &spec.program, spec.env, spec.shell_integration)?;
         let terminal = self.next_terminal;
         let next = terminal.checked_add(1).context("Terminal IDs exhausted")?;
-        let (pty, events) = spawn(&launch, size, cell, config, palette)?;
+        let sink = desktop.sink(self.make_id(terminal));
+        let (pty, events) = spawn_with_desktop(&launch, size, cell, config, palette, Some(sink))?;
         drop(events);
         self.next_terminal = next;
         pty.wake_on_shutdown(Waker::from(Arc::new(Completion {
@@ -202,6 +237,24 @@ impl Registry {
         }
         let terminal = self.terminals.get(&id).context("Unknown Terminal ID")?;
         Ok(self.status(id, &terminal.pty, terminal.state(), true))
+    }
+
+    fn desktop_terminal(&self, id: &str) -> Option<&Terminal> {
+        self.terminals
+            .get(&self.terminal_id(id).ok()?)
+            .filter(|terminal| !terminal.stopping)
+    }
+
+    pub(crate) fn desktop_active(&self, id: &str) -> bool {
+        self.desktop_terminal(id).is_some()
+    }
+
+    pub(crate) fn desktop_reply(&self, id: &str, bytes: Vec<u8>) -> anyhow::Result<()> {
+        let terminal = self
+            .desktop_terminal(id)
+            .context("Unknown active Terminal ID")?;
+        terminal.pty.try_protocol_reply(bytes, 64 * 1024)?;
+        Ok(())
     }
 
     pub(crate) fn close(&mut self, id: &str) -> anyhow::Result<(TerminalStatus, bool)> {
@@ -285,7 +338,7 @@ impl Registry {
                 None => unreachable!("completion arrived before Runtime shutdown"),
             };
             let status = self.status(id, &terminal.pty, state, true);
-            let final_surface = Surface::capture(&terminal.pty.term.lock(), 0);
+            let final_surface = Surface::capture_pty(&terminal.pty);
             if let Ok(surface) = final_surface {
                 let _ = self.surfaces.publish(&status.terminal, None, surface);
             }

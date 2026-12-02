@@ -1,5 +1,7 @@
 //! `a=f`, `a=a`, `a=c` and `d=f`, as Ghostty takes them.
 
+use std::time::Instant;
+
 use super::{
     Error, Graphics, Ids, Reply,
     command::Command,
@@ -115,7 +117,8 @@ impl Graphics {
             let image = image.expect("a reserve keeps its image");
             let animation = image.animation.get_or_insert_default();
             animation.frames.push(Frame {
-                pixels: canvas,
+                pixels: canvas.into(),
+                version: super::store::fresh(),
                 gap,
             });
         } else {
@@ -127,12 +130,10 @@ impl Graphics {
             let shown = animation.current + 1 == number;
             if shown {
                 animation.shown_at = None;
+                animation.phase_start = Some(Instant::now());
             }
             let canvas = image.frame_mut(number).expect("an edited frame is there");
             compose(canvas, size, &data.pixels, from, at, ask.overwrite);
-            if shown {
-                image.changed();
-            }
         }
         log::debug!(
             "graphics {pid}: image {} frame {number} composed",
@@ -183,8 +184,8 @@ impl Graphics {
         if command.int(b'v') != 0 {
             animation.loops = command.int(b'v') - 1;
         }
-        if moved {
-            image.changed();
+        if animation.state != State::Stopped && animation.shown_at.is_none() {
+            animation.phase_start = Some(Instant::now());
         }
         None
     }
@@ -248,13 +249,6 @@ impl Graphics {
             to,
             command.int(b'C') == 1,
         );
-        let current = image
-            .animation
-            .as_ref()
-            .map_or(0, |animation| animation.current);
-        if current + 1 == target {
-            image.changed();
-        }
         Some(Reply::ok(named))
     }
 
@@ -294,6 +288,7 @@ impl Graphics {
             1 => {
                 let promoted = animation.frames.remove(0);
                 animation.root_gap = promoted.gap;
+                image.version = promoted.version;
                 std::mem::replace(&mut image.pixels, promoted.pixels).len()
             }
             number => animation.frames.remove(number - 2).pixels.len(),
@@ -303,11 +298,9 @@ impl Graphics {
         let shown = animation.current > last || animation.current == gone;
         if shown {
             (animation.current, animation.shown_at) = (animation.current.min(last), None);
+            animation.phase_start = Some(Instant::now());
         } else if gone < animation.current {
             animation.current -= 1;
-        }
-        if shown {
-            image.changed();
         }
         screen.store.release(freed);
         log::debug!("graphics {pid}: image {id} frame {number} deleted");

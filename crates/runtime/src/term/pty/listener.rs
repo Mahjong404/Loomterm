@@ -2,11 +2,12 @@ use std::sync::{Arc, Mutex, Weak};
 
 use alacritty_terminal::{
     event::{ColorReply, Event, EventListener, WindowSize},
+    term::ClipboardType,
     vte::ansi::Rgb,
 };
 use futures::channel::mpsc::UnboundedSender;
 
-use super::{PtyEvent, shutdown::Worker};
+use super::{DesktopEvent, DesktopSink, PtyEvent, shutdown::Worker};
 use crate::term::TerminalPalette;
 
 /// Answers core protocol queries and forwards the remaining grid events to the session.
@@ -14,6 +15,7 @@ use crate::term::TerminalPalette;
 pub struct Listener {
     pub(super) activity: Arc<std::sync::OnceLock<std::task::Waker>>,
     pub(super) sender: UnboundedSender<PtyEvent>,
+    pub(super) desktop: Option<DesktopSink>,
     pub(super) reply_size: Arc<Mutex<WindowSize>>,
     pub(super) palette: Arc<Mutex<TerminalPalette>>,
     pub(super) worker: Weak<Worker>,
@@ -27,6 +29,13 @@ impl EventListener for Listener {
             Event::TextAreaSizeRequest(reply) => {
                 let size = *self.reply_size.lock().expect("pty: reply size");
                 reply(size)
+            }
+            Event::ClipboardStore(kind, text) if self.desktop.is_some() => {
+                self.desktop(DesktopEvent::Store {
+                    primary: kind == ClipboardType::Selection,
+                    text,
+                });
+                return;
             }
             event => {
                 if matches!(event, Event::Wakeup)
@@ -54,6 +63,12 @@ impl EventListener for Listener {
 }
 
 impl Listener {
+    pub(super) fn desktop(&self, event: DesktopEvent) {
+        if let Some(reply) = self.desktop.as_ref().and_then(|sink| sink(event)) {
+            self.write(reply);
+        }
+    }
+
     pub(crate) fn write(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
         if let Some(worker) = self.worker.upgrade() {
             worker.write(bytes);

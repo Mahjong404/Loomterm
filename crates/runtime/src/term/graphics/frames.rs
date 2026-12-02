@@ -1,6 +1,9 @@
 //! Animation: an image's frames past its first, and their clock.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use super::Shared;
 
@@ -21,7 +24,8 @@ pub(super) enum State {
 /// A frame past the first, composed whole, RGBA.
 #[derive(Clone, Debug)]
 pub(super) struct Frame {
-    pub pixels: Vec<u8>,
+    pub pixels: Arc<Vec<u8>>,
+    pub version: u64,
     /// Milliseconds it shows; 0 skips it.
     pub gap: u32,
 }
@@ -39,6 +43,8 @@ pub(super) struct Animation {
     pub looped: u32,
     /// When the current frame showed; none means the next tick.
     pub shown_at: Option<Instant>,
+    /// A running command can precede the first remote viewer.
+    pub phase_start: Option<Instant>,
 }
 
 /// What an `a=f` command asks, kept while its chunks arrive.
@@ -83,26 +89,60 @@ impl Animation {
 
     /// Steps it at `now`: whether it moved, and when next.
     pub fn tick(&mut self, now: Instant) -> (bool, Option<Duration>) {
+        self.advance(now, false)
+    }
+
+    fn advance(&mut self, now: Instant, elapsed: bool) -> (bool, Option<Duration>) {
+        if self.state == State::Stopped || self.frames.is_empty() {
+            return (false, None);
+        }
         let duration: u64 = (0..self.count())
             .map(|index| u64::from(self.gap(index)))
             .sum();
         let spent = self.loops > 0 && self.looped >= self.loops;
-        if self.state == State::Stopped || self.frames.is_empty() || duration == 0 || spent {
+        if duration == 0 || spent {
             return (false, None);
         }
-        let shown = self.shown_at.filter(|&at| at <= now).unwrap_or(now);
+        let mut shown = self
+            .shown_at
+            .or(if elapsed { self.phase_start } else { None })
+            .filter(|&at| at <= now)
+            .unwrap_or(now);
+        let previous = self.current;
+        if elapsed && self.gap(self.current) == 0 {
+            let Some(index) = self.next() else {
+                return (false, None);
+            };
+            self.current = index;
+        }
+        if elapsed && self.state == State::Running && self.gap(self.current) != 0 {
+            let cycles = now.saturating_duration_since(shown).as_millis() / u128::from(duration);
+            let remaining = if self.loops == 0 {
+                u128::MAX
+            } else {
+                u128::from(self.loops - self.looped - 1)
+            };
+            let skip = cycles.min(remaining).min(u128::from(u64::MAX / duration)) as u64;
+            shown += Duration::from_millis(skip * duration);
+            if self.loops != 0 {
+                self.looped += skip as u32;
+            }
+        }
         self.shown_at = Some(shown);
         let gap = |animation: &Self| Duration::from_millis(animation.gap(animation.current).into());
         let mut next = shown + gap(self);
-        let mut moved = false;
-        // One frame a tick, no catching up, as kitty.
-        if now >= next
-            && let Some(index) = self.next()
-        {
-            (self.current, self.shown_at, moved) = (index, Some(now), true);
-            next = now + gap(self);
+        while now >= next {
+            let Some(index) = self.next() else {
+                break;
+            };
+            let at = if elapsed { next } else { now };
+            (self.current, self.shown_at) = (index, Some(at));
+            next = at + gap(self);
+            if !elapsed {
+                break;
+            }
         }
-        (moved, (next > now).then(|| next - now))
+        (previous != self.current, (next > now).then(|| next - now))
     }
 
     /// The next frame with a gap; none while waiting.
@@ -114,9 +154,11 @@ impl Animation {
                 if self.state == State::Loading {
                     return None;
                 }
-                self.looped += 1;
-                if self.loops > 0 && self.looped >= self.loops {
-                    return None;
+                if self.loops > 0 {
+                    self.looped += 1;
+                    if self.looped >= self.loops {
+                        return None;
+                    }
                 }
             }
             if self.gap(index) != 0 {
@@ -129,11 +171,24 @@ impl Animation {
 impl Shared {
     /// Steps the shown screen's placed animations; when to step again.
     pub fn tick(&mut self, now: Instant) -> Option<Duration> {
+        self.tick_placed(now, Animation::tick).1
+    }
+
+    pub fn tick_visible(&mut self, now: Instant) -> (bool, Option<Duration>) {
+        self.tick_placed(now, |animation, now| animation.advance(now, true))
+    }
+
+    fn tick_placed(
+        &mut self,
+        now: Instant,
+        tick: impl Fn(&mut Animation, Instant) -> (bool, Option<Duration>),
+    ) -> (bool, Option<Duration>) {
         let screen = self.screen();
         let mut placed: Vec<u32> = screen.placements.iter().map(|kept| kept.image).collect();
         placed.sort_unstable();
         placed.dedup();
         let mut soonest: Option<Duration> = None;
+        let mut changed = false;
         for id in placed {
             let Some(image) = screen.store.get_mut(id) else {
                 continue;
@@ -141,17 +196,17 @@ impl Shared {
             let Some(animation) = &mut image.animation else {
                 continue;
             };
-            let (moved, next) = animation.tick(now);
+            let (moved, next) = tick(animation, now);
             if moved {
                 log::trace!("graphics: image {id} shows frame {}", animation.current + 1);
-                image.changed();
+                changed = true;
             }
             soonest = match (soonest, next) {
                 (Some(soonest), Some(next)) => Some(soonest.min(next)),
                 (soonest, next) => soonest.or(next),
             };
         }
-        soonest
+        (changed, soonest)
     }
 
     /// Gaps count afresh, as when a hidden session shows again.

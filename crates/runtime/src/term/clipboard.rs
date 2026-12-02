@@ -1,6 +1,7 @@
 //! Kitty clipboard packet parsing and framing. The host handles clipboard access.
 
 use base64_simd::STANDARD;
+use serde::{Deserialize, Serialize};
 
 /// The longest body kept: a 4096-byte chunk and its keys.
 pub const BODY: usize = 8192;
@@ -12,21 +13,21 @@ const CHUNK: usize = 4096;
 pub const LIST: &str = ".";
 
 /// Which clipboard a packet names, `loc`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Place {
     Clipboard,
     Primary,
 }
 
 /// A program's password and name, `pw` and `name`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Pass {
     pub word: String,
     pub name: String,
 }
 
 /// A read: its types, place, id and pass.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Read {
     pub place: Place,
     pub mimes: Vec<String>,
@@ -35,7 +36,7 @@ pub struct Read {
 }
 
 /// One OSC 5522 packet, as the tap reads it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Packet {
     Read(Read),
     Write {

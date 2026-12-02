@@ -58,7 +58,11 @@ impl Screen {
     }
 
     fn serial(&self, serial: u64) -> Option<&Placement> {
-        self.placements.iter().find(|kept| kept.serial == serial)
+        // Only insertion appends a new serial. Replacing and deleting preserve order.
+        self.placements
+            .binary_search_by_key(&serial, |kept| kept.serial)
+            .ok()
+            .map(|index| &self.placements[index])
     }
 }
 

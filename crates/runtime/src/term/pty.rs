@@ -27,6 +27,8 @@ use super::{
 };
 mod config;
 pub use config::{ConfigUpdate, RuntimeConfig};
+mod desktop;
+pub use desktop::{DesktopEvent, DesktopSink};
 mod listener;
 pub use listener::Listener;
 mod metadata;
@@ -124,6 +126,17 @@ pub fn spawn(
     config: RuntimeConfig,
     palette: TerminalPalette,
 ) -> anyhow::Result<(Pty, Events)> {
+    spawn_with_desktop(launch, (columns, lines), cell, config, palette, None)
+}
+
+pub fn spawn_with_desktop(
+    launch: &Launch,
+    (columns, lines): (usize, usize),
+    cell: (u16, u16),
+    config: RuntimeConfig,
+    palette: TerminalPalette,
+    desktop: Option<DesktopSink>,
+) -> anyhow::Result<(Pty, Events)> {
     // Windows reads the registry afresh, so a folder added since this process opened still reaches a session.
     #[cfg(windows)]
     let env = {
@@ -168,9 +181,12 @@ pub fn spawn(
         raw,
         pid,
         launch,
-        size,
-        config,
-        palette,
+        Services {
+            size,
+            config,
+            palette,
+            desktop,
+        },
         #[cfg(windows)]
         None,
     )?;
@@ -210,12 +226,22 @@ pub fn adopt(
         raw,
         pid,
         &launch,
-        fit(80, 24, (8, 16)),
-        config,
-        palette,
+        Services {
+            size: fit(80, 24, (8, 16)),
+            config,
+            palette,
+            desktop: None,
+        },
         Some(launcher),
     )?;
     Ok((pty, events, launch))
+}
+
+struct Services {
+    size: WindowSize,
+    config: RuntimeConfig,
+    palette: TerminalPalette,
+    desktop: Option<DesktopSink>,
 }
 
 /// Runs the grid and its event loop on a started pty.
@@ -223,9 +249,12 @@ fn run(
     raw: Raw,
     pid: u32,
     launch: &Launch,
-    size: WindowSize,
-    config: RuntimeConfig,
-    palette: TerminalPalette,
+    Services {
+        size,
+        config,
+        palette,
+        desktop,
+    }: Services,
     #[cfg(windows)] launcher: Option<std::os::windows::io::OwnedHandle>,
 ) -> anyhow::Result<(Pty, Events)> {
     #[cfg(unix)]
@@ -247,6 +276,7 @@ fn run(
         sender: sender.clone(),
         reply_size: reply_size.clone(),
         palette: palette.clone(),
+        desktop,
         worker: Arc::downgrade(&worker),
         pid,
     };
@@ -410,6 +440,14 @@ impl Pty {
     /// Sends bytes to the program, as typing does.
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         self.worker.write(bytes);
+    }
+
+    pub fn try_protocol_reply(&self, bytes: Vec<u8>, limit: usize) -> std::io::Result<()> {
+        self.worker
+            .while_running(|channel| channel.send_bounded_input(bytes.into(), limit))
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Terminal is stopping")
+            })?
     }
 
     /// Fits the grid and tells the program its new size; both get the same counts.

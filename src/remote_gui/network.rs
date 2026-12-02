@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -14,10 +15,16 @@ use anyhow::{Context as _, bail, ensure};
 use futures::channel::{mpsc as updates, oneshot};
 use loomterm_daemon::{
     Client,
-    protocol::{EventKind, GridSize, LaunchSpec, Reply, Request, TerminalState, TerminalStatus},
+    protocol::{
+        DesktopRequest, EventKind, GridSize, LaunchSpec, Reply, Request, TerminalState,
+        TerminalStatus,
+    },
     remote_surface::RemoteSurface,
-    surface::SurfaceHeader,
+    surface::{ImageRef, SurfaceHeader},
 };
+
+mod desktop;
+mod images;
 
 pub(super) enum Command {
     Input(Vec<u8>),
@@ -28,6 +35,8 @@ pub(super) enum Command {
     Select(String),
     New,
     Close,
+    DesktopReply { ticket: u64, bytes: String },
+    DesktopCommit(u64),
     Changed,
 }
 
@@ -74,10 +83,24 @@ pub(super) enum Update {
         header: SurfaceHeader,
         cells: Vec<Cell>,
     },
+    Images {
+        terminal: String,
+        pictures: BTreeMap<u64, Arc<gpui::RenderImage>>,
+    },
     Active(String),
     Tabs(Vec<TerminalStatus>),
     Title(String, String),
     Notice(String),
+    Desktop(DesktopRequest),
+    DesktopCommit {
+        terminal: String,
+        ticket: u64,
+        until: Instant,
+    },
+    DesktopCompleted {
+        terminal: String,
+        ticket: u64,
+    },
     Finished {
         terminal: String,
         state: TerminalState,
@@ -108,14 +131,51 @@ impl Updates {
 struct Publisher {
     wake: updates::Sender<()>,
     pending: Arc<Mutex<Vec<Update>>>,
+    selection: Option<(Selection, u64)>,
 }
+
+type Selection = Arc<Mutex<(u64, String)>>;
 
 impl Publisher {
     fn publish(&mut self, update: Update) {
+        let selection = self.selection.as_ref().map(|(state, generation)| {
+            let guard = state.lock().unwrap();
+            (*generation == guard.0, guard)
+        });
+        if selection.as_ref().is_some_and(|(current, _)| !current) {
+            return;
+        }
         let mut pending = self.pending.lock().unwrap();
-        pending.retain(|prior| std::mem::discriminant(prior) != std::mem::discriminant(&update));
+        if matches!(update, Update::Active(_)) {
+            pending.retain(|prior| {
+                !matches!(
+                    prior,
+                    Update::Surface { .. }
+                        | Update::Images { .. }
+                        | Update::Finished { .. }
+                        | Update::Title(..)
+                )
+            });
+        }
+        if !matches!(
+            update,
+            Update::Desktop(_) | Update::DesktopCommit { .. } | Update::DesktopCompleted { .. }
+        ) {
+            pending
+                .retain(|prior| std::mem::discriminant(prior) != std::mem::discriminant(&update));
+        }
         pending.push(update);
         let _ = self.wake.try_send(());
+    }
+
+    fn desktop_ready(&self) -> bool {
+        self.pending
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|update| matches!(update, Update::Desktop(_)))
+            .count()
+            < 32
     }
 }
 
@@ -130,6 +190,7 @@ impl Connection {
         let mut publisher = Publisher {
             wake,
             pending: pending.clone(),
+            selection: None,
         };
         let (finish, finished) = oneshot::channel();
         let connection = Self {
@@ -186,6 +247,8 @@ struct Session {
     client: Arc<Client>,
     token: String,
     renewal: Instant,
+    graphics: bool,
+    desktop: bool,
 }
 
 impl Session {
@@ -200,6 +263,14 @@ impl Session {
             "loomterm-daemon"
         });
         let instance = client.start(&daemon, Duration::from_secs(60))?.instance.id;
+        let reply = client.request(Request::Hello)?;
+        ensure!(
+            reply.instance.id == instance,
+            "Daemon restarted during GUI handshake"
+        );
+        let Reply::Hello { capabilities, .. } = reply.reply else {
+            bail!("unexpected Daemon handshake");
+        };
         let acquire = || -> anyhow::Result<Reply> {
             let response = client.request(Request::GuiAttach { token: None })?;
             ensure!(
@@ -229,6 +300,12 @@ impl Session {
             client,
             token,
             renewal,
+            graphics: capabilities
+                .iter()
+                .any(|capability| capability == "graphics.v1"),
+            desktop: capabilities
+                .iter()
+                .any(|capability| capability == "desktop.v1"),
         })
     }
 
@@ -241,6 +318,26 @@ impl Session {
         )?)?;
         ensure!(self.token == token, "Daemon changed the active GUI lease");
         self.renewal = renewal;
+        Ok(())
+    }
+
+    fn focus_graphics(&self, terminal: &str) -> anyhow::Result<()> {
+        if !self.graphics {
+            return Ok(());
+        }
+        ensure!(
+            matches!(
+                request(
+                    &self.client,
+                    Request::GraphicsFocus {
+                        lease: self.token.clone(),
+                        terminal: terminal.into(),
+                    },
+                )?,
+                Reply::Ok
+            ),
+            "unexpected Daemon graphics focus response"
+        );
         Ok(())
     }
 }
@@ -291,6 +388,7 @@ fn run(
             item
         }
     };
+    session.focus_graphics(&terminal.terminal)?;
     updates.publish(Update::Tabs(tabs));
     updates.publish(Update::Active(terminal.terminal.clone()));
     updates.publish(Update::Title(
@@ -301,6 +399,13 @@ fn run(
     let watcher = watch(
         session.client.clone(),
         selection.clone(),
+        connection.clone(),
+        updates.clone(),
+        session.desktop.then(|| session.token.clone()),
+    )?;
+    let (desktop, desktop_worker) = desktop::start(
+        session.client.clone(),
+        session.token.clone(),
         connection.clone(),
         updates.clone(),
     )?;
@@ -334,6 +439,7 @@ fn run(
                 };
                 match selected {
                     Ok(selected) => {
+                        session.focus_graphics(&selected.terminal)?;
                         terminal = selected;
                         {
                             let mut current = selection.lock().unwrap();
@@ -342,8 +448,8 @@ fn run(
                                 .checked_add(1)
                                 .context("view generation exhausted")?;
                             current.1.clone_from(&terminal.terminal);
+                            updates.publish(Update::Active(terminal.terminal.clone()));
                         }
-                        updates.publish(Update::Active(terminal.terminal.clone()));
                         updates.publish(Update::Title(
                             terminal.terminal.clone(),
                             terminal.title.clone(),
@@ -374,6 +480,18 @@ fn run(
                 Command::Close => Request::Close {
                     terminal: id.clone(),
                 },
+                Command::DesktopReply { ticket, bytes } => {
+                    if session.desktop {
+                        let _ = desktop.try_send((id.clone(), ticket, desktop::Job::Reply(bytes)));
+                    }
+                    continue;
+                }
+                Command::DesktopCommit(ticket) => {
+                    if session.desktop {
+                        let _ = desktop.try_send((id.clone(), ticket, desktop::Job::Commit));
+                    }
+                    continue;
+                }
                 Command::Paste { text, bracketed } => Request::Paste {
                     terminal: id.clone(),
                     lease: session.token.clone(),
@@ -416,8 +534,10 @@ fn run(
     })();
     connection.close();
     drop(commands);
+    drop(desktop);
     drop(session);
     let _ = watcher.join();
+    let _ = desktop_worker.join();
     result
 }
 
@@ -427,6 +547,7 @@ fn publish_surface(
     terminal: &str,
     active: impl Fn() -> bool,
     updates: &mut Publisher,
+    images: &images::Loader,
 ) -> anyhow::Result<()> {
     if surface.refresh_while(client, terminal, active)? {
         let header = surface
@@ -439,33 +560,61 @@ fn publish_surface(
             .to_vec();
         updates.publish(Update::Surface {
             terminal: terminal.into(),
-            header,
+            header: header.clone(),
             cells,
         });
+        images.load(
+            terminal,
+            header.revision,
+            header.images.iter().map(|placement| placement.image),
+            updates.clone(),
+        );
     }
     Ok(())
 }
 
 fn watch(
     client: Arc<Client>,
-    selection: Arc<Mutex<(u64, String)>>,
+    selection: Selection,
     connection: Connection,
     mut updates: Publisher,
+    desktop: Option<String>,
 ) -> std::io::Result<thread::JoinHandle<()>> {
     thread::Builder::new()
         .name("loomterm-remote-events".into())
         .spawn(move || {
             let result = (|| {
-                while !connection.is_closed() {
-                    let (generation, terminal) = selection.lock().unwrap().clone();
-                    let active =
-                        || !connection.is_closed() && selection.lock().unwrap().0 == generation;
-                    let result = present(&client, &terminal, active, &mut updates);
-                    if active() {
-                        result?;
+                let (images, image_worker) = images::Loader::start(client.clone())?;
+                let result = (|| {
+                    while !connection.is_closed() {
+                        let (generation, terminal) = selection.lock().unwrap().clone();
+                        let active =
+                            || !connection.is_closed() && selection.lock().unwrap().0 == generation;
+                        let mut visible = updates.clone();
+                        visible.selection = Some((selection.clone(), generation));
+                        images.load(
+                            &terminal,
+                            0,
+                            std::iter::empty::<ImageRef>(),
+                            visible.clone(),
+                        );
+                        let result = present(
+                            &client,
+                            &terminal,
+                            active,
+                            &mut visible,
+                            &images,
+                            desktop.as_deref(),
+                        );
+                        if active() {
+                            result?;
+                        }
                     }
-                }
-                Ok::<_, anyhow::Error>(())
+                    Ok::<_, anyhow::Error>(())
+                })();
+                drop(images);
+                let _ = image_worker.join();
+                result
             })();
             if let Err(error) = result
                 && !connection.is_closed()
@@ -483,6 +632,8 @@ fn present(
     terminal: &str,
     active: impl Fn() -> bool,
     updates: &mut Publisher,
+    images: &images::Loader,
+    desktop: Option<&str>,
 ) -> anyhow::Result<()> {
     let instance = terminal.split_once(':').context("invalid Terminal ID")?.0;
     let mut surface = RemoteSurface::default();
@@ -493,12 +644,16 @@ fn present(
     let mut completed = false;
     let mut inspect_at = None;
     let mut finished = None;
+    let mut desktop_pending = true;
     while active() {
+        if let Some(lease) = desktop.filter(|_| desktop_pending) {
+            desktop_pending = desktop::receive(client, lease, terminal, updates)?;
+        }
         if !completed
             && ((dirty && retry.is_none_or(|t| t <= Instant::now())) || finished.is_some())
         {
             dirty = false;
-            let result = publish_surface(&mut surface, client, terminal, &active, updates);
+            let result = publish_surface(&mut surface, client, terminal, &active, updates, images);
             if !active() {
                 break;
             }
@@ -549,6 +704,11 @@ fn present(
                     .as_millis()
                     .clamp(1, 750) as u32
             });
+        let wait_ms = if desktop.is_some() && desktop_pending {
+            wait_ms.min(25)
+        } else {
+            wait_ms
+        };
         let reply = client.request(Request::Events { after, wait_ms })?;
         ensure!(reply.instance.id == instance, "Loomterm Daemon restarted");
         let (events, next, resync) = match reply.reply {
@@ -565,6 +725,10 @@ fn present(
             _ => bail!("unexpected Daemon Events response"),
         };
         after = next;
+        desktop_pending |= resync
+            || events
+                .iter()
+                .any(|event| matches!(event.kind, EventKind::Desktop));
         dirty |= resync;
         let mut metadata = resync;
         if resync

@@ -12,7 +12,7 @@ pub(super) const LIMIT: usize = 64 * 1024 * 1024;
 pub(super) const LIMIT: usize = 256;
 
 /// What `item` holds of each type; `.` lists its types.
-pub(super) fn found(item: Option<&ClipboardItem>, mimes: &[String]) -> Vec<(String, Vec<u8>)> {
+pub(crate) fn found(item: Option<&ClipboardItem>, mimes: &[String]) -> Vec<(String, Vec<u8>)> {
     // Each kind answers once, so repeats cost nothing.
     let mut answered = Vec::new();
     let mut each = |mime: &String| {
@@ -51,8 +51,11 @@ mod serve;
 mod session;
 mod write;
 
-use mime::{data, holds, item, reads, types};
-pub(super) use session::{Asking, Session, Step};
+pub(crate) use mime::holds;
+use mime::{data, item, reads, types};
+pub(crate) use prompt::read_prompt;
+pub(crate) use serve::{busy, load, primary, store};
+pub(crate) use session::{Asking, Session, Step};
 pub(super) use write::{Fail, Write};
 
 #[cfg(test)]

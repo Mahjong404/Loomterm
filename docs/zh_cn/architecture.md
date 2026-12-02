@@ -132,7 +132,7 @@ Daemon 中的 Runtime 负责无 GUI 时的 PTY I/O、VT 解析、Shell/Agent 状
 
 当前进程内实现中，`TerminalView` 持有 Runtime 的 `Pty` 控制入口，并负责展示事件、桌面通知、动画和绘制。Runtime Worker 独占 Alacritty EventLoop、解析状态、历史维护调度和原始 PTY。单独持有 Grid、图像或事件接收端不会延长原始 PTY 的生命周期。
 
-无 GUI 的调用方可以通过独立的 `loomterm-runtime` 准备 Shell Integration、启动和控制 `Pty`，并读取 Grid、Metadata、逻辑图像与退出状态。图像像素、动画帧和 Placement 属于 Runtime 逻辑状态。Client 调度当前动画推进，并创建 GPUI RenderImage 和 GPU 缓存。系统剪贴板、桌面通知和用户许可由 Client 处理。
+无 GUI 的调用方可以通过独立的 `loomterm-runtime` 准备 Shell Integration、启动和控制 `Pty`，并读取 Grid、Metadata、逻辑图像与退出状态。图像像素、动画帧和 Placement 属于 Runtime 逻辑状态。远程路径由 Daemon 按活动视口的截止时间推进动画，重新附加时按经过时间恢复。Client 创建 GPUI RenderImage 和 GPU 缓存。系统剪贴板、桌面通知和用户许可由 Client 处理。
 
 Runtime 在 PTY 输出及历史访问空闲两秒后，分批维护活动和非活动 Grid 的 Scrollback。维护复用 EventLoop 的等待期限，只处理待维护行，并保留视口及其上方一屏。Grid 按需恢复历史行，滚动、搜索、选区及 Control CLI 沿用原有坐标和读取语义。维护与解析、Resize 和配置共用 Term 锁，Worker 在批次之间处理 PTY 事件和停止请求。两张 Grid 都无可维护行时，Worker 取消维护期限。
 
@@ -164,7 +164,9 @@ PTY bytes -> existing VT / graphics engine -> authoritative terminal state
 
 复用 ELYTerminal 渲染算法、字体与 CJK/Emoji 处理、光标、IME、Box Drawing、图形绘制和滚动交互。现有 Frame 含 GPUI 颜色类型、Alacritty 类型及客户端高亮，不能未经审计就作为稳定 Wire Format。跨进程模型应避免直接依赖 GPUI Entity、RenderImage 或运行时回调。
 
-Kitty 协议解析、Image Store 和 Placement 权威状态位于 Daemon；GPUI RenderImage/Texture 缓存位于 Client。图片版本、位置、删除及动画状态需要正确同步；隐藏或关闭 View 可以释放绘制资源，而不删除 Daemon 的合法终端状态。复用上游图片资源预算与回收行为并进行回归验证。不要为 Native Reader 强制采用 Kitty 传输。
+Kitty 协议解析、Image Store 和 Placement 的权威状态位于 Daemon。Surface 携带当前视口的位置和像素版本。Client 单独分页读取像素，校验实例、Terminal 和像素版本，再创建 GPUI RenderImage。切换或关闭视图时释放本地绘制资源，Daemon 保留终端状态。Native Reader 使用独立的数据边界。
+
+Daemon 通过有界队列向当前 GUI 租约交付桌面请求。剪贴板请求绑定 Terminal 和请求编号，切换视图、Terminal 退出或租约失效后撤销待处理请求。Client 负责实际 OS 剪贴板操作、许可和通知，进程内入口继续使用既有实现。
 
 ## 7. Daemon 生命周期
 

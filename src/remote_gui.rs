@@ -1,7 +1,8 @@
+mod desktop;
 mod interaction;
 mod network;
 
-use std::{ffi::OsString, ops::Range, path::PathBuf, rc::Rc};
+use std::{collections::BTreeMap, ffi::OsString, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use alacritty_terminal::{
     term::{TermMode, color::Colors},
@@ -27,6 +28,7 @@ use crate::{
     settings::Settings,
     term::{
         frame::{Frame, GridView, remote_frame, remote_grid, remote_look},
+        graphics::Pictures,
         ink::Ink,
         keys::{self, Action, Key, Kitty},
     },
@@ -86,6 +88,28 @@ pub fn open(root: PathBuf, cx: &mut App) -> anyhow::Result<()> {
         return Err(error).context("open Loomterm remote window");
     }
     cx.set_app_identity(app::APP_ID, "Loomterm");
+    cx.on_system_notification_response(|response, cx| {
+        let tag = response.tag;
+        for window in cx
+            .windows()
+            .into_iter()
+            .filter_map(|window| window.downcast::<RemoteTerminal>())
+        {
+            if window
+                .update(cx, |view, window, cx| {
+                    if view.notification_pressed(&tag, cx) {
+                        window.activate_window();
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false)
+            {
+                break;
+            }
+        }
+    });
     cx.on_app_quit(move |_| {
         quit.close();
         let completed = completed.take();
@@ -117,10 +141,13 @@ struct RemoteTerminal {
     active: Option<String>,
     tabs: Vec<TerminalStatus>,
     viewport: Option<(SurfaceHeader, Vec<alacritty_terminal::term::cell::Cell>)>,
+    pictures: Pictures,
+    pixels: BTreeMap<u64, Arc<gpui::RenderImage>>,
     geometry: Option<(Bounds<Pixels>, Size<Pixels>)>,
     pointer: interaction::Pointer,
     query: Option<Entity<TextInput>>,
     paste: Option<String>,
+    desktop: desktop::Desktop,
     focused: bool,
     _focus: [Subscription; 3],
     notice: Option<String>,
@@ -187,10 +214,13 @@ impl RemoteTerminal {
             active: None,
             tabs: Vec::new(),
             viewport: None,
+            pictures: Pictures::default(),
+            pixels: BTreeMap::new(),
             geometry: None,
             pointer: Default::default(),
             query: None,
             paste: None,
+            desktop: desktop::Desktop::default(),
             focused: true,
             connection,
             settings: crate::settings::SettingsStore::get(cx).clone(),
@@ -218,16 +248,34 @@ impl RemoteTerminal {
             Update::Active(id) => {
                 self.active = Some(id);
                 self.viewport = None;
+                self.pixels.clear();
                 self.frame = Rc::new(Frame::default());
                 self.pointer = Default::default();
                 self.finished = None;
                 self.marked = None;
                 self.paste = None;
+                self.desktop.clear_clipboard();
                 self.modes = TermMode::empty();
                 self.size = None;
                 self.blink = false;
             }
             Update::Tabs(tabs) => self.tabs = tabs,
+            Update::Images {
+                terminal,
+                mut pictures,
+            } => {
+                if self.active.as_deref() == Some(&terminal)
+                    && let Some((header, _)) = &self.viewport
+                {
+                    pictures.retain(|version, _| {
+                        header
+                            .images
+                            .iter()
+                            .any(|placement| placement.image.version == *version)
+                    });
+                    self.pixels = pictures;
+                }
+            }
             Update::Surface {
                 terminal,
                 header,
@@ -250,6 +298,12 @@ impl RemoteTerminal {
                 }
                 self.modes = TermMode::from_bits_truncate(header.modes);
                 self.blink = header.cursor.blinking;
+                self.pixels.retain(|version, _| {
+                    header
+                        .images
+                        .iter()
+                        .any(|placement| placement.image.version == *version)
+                });
                 self.viewport = Some((header, cells));
                 self.reproject();
             }
@@ -259,6 +313,15 @@ impl RemoteTerminal {
                 }
             }
             Update::Notice(notice) => self.notice = Some(notice),
+            Update::Desktop(event) => self.desktop_event(event, cx),
+            Update::DesktopCompleted { terminal, ticket } => {
+                self.desktop_completed(&terminal, ticket)
+            }
+            Update::DesktopCommit {
+                terminal,
+                ticket,
+                until,
+            } => self.desktop_commit(&terminal, ticket, until, cx),
             Update::Finished {
                 terminal,
                 state,
@@ -282,6 +345,7 @@ impl RemoteTerminal {
                 self.notice = None;
                 self.blink = false;
                 self.marked = None;
+                self.desktop.clear_clipboard();
             }
         }
         cx.notify();
@@ -294,8 +358,15 @@ impl RemoteTerminal {
         if self.finished.is_some() && !matches!(command, Command::Select(_) | Command::New) {
             return false;
         }
+        let dismiss_clipboard =
+            matches!(command, Command::Select(_) | Command::New | Command::Close);
         match self.connection.send(self.active.clone(), command) {
-            Ok(()) => true,
+            Ok(()) => {
+                if dismiss_clipboard {
+                    self.desktop.clear_clipboard();
+                }
+                true
+            }
             Err(message) => {
                 self.notice = Some(message.into());
                 cx.notify();
@@ -403,12 +474,18 @@ impl Render for RemoteTerminal {
             cursor,
             self.marked.clone(),
             look,
-            (Vec::new(), Vec::new()),
+            self.pictures.remote(
+                self.viewport
+                    .as_ref()
+                    .map_or(&[], |(header, _)| header.images.as_slice()),
+                &self.pixels,
+            ),
         );
         let bar = self.toolbar(cx);
         let grid = self.interactive_grid(grid, cx);
         root.child(bar)
             .child(grid)
+            .children(self.clipboard_prompt(cx))
             .children(self.notice.iter().map(|notice| {
                 div()
                     .absolute()

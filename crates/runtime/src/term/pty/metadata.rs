@@ -244,7 +244,14 @@ impl Metadata {
                 Some(metadata.restate(observed))
             }
             PtyEvent::Ask(ask, _owner) => {
-                if observed {
+                if let Some(listener) = listener.filter(|listener| listener.desktop.is_some()) {
+                    let title = if matches!(ask, Ask::Show(_)) {
+                        metadata().title.to_string()
+                    } else {
+                        String::new()
+                    };
+                    listener.desktop(super::DesktopEvent::Notice { ask, title });
+                } else if observed {
                     let title = if matches!(ask, Ask::Show(_)) {
                         metadata().title.clone()
                     } else {
@@ -265,6 +272,14 @@ impl Metadata {
                 #[cfg(test)]
                 send(PtyEvent::Reset);
                 Some(change)
+            }
+            PtyEvent::Clipboard(packet)
+                if listener.is_some_and(|listener| listener.desktop.is_some()) =>
+            {
+                listener
+                    .expect("desktop sink")
+                    .desktop(super::DesktopEvent::Clipboard(packet));
+                return;
             }
             event => {
                 send(event);
