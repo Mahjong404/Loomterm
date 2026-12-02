@@ -13,12 +13,11 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::{
-        CreateProcessW, GetExitCodeProcess, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
-        TerminateProcess, WaitForSingleObject,
+        CreateProcessW, GetExitCodeProcess, PROCESS_INFORMATION, STARTUPINFOW, WaitForSingleObject,
     },
 };
 
-pub(crate) struct DaemonProcess(pub(super) OwnedHandle);
+pub(crate) struct DaemonProcess(OwnedHandle);
 
 impl DaemonProcess {
     pub(super) fn spawn<'a>(
@@ -66,23 +65,8 @@ impl DaemonProcess {
     }
 
     pub(crate) fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
-        self.wait_for_exit(0)
-    }
-
-    pub(super) fn terminate(&self) -> io::Result<()> {
-        // SAFETY: this is the owned handle of the child we just created.
-        if unsafe { TerminateProcess(self.0.as_raw_handle(), 1) } == 0 {
-            let error = io::Error::last_os_error();
-            if self.try_wait()?.is_none() {
-                return Err(error);
-            }
-        }
-        self.wait_for_exit(INFINITE).map(|_| ())
-    }
-
-    fn wait_for_exit(&self, milliseconds: u32) -> io::Result<Option<ExitStatus>> {
         // SAFETY: the process handle remains live while waiting and querying its exit code.
-        match unsafe { WaitForSingleObject(self.0.as_raw_handle(), milliseconds) } {
+        match unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) } {
             WAIT_TIMEOUT => Ok(None),
             WAIT_OBJECT_0 => {
                 let mut code = 0;

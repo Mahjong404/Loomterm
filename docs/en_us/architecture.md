@@ -121,7 +121,7 @@ Frame mixes GPUI color types, Alacritty types, and local highlights. The wire re
 
 ## 7. Daemon lifecycle
 
-Use an independently controllable OS-level per-user process. On-demand startup is the default, with optional login startup. Serialize simultaneous starts and validate instance identity, readiness, and reconnect.
+The Daemon is a per-user background process with its own start and stop lifecycle. The Client finds and verifies the same-user product instance and starts it on demand when needed. Normal and portable use require only launching Loomterm, with no administrator privileges, system service, login entry, or prestarted Daemon. Any future optional login startup uses the same connection contract.
 
 | Condition | Behavior |
 | --- | --- |
@@ -137,9 +137,13 @@ Use an independently controllable OS-level per-user process. On-demand startup i
 
 The lifecycle implementation runs in `loomterm-daemon`. On-demand startup verifies the instance through its live same-user endpoint. A new run generates a new instance ID. The Registry owns each Terminal Runtime and reclaims it on Worker completion. Explicit stop rejects new Terminals and waits for resource reclamation. If a request times out, the Daemon retains the Runtimes that are still shutting down.
 
-Windows uses a local named pipe restricted to the current user SID. The first pipe instance provides exclusive binding. A caller reuses a ready instance or starts it using an OS-permitted breakaway or ordinary background creation. Status reports `independent`, `host_managed`, `host_managed_kill_on_close`, or `unknown` from the serving process's Job queries. Kill-on-close describes the observed immediate Job. An outer Job can still terminate the Daemon and its work terminals. The Daemon owns its Runtimes and continues serving after the Client exits. Callers can use `start --require-independent` to require verified absence of Job membership. Unix uses a lock and domain socket in a private directory, checks the peer UID, and starts the background process in its own session.
+Windows uses a local named pipe restricted to the current user SID. The first pipe instance provides exclusive binding. Startup prefers OS-permitted breakaway and falls back to ordinary background creation when needed. Job membership is a platform implementation detail. An external Job or host can terminate the Daemon and its work Terminals. The Client uses instance identity to detect that change. Unix uses a lock and domain socket in a private directory, checks the peer UID, and starts the background process in its own session.
 
-The existing GUI still runs its Runtime in-process. The remote Client work will implement GUI Detach. Login startup follows in OS integration.
+The remote GUI detaches on normal exit. Explicit Daemon stop reclaims work resources in order. Recovery has three layers.
+
+- **Connection recovery** reattaches to a live Daemon and Terminal with their original process, grid, history, and Runtime state.
+- **Work environment recovery** uses persisted Workspace, Tab, Pane, split, group, launch configuration, and working directory data to restore the layout and launch entry points in a new Daemon. Stage 2F provides the foundation.
+- **Task recovery** is follow-up work for native Agent resume, recoverable sessions, context, and progress, along with Terminal History recovery. Restoring content and history cannot restore the prior OS process. Tasks with side effects require a user action or an explicitly authorized recovery flow.
 
 ## 8. Client, windows, and input
 

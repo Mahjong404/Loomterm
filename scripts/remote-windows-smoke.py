@@ -134,7 +134,7 @@ def smoke(bins, host, root):
             ready = rpc("start")
             assert ready["phase"] == "ready"
             production = psutil.Process(ready["instance"]["pid"])
-            print(f'Production Daemon {production.pid}: {ready["instance"]["lifecycle"]}', flush=True)
+            print(f"Production Daemon {production.pid}", flush=True)
         else:
             server = sp.Popen([host, "--exact", "server::supervised_tests::supervised_daemon_child", "--nocapture"], **options)
             ready = wait(lambda: rpc("status", optional=True))

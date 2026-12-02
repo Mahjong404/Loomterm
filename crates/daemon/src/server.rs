@@ -553,7 +553,6 @@ fn identity() -> anyhow::Result<Instance> {
     Ok(Instance {
         id: random_token()?,
         pid: std::process::id(),
-        lifecycle: crate::platform::lifecycle(false)?,
     })
 }
 

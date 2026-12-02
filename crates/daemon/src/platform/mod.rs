@@ -8,9 +8,9 @@ mod unix;
 mod windows;
 
 #[cfg(unix)]
-pub(crate) use unix::{Connection, Endpoint, Server, WakeHandle, lifecycle, spawn_detached};
+pub(crate) use unix::{Connection, Endpoint, Server, WakeHandle, spawn_daemon};
 #[cfg(windows)]
-pub(crate) use windows::{Connection, Endpoint, Server, WakeHandle, lifecycle, spawn_detached};
+pub(crate) use windows::{Connection, Endpoint, Server, WakeHandle, spawn_daemon};
 
 pub(crate) enum Accept {
     Connection(Connection),

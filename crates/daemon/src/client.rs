@@ -12,7 +12,7 @@ use anyhow::{Context, bail, ensure};
 use crate::{
     REQUEST_TIME, STOP_TIME,
     platform::{self, Endpoint},
-    protocol::{self, Answer, Call, Lifecycle, Outcome, Phase, Reply, Request, Response},
+    protocol::{self, Answer, Call, Outcome, Phase, Reply, Request, Response},
 };
 
 pub struct Client {
@@ -54,19 +54,6 @@ impl Client {
     }
 
     pub fn start(&self, executable: &Path, idle: Duration) -> anyhow::Result<Response> {
-        self.start_with_policy(executable, idle, false)
-    }
-
-    pub fn start_independent(&self, executable: &Path, idle: Duration) -> anyhow::Result<Response> {
-        self.start_with_policy(executable, idle, true)
-    }
-
-    fn start_with_policy(
-        &self,
-        executable: &Path,
-        idle: Duration,
-        require_independent: bool,
-    ) -> anyhow::Result<Response> {
         let deadline = Instant::now() + Duration::from_secs(12);
         let mut child = None;
         loop {
@@ -75,15 +62,7 @@ impl Client {
                     Reply::Status {
                         phase: Phase::Ready,
                         ..
-                    } => {
-                        ensure!(
-                            !require_independent
-                                || response.instance.lifecycle == Lifecycle::Independent,
-                            "running Daemon reports lifecycle {:?}; an independent instance was required",
-                            response.instance.lifecycle
-                        );
-                        return Ok(response);
-                    }
+                    } => return Ok(response),
                     Reply::Status {
                         phase: Phase::Stopping,
                         ..
@@ -102,17 +81,8 @@ impl Client {
                             .stdin(Stdio::null())
                             .stdout(Stdio::null())
                             .stderr(Stdio::null());
-                        if require_independent {
-                            command.arg("--require-independent");
-                        }
                         child = Some(
-                            platform::spawn_detached(&mut command, require_independent).context(
-                                if require_independent {
-                                    "start independent Daemon process"
-                                } else {
-                                    "start Daemon process"
-                                },
-                            )?,
+                            platform::spawn_daemon(&mut command).context("start Daemon process")?,
                         );
                     }
                 }
