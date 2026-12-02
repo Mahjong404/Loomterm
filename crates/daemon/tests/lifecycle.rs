@@ -125,13 +125,13 @@ fn hold_shell() -> [&'static str; 3] {
 }
 
 #[cfg(windows)]
-fn hold_shell() -> [&'static str; 5] {
+fn hold_shell() -> [std::ffi::OsString; 5] {
     [
-        "powershell.exe",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        r#"$value='daemon-retained'; [Console]::WriteLine('PROBE_READY'); $end=[DateTime]::UtcNow.AddSeconds(45); while (!(Test-Path -LiteralPath 'release') -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 100 }; [Console]::WriteLine($value+':'+(Get-Item -LiteralPath '.').Name); exit 37"#,
+        std::env::var_os("LOOMTERM_TEST_POWERSHELL").unwrap_or_else(|| "powershell.exe".into()),
+        "-NoProfile".into(),
+        "-NonInteractive".into(),
+        "-Command".into(),
+        r#"$value='daemon-retained'; [Console]::WriteLine('PROBE_READY'); $end=[DateTime]::UtcNow.AddSeconds(45); while (!(Test-Path -LiteralPath 'release') -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 100 }; [Console]::WriteLine($value+':'+(Get-Item -LiteralPath '.').Name); exit 37"#.into(),
     ]
 }
 
