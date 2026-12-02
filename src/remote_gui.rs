@@ -10,6 +10,7 @@ use alacritty_terminal::{
 };
 use anyhow::{Context as _, ensure};
 use ely_gpui_component::forms::TextInput;
+use ely_gpui_component::primitives::FocusScope;
 use gpui::{
     App, AppContext, Bounds, Context, EntityInputHandler, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, ParentElement, Pixels, Point,
@@ -134,6 +135,7 @@ struct RemoteTerminal {
     connection: Connection,
     settings: Settings,
     theme: themes::TerminalTheme,
+    focus_scope: FocusHandle,
     focus: FocusHandle,
     frame: Rc<Frame>,
     ink: Ink,
@@ -206,6 +208,7 @@ impl RemoteTerminal {
         let refocus =
             |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| view.refocus(window, cx);
         Self {
+            focus_scope: cx.focus_handle(),
             _focus: [
                 cx.observe_window_activation(window, refocus),
                 cx.on_focus(&focus, window, refocus),
@@ -470,7 +473,12 @@ impl Render for RemoteTerminal {
             }));
         let look = match remote_look(&self.settings, self.settings.font_size, &self.ink, window) {
             Ok(look) => look,
-            Err(error) => return root.child(format!("{error:#}")),
+            Err(error) => {
+                return FocusScope::new(&self.focus_scope)
+                    .root()
+                    .size_full()
+                    .child(root.child(format!("{error:#}")));
+            }
         };
         let grid = remote_grid(
             cx.entity(),
@@ -487,8 +495,10 @@ impl Render for RemoteTerminal {
         );
         let bar = self.toolbar(cx);
         let grid = self.interactive_grid(grid, cx);
-        root.child(bar)
-            .child(grid)
+        FocusScope::new(&self.focus_scope)
+            .root()
+            .size_full()
+            .child(root.child(bar).child(grid))
             .children(self.clipboard_prompt(cx))
             .children(self.notice.iter().map(|notice| {
                 div()
