@@ -1,6 +1,7 @@
 mod desktop;
 mod interaction;
 mod network;
+mod workspace;
 
 use std::{collections::BTreeMap, ffi::OsString, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
@@ -37,6 +38,7 @@ use crate::{
 };
 
 use network::{Command, Connection, Update, Updates};
+pub use workspace::open_workspace;
 
 pub fn state_dir(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<PathBuf> {
     let Some(flag) = args.next() else {
@@ -87,7 +89,7 @@ pub fn open(root: PathBuf, cx: &mut App) -> anyhow::Result<()> {
     };
     let window = cx.open_window(options, |window, cx| {
         window.set_app_id(app::APP_ID);
-        cx.new(|cx| RemoteTerminal::new(connection, updates, theme, window, cx))
+        cx.new(|cx| RemoteTerminal::new(connection, Some(updates), theme, window, cx))
     });
     if let Err(error) = window {
         quit.close();
@@ -168,33 +170,41 @@ struct RemoteTerminal {
     scroll: f32,
     shown: bool,
     blink: bool,
-    _updates: Task<()>,
+    standalone: bool,
+    visible: bool,
+    viewport_group: Arc<[String]>,
+    _updates: Option<Task<()>>,
     _blink: Task<()>,
 }
 
 impl RemoteTerminal {
     fn new(
         connection: Connection,
-        mut updates: Updates,
+        updates: Option<Updates>,
         theme: themes::TerminalTheme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
-        focus.focus(window, cx);
-        let updates = cx.spawn_in(window, async move |view, cx| {
-            while let Some(updates) = updates.next().await {
-                if view
-                    .update_in(cx, |view, window, cx| {
-                        for update in updates {
-                            view.update_surface(update, window, cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
+        let standalone = updates.is_some();
+        if standalone {
+            focus.focus(window, cx);
+        }
+        let updates = updates.map(|mut updates| {
+            cx.spawn_in(window, async move |view, cx| {
+                while let Some(updates) = updates.next().await {
+                    if view
+                        .update_in(cx, |view, window, cx| {
+                            for update in updates {
+                                view.update_surface(update, window, cx);
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
-            }
+            })
         });
         let blink = cx.spawn(async |view, cx| {
             loop {
@@ -233,7 +243,7 @@ impl RemoteTerminal {
             held_keys: BTreeMap::new(),
             paste: None,
             desktop: desktop::Desktop::default(),
-            focused: true,
+            focused: standalone,
             connection,
             settings: crate::settings::SettingsStore::get(cx).clone(),
             focus,
@@ -250,6 +260,9 @@ impl RemoteTerminal {
             scroll: 0.,
             shown: true,
             blink: false,
+            standalone,
+            visible: standalone,
+            viewport_group: Arc::from([]),
             _updates: updates,
             _blink: blink,
         }
@@ -285,11 +298,13 @@ impl RemoteTerminal {
                 self.blink = false;
             }
             Update::Tabs(tabs) => self.tabs = tabs,
+            Update::Workspace(_) | Update::Terminal(_) => return,
             Update::Images {
                 terminal,
                 mut pictures,
             } => {
-                if self.active.as_deref() == Some(&terminal)
+                if self.visible
+                    && self.active.as_deref() == Some(&terminal)
                     && let Some((header, _)) = &self.viewport
                 {
                     pictures.retain(|version, _| {
@@ -306,7 +321,7 @@ impl RemoteTerminal {
                 header,
                 cells,
             } => {
-                if self.active.as_deref() != Some(&terminal) {
+                if !self.visible || self.active.as_deref() != Some(&terminal) {
                     return;
                 }
                 if self.viewport.as_ref().is_some_and(|(old, prior)| {
@@ -378,6 +393,20 @@ impl RemoteTerminal {
             }
         }
         cx.notify();
+    }
+
+    fn set_visible(&mut self, visible: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.visible && !visible {
+            self.viewport = None;
+            self.frame = Rc::new(Frame::default());
+            crate::term::drop_pictures(self.pictures.release(), window);
+            self.pixels.clear();
+            self.pointer = Default::default();
+            self.blink = false;
+            self.size = None;
+            cx.notify();
+        }
+        self.visible = visible;
     }
 
     fn send(&mut self, command: Command, cx: &mut Context<Self>) -> bool {
@@ -467,7 +496,9 @@ impl KeyIdentity {
 
 impl Drop for RemoteTerminal {
     fn drop(&mut self) {
-        self.connection.close();
+        if self.standalone {
+            self.connection.close();
+        }
     }
 }
 
@@ -490,9 +521,11 @@ impl Render for RemoteTerminal {
         } else {
             &self.title
         };
-        match &self.finished {
-            Some(status) => window.set_window_title(&format!("{title} ({status})")),
-            None => window.set_window_title(title),
+        if self.standalone {
+            match &self.finished {
+                Some(status) => window.set_window_title(&format!("{title} ({status})")),
+                None => window.set_window_title(title),
+            }
         }
         let root = div()
             .id("remote-terminal")

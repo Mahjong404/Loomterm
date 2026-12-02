@@ -457,10 +457,10 @@ impl Render for Workspace {
                 cx.listener(|this, _: &PreviousSession, window, cx| this.step(false, window, cx)),
             )
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
-                this.split(gpui::Axis::Horizontal, window, cx)
+                this.split(sessions::Axis::Horizontal, window, cx)
             }))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
-                this.split(gpui::Axis::Vertical, window, cx)
+                this.split(sessions::Axis::Vertical, window, cx)
             }))
             .on_action(
                 cx.listener(|this, _: &NextPane, window, cx| this.step_pane(true, window, cx)),

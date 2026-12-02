@@ -49,10 +49,12 @@ def owned_window(pid, title):
 def smoke(bins, host, root):
     state = root / "state"
     measure = "--measure" in sys.argv[3:]
+    multipane = "--multipane" in sys.argv[3:]
+    entry = "--workspace" if "--workspace" in sys.argv[3:] else "--remote"
     env = dict(os.environ, LOOMTERM_ROOT=str(root / "product"), RUST_BACKTRACE="1")
     if host is not None:
         env["LOOMTERM_TEST_SUPERVISED_DAEMON_ROOT"] = str(root)
-    if measure:
+    if measure or multipane:
         env["RUST_LOG"] = "info,elyterminal::term::paint=trace"
     options = dict(cwd=root, env=env, creationflags=sp.CREATE_NO_WINDOW)
     daemon = bins / "loomterm-daemon.exe"
@@ -75,7 +77,7 @@ def smoke(bins, host, root):
         start = time.perf_counter()
         log = root / f"gui-{len(windows)}.log"
         with log.open("wb") as output:
-            p = sp.Popen([bins / "loomterm.exe", "--remote", "--state-dir", state],
+            p = sp.Popen([bins / "loomterm.exe", entry, "--state-dir", state],
                          stdout=output, stderr=sp.STDOUT, **options)
         windows.append(p)
         def visible():
@@ -90,6 +92,22 @@ def smoke(bins, host, root):
         if not user.PostMessageW(hwnd, 0x0010, 0, 0):
             raise c.WinError(c.get_last_error())
         assert p.wait(timeout=20) == 0
+
+    def add_panes(shell):
+        for number in range(1, 6):
+            snapshot = rpc("rpc", "workspace", '{"offset":0}')
+            page = snapshot["page"]
+            # Alternate axes to keep each pane above the renderer's minimum size.
+            at = page["panes"][(number - 1) // 2]["id"]
+            edit = {"instance": snapshot["instance"]["id"], "revision": page["revision"],
+                    "edit": {"operation": "split", "tab": page["tab"]["id"], "pane": at,
+                             "axis": "horizontal" if number % 2 else "vertical",
+                             "launch": {"cwd": str(root), "program": [
+                                 str(shell), "/d", "/q", "/k", f"title {title} & prompt $G"]}}}
+            rpc("rpc", "workspace_edit", json.dumps(edit))
+        page = rpc("rpc", "workspace", '{"offset":0}')["page"]
+        assert len(page["panes"]) == 6
+        return [pane["terminal"] for pane in page["panes"]]
 
     def profile(label, hwnd, log, processes):
         # Only message the owned test window; keyboard focus may belong to another application.
@@ -144,7 +162,34 @@ def smoke(bins, host, root):
         terminal = status["terminal"]
         secret = secrets.token_hex(12)
         rpc("send", terminal, f"set LOOMTERM_SMOKE_SECRET={secret}\r")
+        panes = add_panes(shell) if multipane else []
         p, hwnd = attach()
+        if multipane:
+            gui_log = root / "gui-0.log"
+            def visible_geometries():
+                import re
+                return len(set(re.findall(rb"paint Bounds \{ origin: Point \{[^}]+", gui_log.read_bytes()))) >= 6
+            wait(visible_geometries)
+            markers = []
+            for pane in panes:
+                marker = secrets.token_hex(3)
+                rpc("send", pane, f"cls & echo {marker}\r")
+                markers.append(marker.encode())
+            def all_views_painted():
+                log = gui_log.read_bytes()
+                lines = (line for line in log.splitlines() if b'row ' in line)
+                painted = b"\n".join(lines)
+                return all(marker in painted for marker in markers)
+            try:
+                wait(all_views_painted)
+            except TimeoutError as error:
+                log = gui_log.read_bytes()
+                missing = [marker for marker in markers if marker not in log]
+                page = rpc("rpc", "workspace", '{"offset":0}')["page"]
+                visible = [rpc("inspect", pane["terminal"])["status"]["screen"] for pane in page["panes"]]
+                raise RuntimeError(f"Missing render markers {missing!r}, terminal screens {visible!r}, "
+                                   f"last GUI trace {log[-2500:]!r}") from error
+            print("Six visible panes rendered in the same production Workspace.", flush=True)
         if measure:
             profile("Remote", hwnd, root / "gui-0.log", [production or server, p])
         normal_close(p, hwnd)

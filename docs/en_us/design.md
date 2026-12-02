@@ -77,7 +77,17 @@ Remote text updates, controls, and pixel pages run independently. Looping animat
 
 ## Stage 2F shared layout and persistence
 
-Stage 2F begins after 2E lands. Map the existing split tree and Tab, Group, and Pane operations, then integrate shared layout state into the Daemon. Persistent layout IDs are separate from Terminal IDs scoped to the current Daemon instance. Layout edits and GUI reconnect reuse existing Terminals while that instance lives. After restart, persisted layout and launch information restore the workspace, and Terminals receive IDs under the new instance. Migration of the existing `sessions.json` and handling of invalid launch settings need dedicated validation. The Daemon writes shared layout and the Client saves its own UI settings.
+Stage 2E has landed. The 2F candidate adds Daemon-owned layout, group, and split RPCs backed by the shared split tree. Persistent layout IDs are separate from Terminal IDs scoped to the current Daemon instance. Windows x64 coverage verifies preservation of a damaged file, layout retention across restart, and rejection of workspace edits from a retired instance. The native workspace candidate opens with `--workspace` and reuses the Terminal renderer, Files, Git, and Settings components. The default entry point, interaction parity with the existing workspace, system Handoff, and integration performance still require acceptance.
+
+## Stage 2 closeout and preparation
+
+After 2F and 2G merge, complete the following in order before starting Stage 3.
+
+1. Integrate ELYTerminal v0.2.8 in a dedicated PR. Use release commit `e088a7b8d52a07018373a7f3eecfb7f0f949b718`, adapt upstream changes to the corresponding Client, Daemon, and Runtime layers, and assess dependency upgrades separately. [Upstream release](https://github.com/ELY-Open-Source/ELYTerminal/releases/tag/v0.2.8)
+2. Consolidate the bilingual engineering documentation and upstream references. Verify source references, decisions, links, and versions.
+3. Use a separate session and the local `docs/clear.md` procedure for project cleanup. Preserve active branches, evidence, baselines, and user data.
+4. Assign independent reviewers to audit Stage 2 code and architecture, including lifecycle, concurrency, persistence, desktop services, algorithms, resource use, and compatibility.
+5. After the preceding four tasks, plan future stages with the user in a dedicated session and design the upstream compatibility and version update strategy.
 
 ## Open implementation decisions
 

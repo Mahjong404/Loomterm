@@ -17,6 +17,7 @@ mod links;
 #[cfg(target_os = "macos")]
 pub mod mac;
 mod paint;
+pub(crate) use paint::drop_pictures;
 mod pointer;
 mod prompts;
 pub(crate) mod reports;

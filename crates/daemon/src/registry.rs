@@ -142,6 +142,18 @@ impl Registry {
         Ok(())
     }
 
+    pub(crate) fn visible_surfaces(&mut self, terminals: Vec<String>) -> anyhow::Result<()> {
+        ensure!(
+            terminals.len() <= crate::workspace::MAX_PANES,
+            "Too many visible Terminals"
+        );
+        for terminal in &terminals {
+            self.terminal_id(terminal)?;
+        }
+        self.surfaces.set_visible(terminals);
+        Ok(())
+    }
+
     pub(crate) fn surface(
         &mut self,
         id: &str,
@@ -246,13 +258,17 @@ impl Registry {
         Ok(status)
     }
 
-    pub(crate) fn inspect(&self, id: &str) -> anyhow::Result<TerminalStatus> {
+    pub(crate) fn inspect(&self, id: &str, screen: bool) -> anyhow::Result<TerminalStatus> {
         let id = self.terminal_id(id)?;
         if let Some((_, status)) = self.recent.iter().find(|entry| entry.0 == id) {
-            return Ok(status.clone());
+            let mut status = status.clone();
+            if !screen {
+                status.screen = None;
+            }
+            return Ok(status);
         }
         let terminal = self.terminals.get(&id).context("Unknown Terminal ID")?;
-        Ok(self.status(id, &terminal.pty, terminal.state(), true))
+        Ok(self.status(id, &terminal.pty, terminal.state(), screen))
     }
 
     fn desktop_terminal(&self, id: &str) -> Option<&Terminal> {
@@ -263,6 +279,18 @@ impl Registry {
 
     pub(crate) fn desktop_active(&self, id: &str) -> bool {
         self.desktop_terminal(id).is_some()
+    }
+
+    pub(crate) fn owns_runtime(&self, id: &str) -> bool {
+        self.terminal_id(id)
+            .is_ok_and(|number| self.terminals.contains_key(&number))
+    }
+
+    pub(crate) fn local_folder(&self, id: &str) -> Option<PathBuf> {
+        let terminal = self.terminals.get(&self.terminal_id(id).ok()?)?;
+        terminal.pty.with_metadata(|metadata| {
+            (metadata.folder_reports > 0).then(|| metadata.effective_folder().0.to_owned())
+        })
     }
 
     pub(crate) fn desktop_reply(&self, id: &str, bytes: Vec<u8>) -> anyhow::Result<()> {
@@ -280,7 +308,7 @@ impl Registry {
             terminal.stop();
             first
         });
-        self.inspect(id).map(|status| (status, first))
+        self.inspect(id, true).map(|status| (status, first))
     }
 
     pub(crate) fn stop_all(&mut self) {
@@ -333,6 +361,7 @@ impl Registry {
     pub(crate) fn finish_completed(
         &mut self,
         mut exited: impl FnMut(TerminalStatus),
+        mut expired: impl FnMut(String),
     ) -> Option<String> {
         let mut failure = None;
         while let Ok(id) = self.completed.try_recv() {
@@ -358,8 +387,10 @@ impl Registry {
             if let Ok(surface) = final_surface {
                 let _ = self.surfaces.publish(&status.terminal, None, surface);
             }
-            if self.recent.len() == RECENT_EXITS {
-                self.recent.pop_front();
+            if self.recent.len() == RECENT_EXITS
+                && let Some((_, status)) = self.recent.pop_front()
+            {
+                expired(status.terminal);
             }
             exited(status.clone());
             self.recent.push_back((id, status));

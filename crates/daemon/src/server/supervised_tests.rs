@@ -95,7 +95,7 @@ fn supervised_daemon_child() {
         return;
     };
     let endpoint = Endpoint::new(&root.join("state")).unwrap();
-    run(&endpoint, root.join("shell-integration"), IDLE).unwrap();
+    run(&endpoint, &root, IDLE).unwrap();
 }
 
 #[test]

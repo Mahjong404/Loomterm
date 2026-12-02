@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use ely_gpui_component::{layout::SplitPane, theme::ActiveTheme};
 use gpui::{
-    AnyElement, App, AppContext, Axis, Context, EntityId, Focusable, IntoElement, ParentElement,
+    AnyElement, App, AppContext, Context, EntityId, Focusable, IntoElement, ParentElement,
     SharedString, Styled, WeakEntity, Window, div, prelude::FluentBuilder,
 };
 
 use super::Workspace;
 use crate::{
     files::Remote,
-    sessions::{Layout, Pane, Program, Session, Toward},
+    sessions::{Axis, Layout, Pane, Program, Session, Toward},
     term::{Events, Launch, Pty, TerminalView, shell::Start},
 };
 
@@ -105,7 +105,7 @@ impl Workspace {
         // Its textures leave the window's atlas with it.
         gone.terminal
             .update(cx, |view, _| view.set_front(false, window));
-        let first = session.layout.order()[0];
+        let first = session.layout.first();
         let had_keys = pane == session.focused;
         session.focused = match pane.cmp(&session.focused) {
             std::cmp::Ordering::Less => session.focused - 1,
@@ -285,11 +285,15 @@ pub(super) fn draw(
                 .into_any_element()
         }
         Layout::Split(axis, share, first, second) => {
-            let key = (first.order()[0], second.order()[0]);
+            let key = (first.first(), second.first());
             let name = format!("split-{}-{}", key.0.as_u64(), key.1.as_u64());
             let least = cx.theme().pane_min().to_pixels(window.rem_size());
             let (weak, id) = (this.clone(), session.id);
-            SplitPane::new(SharedString::from(name), *axis, least)
+            let axis = match axis {
+                Axis::Horizontal => gpui::Axis::Horizontal,
+                Axis::Vertical => gpui::Axis::Vertical,
+            };
+            SplitPane::new(SharedString::from(name), axis, least)
                 .edges()
                 .sizes(&[*share, 1.0 - share])
                 .on_resize(move |shares, _, cx| {

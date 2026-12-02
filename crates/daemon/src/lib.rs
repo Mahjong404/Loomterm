@@ -1,11 +1,13 @@
 mod client;
 mod events;
+pub mod layout;
 mod platform;
 pub mod protocol;
 mod registry;
 pub mod remote_surface;
 mod server;
 pub mod surface;
+pub mod workspace;
 
 pub use client::{Client, default_root};
 
@@ -17,5 +19,5 @@ const STOP_TIME: Duration = Duration::from_secs(10);
 #[doc(hidden)]
 pub fn serve(root: &std::path::Path, idle: Duration) -> anyhow::Result<()> {
     let endpoint = platform::Endpoint::new(root)?;
-    server::run(&endpoint, root.join("shell-integration"), idle)
+    server::run(&endpoint, root, idle)
 }

@@ -109,7 +109,9 @@ flowchart LR
   V --> F[Surface / presentation cache]
 ```
 
-Tab、Group、Pane 和 Terminal 使用独立于 GPUI EntityId 和 OS PID 的业务标识；Daemon 在一个运行周期内维护唯一性及引用一致性。Client 的 GPUI EntityId 仅用于本地呈现。具体 ID 编码、分配和持久化规则待设计。第一阶段不需要多客户端共享同一 Terminal 的复杂模型，也不要求独立于 Pane 的任意后台 Terminal 池产品能力；Pane 与 Terminal 解耦不代表所有 Pane 关闭都必须保留 Terminal。
+Daemon 持久化 Tab、Group 和 Pane 的递增业务 ID，按运行实例分配 Terminal ID。Workspace 编辑和分页续读需要匹配当前实例与布局修订号。GPUI EntityId 仅用于 Client 呈现。
+
+Daemon 管理布局文件的版本、校验和原子替换。Client 保存自己的界面设置。已有 `sessions.json` 可导入为待打开布局，保留启动程序、参数与本机工作目录。Daemon 另行合并 Shell 报告的本机目录变化。重启后，用户可明确打开对应 Pane，获得新 Terminal 身份。损坏的布局文件保留原样，Workspace 请求返回读取错误，基本 Terminal 控制仍可使用。
 
 ## 5. Client 与 Daemon 的职责及所有权
 

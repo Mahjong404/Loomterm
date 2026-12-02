@@ -23,6 +23,7 @@ pub const CAPABILITIES: &[&str] = &[
     "gui.v1",
     "graphics.v1",
     "desktop.v1",
+    "workspace.v1",
 ];
 const METHODS: &[&str] = &[
     "hello",
@@ -31,6 +32,7 @@ const METHODS: &[&str] = &[
     "create",
     "list",
     "inspect",
+    "terminal_metadata",
     "close",
     "input",
     "paste",
@@ -50,6 +52,9 @@ const METHODS: &[&str] = &[
     "search",
     "gui_attach",
     "gui_detach",
+    "workspace",
+    "workspace_edit",
+    "visible_surfaces",
 ];
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -66,6 +71,9 @@ pub enum Request {
         limit: usize,
     },
     Inspect {
+        terminal: String,
+    },
+    TerminalMetadata {
         terminal: String,
     },
     Close {
@@ -124,7 +132,7 @@ pub enum Request {
     },
     GraphicsFocus {
         lease: String,
-        terminal: String,
+        terminal: Option<String>,
     },
     DesktopEvent {
         lease: String,
@@ -164,6 +172,22 @@ pub enum Request {
     },
     GuiDetach {
         token: String,
+    },
+    Workspace {
+        offset: usize,
+        revision: Option<u64>,
+        instance: Option<String>,
+    },
+    WorkspaceEdit {
+        revision: u64,
+        instance: String,
+        edit: Box<crate::workspace::Edit>,
+        config: Option<Config>,
+        palette: Option<Palette>,
+    },
+    VisibleSurfaces {
+        lease: String,
+        terminals: Vec<String>,
     },
 }
 
@@ -235,6 +259,7 @@ pub struct Palette {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
+    Workspace,
     Desktop,
     Created,
     Exited,
@@ -358,6 +383,13 @@ pub enum Reply {
     },
     GuiBusy {
         retry_ms: u32,
+    },
+    Workspace {
+        page: Box<crate::workspace::WorkspacePage>,
+    },
+    WorkspaceEdited {
+        revision: u64,
+        pane: Option<crate::workspace::PaneId>,
     },
     Ok,
     Error {

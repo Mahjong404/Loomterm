@@ -1,7 +1,7 @@
 use std::{
+    collections::BTreeMap,
     fmt::Write as _,
     io,
-    path::PathBuf,
     sync::Arc,
     sync::mpsc::{self, Receiver, Sender, SyncSender},
     thread::{self, Scope},
@@ -32,6 +32,7 @@ struct GuiLease {
     owner: GuiOwner,
     graphics: Option<String>,
     frame_due: Option<Instant>,
+    visible: BTreeMap<String, Option<Instant>>,
 }
 
 #[cfg(test)]
@@ -71,7 +72,7 @@ struct Client {
 
 pub(crate) fn run(
     endpoint: &Endpoint,
-    integration_dir: PathBuf,
+    root: &std::path::Path,
     idle: Duration,
 ) -> anyhow::Result<()> {
     let mut listener = match endpoint.bind() {
@@ -80,8 +81,13 @@ pub(crate) fn run(
         Err(error) => return Err(error).context("bind Daemon endpoint"),
     };
     let instance = identity()?;
-    let registry = Registry::new(instance.id.clone(), listener.wake_handle(), integration_dir);
-    thread::scope(|scope| serve(scope, &mut listener, instance, registry, idle))
+    let registry = Registry::new(
+        instance.id.clone(),
+        listener.wake_handle(),
+        root.join("shell-integration"),
+    );
+    let workspace = crate::workspace::Workspace::load(root);
+    thread::scope(|scope| serve(scope, &mut listener, instance, registry, workspace, idle))
 }
 
 fn serve<'scope>(
@@ -89,6 +95,7 @@ fn serve<'scope>(
     listener: &mut Server,
     instance: Instance,
     mut registry: Registry,
+    mut workspace: crate::workspace::Workspace,
     idle: Duration,
 ) -> anyhow::Result<()> {
     let mut clients = Clients::new(listener.wake_handle());
@@ -98,20 +105,35 @@ fn serve<'scope>(
     let mut cleanup_error = None;
     let mut gui: Option<GuiLease> = None;
     let mut searching = false;
+    let mut save_folders = None;
     let desktop = Arc::new(desktop::Desktop::new(listener.wake_handle()));
 
     loop {
-        let failure = registry.finish_completed(|status| {
-            desktop.finish(&status.terminal);
-            clients
-                .journal
-                .push(Some(status.terminal), EventKind::Exited, Some(status.state));
-        });
+        let failure = registry.finish_completed(
+            |status| {
+                desktop.finish(&status.terminal);
+                clients
+                    .journal
+                    .push(Some(status.terminal), EventKind::Exited, Some(status.state));
+            },
+            |terminal| {
+                if workspace.forget_terminal(&terminal) {
+                    clients.journal.push(None, EventKind::Workspace, None);
+                }
+            },
+        );
         for terminal in registry.take_changes() {
-            if let Some(lease) = gui.as_mut()
-                && lease.graphics.as_deref() == Some(&terminal)
-            {
-                lease.frame_due = Some(Instant::now());
+            if let Some(folder) = registry.local_folder(&terminal) {
+                workspace.note_folder(&terminal, folder);
+            }
+            if let Some(lease) = gui.as_mut() {
+                let now = Instant::now();
+                if let Some(due) = lease.visible.get_mut(&terminal) {
+                    *due = Some(now);
+                }
+                if lease.graphics.as_deref() == Some(&terminal) {
+                    lease.frame_due = Some(now);
+                }
             }
             clients
                 .journal
@@ -124,9 +146,23 @@ fn serve<'scope>(
             cleanup_error.get_or_insert(failure);
         }
         let now = Instant::now();
+        if workspace.has_pending_folders() {
+            let due = save_folders.get_or_insert(now + Duration::from_secs(2));
+            if *due <= now {
+                if let Err(error) = workspace.save_folders() {
+                    eprintln!("Save Workspace folders: {error:#}");
+                }
+                save_folders = workspace
+                    .has_pending_folders()
+                    .then(|| now + Duration::from_secs(30));
+            }
+        } else {
+            save_folders = None;
+        }
         if gui.as_ref().is_some_and(|lease| lease.expires <= now) {
             gui = None;
             registry.graphics_focus(None)?;
+            registry.visible_surfaces(Vec::new())?;
             desktop.focus(None, |id, bytes| {
                 let _ = registry.desktop_reply(id, bytes);
             });
@@ -137,17 +173,27 @@ fn serve<'scope>(
         if desktop.take_change() {
             clients.journal.push(None, EventKind::Desktop, None);
         }
-        if !stopping
-            && let Some(lease) = gui.as_mut()
-            && let Some(terminal) = &lease.graphics
-            && lease.frame_due.is_some_and(|due| due <= now)
-        {
-            let (changed, next) = registry.graphics_tick(terminal, now);
-            lease.frame_due = next.map(|delay| now + delay);
-            if changed {
-                clients
-                    .journal
-                    .push(Some(terminal.clone()), EventKind::Surface, None);
+        if !stopping && let Some(lease) = gui.as_mut() {
+            let tick = |terminal: &String, deadline: &mut Option<Instant>| {
+                if deadline.is_some_and(|due| due <= now) {
+                    let (changed, next) = registry.graphics_tick(terminal, now);
+                    *deadline = next.map(|delay| now + delay);
+                    if changed {
+                        clients
+                            .journal
+                            .push(Some(terminal.clone()), EventKind::Surface, None);
+                    }
+                }
+            };
+            for (terminal, deadline) in &mut lease.visible {
+                tick(terminal, deadline);
+            }
+            if let Some(terminal) = lease
+                .graphics
+                .as_ref()
+                .filter(|id| !lease.visible.contains_key(*id))
+            {
+                tick(terminal, &mut lease.frame_due);
             }
         }
         if stopping && registry.len() == 0 {
@@ -223,13 +269,14 @@ fn serve<'scope>(
                 },
                 Request::Create(_) if stopping => error("Daemon is stopping"),
                 Request::Create(spec) => {
-                    let result = registry.create_launch(spec, &desktop);
+                    let result = workspace.create(spec, &mut registry, &desktop);
                     if let Ok(status) = &result {
                         clients.journal.push(
                             Some(status.terminal.clone()),
                             EventKind::Created,
                             Some(status.state.clone()),
                         );
+                        clients.journal.push(None, EventKind::Workspace, None);
                     }
                     terminal(result)
                 }
@@ -240,8 +287,37 @@ fn serve<'scope>(
                         .and_then(|status| status.terminal.rsplit_once(':')?.1.parse().ok());
                     Reply::Terminals { terminals, next }
                 }
-                Request::Inspect { terminal: id } => terminal(registry.inspect(&id)),
+                Request::Inspect { terminal: id } => terminal(registry.inspect(&id, true)),
+                Request::TerminalMetadata { terminal: id } => {
+                    terminal(registry.inspect(&id, false))
+                }
                 Request::Close { terminal: id } => {
+                    if let Some(pane) = workspace.pane_for_terminal(&id) {
+                        let change = match workspace.edit(
+                            workspace.revision(),
+                            crate::workspace::Edit::ClosePane { pane },
+                            &mut registry,
+                            &desktop,
+                            (None, None),
+                        ) {
+                            Ok(change) => change,
+                            Err(cause) => {
+                                let _ = response.send(error(format!("{cause:#}")));
+                                continue;
+                            }
+                        };
+                        clients.journal.push(None, EventKind::Workspace, None);
+                        for status in change.stopping {
+                            clients.journal.push(
+                                Some(status.terminal),
+                                EventKind::Stopping,
+                                Some(status.state),
+                            );
+                        }
+                        if gui.as_ref().and_then(|lease| lease.graphics.as_deref()) == Some(&id) {
+                            desktop.focus(None, |_, _| {});
+                        }
+                    }
                     let result = registry.close(&id);
                     if let Ok((status, true)) = &result {
                         if gui.as_ref().and_then(|lease| lease.graphics.as_deref())
@@ -396,13 +472,13 @@ fn serve<'scope>(
                         .filter(|owner| owner.token == lease && owner.expires > Instant::now())
                     {
                         Some(owner) if !stopping => {
-                            match registry.graphics_focus(Some(&terminal)) {
+                            match registry.graphics_focus(terminal.as_deref()) {
                                 Ok(()) => {
-                                    desktop.focus(Some(&terminal), |id, bytes| {
+                                    desktop.focus(terminal.as_deref(), |id, bytes| {
                                         let _ = registry.desktop_reply(id, bytes);
                                     });
-                                    owner.graphics = Some(terminal);
-                                    owner.frame_due = Some(Instant::now());
+                                    owner.frame_due = terminal.as_ref().map(|_| Instant::now());
+                                    owner.graphics = terminal;
                                     Reply::Ok
                                 }
                                 Err(cause) => error(format!("{cause:#}")),
@@ -468,6 +544,7 @@ fn serve<'scope>(
                     let reply = gui_attach(&mut gui, token, owner);
                     if fresh && matches!(reply, Reply::GuiAttached { .. }) {
                         registry.graphics_focus(None)?;
+                        registry.visible_surfaces(Vec::new())?;
                         desktop.focus(None, |id, bytes| {
                             let _ = registry.desktop_reply(id, bytes);
                         });
@@ -478,6 +555,7 @@ fn serve<'scope>(
                     if gui.as_ref().is_some_and(|lease| lease.token == token) {
                         gui = None;
                         registry.graphics_focus(None)?;
+                        registry.visible_surfaces(Vec::new())?;
                         desktop.focus(None, |id, bytes| {
                             let _ = registry.desktop_reply(id, bytes);
                         });
@@ -489,12 +567,98 @@ fn serve<'scope>(
                 Request::Events { .. } => {
                     unreachable!("event waits are handled by the connection worker")
                 }
+                Request::Workspace {
+                    offset,
+                    revision,
+                    instance: expected,
+                } if (offset == 0 && revision.is_none() && expected.is_none())
+                    || (revision.is_some() && expected.as_deref() == Some(&instance.id)) =>
+                {
+                    match workspace.page(offset, revision) {
+                        Ok(page) => Reply::Workspace {
+                            page: Box::new(page),
+                        },
+                        Err(cause) => error(format!("{cause:#}")),
+                    }
+                }
+                Request::Workspace { .. } => {
+                    error("Workspace read requires a matching Daemon instance and revision")
+                }
+                Request::WorkspaceEdit { .. } if stopping => error("Daemon is stopping"),
+                Request::WorkspaceEdit {
+                    instance: expected, ..
+                } if expected != instance.id => {
+                    error("Workspace edit belongs to a different Daemon instance")
+                }
+                Request::WorkspaceEdit {
+                    revision,
+                    edit,
+                    config,
+                    palette,
+                    ..
+                } => {
+                    match workspace.edit(
+                        revision,
+                        *edit,
+                        &mut registry,
+                        &desktop,
+                        (config, palette),
+                    ) {
+                        Ok(change) => {
+                            if let Some(status) = change.created {
+                                clients.journal.push(
+                                    Some(status.terminal),
+                                    EventKind::Created,
+                                    Some(status.state),
+                                );
+                            }
+                            for status in change.stopping {
+                                clients.journal.push(
+                                    Some(status.terminal),
+                                    EventKind::Stopping,
+                                    Some(status.state),
+                                );
+                            }
+                            clients.journal.push(None, EventKind::Workspace, None);
+                            Reply::WorkspaceEdited {
+                                revision: workspace.revision(),
+                                pane: change.pane,
+                            }
+                        }
+                        Err(cause) => error(format!("{cause:#}")),
+                    }
+                }
+                Request::VisibleSurfaces { lease, terminals } => {
+                    match gui.as_mut().filter(|current| {
+                        current.token == lease && current.expires > Instant::now()
+                    }) {
+                        Some(current) if !stopping => {
+                            let result = registry.visible_surfaces(terminals.clone()).map(|()| {
+                                let mut prior = std::mem::take(&mut current.visible);
+                                current.visible = terminals
+                                    .into_iter()
+                                    .map(|id| {
+                                        let due = prior
+                                            .remove(&id)
+                                            .unwrap_or_else(|| Some(Instant::now()));
+                                        (id, due)
+                                    })
+                                    .collect();
+                            });
+                            unit(result)
+                        }
+                        _ => error("GUI lease has expired or belongs to another client"),
+                    }
+                }
                 Request::Stop if current_stop.is_some() => error("Daemon stop already in progress"),
                 Request::Stop => {
                     if !stopping {
                         clients.journal.push(None, EventKind::Stopping, None);
                     }
                     stopping = true;
+                    if let Err(error) = workspace.save_folders() {
+                        eprintln!("Save Workspace folders: {error:#}");
+                    }
                     idle_deadline = None;
                     registry.stop_all();
                     current_stop = Some(Stop {
@@ -522,13 +686,22 @@ fn serve<'scope>(
         } else {
             gui.as_ref()
                 .map(|lease| {
+                    let focused_due = lease
+                        .graphics
+                        .as_ref()
+                        .filter(|id| !lease.visible.contains_key(*id))
+                        .and(lease.frame_due);
                     lease
-                        .frame_due
-                        .map_or(lease.expires, |frame| frame.min(lease.expires))
+                        .visible
+                        .values()
+                        .filter_map(|due| *due)
+                        .chain(focused_due)
+                        .fold(lease.expires, Instant::min)
                 })
                 .or(idle_deadline)
                 .into_iter()
                 .chain(desktop_due)
+                .chain(save_folders)
                 .min()
         };
         let connection = match listener.accept(deadline, clients.active < MAX_CLIENTS) {
@@ -552,7 +725,14 @@ fn serve<'scope>(
                 clients.start(scope, connection, &instance);
                 idle_deadline = None;
             }
-            Accept::TimedOut if !stopping && gui.is_none() => return Ok(()),
+            Accept::TimedOut
+                if !stopping && idle_deadline.is_some_and(|due| due <= Instant::now()) =>
+            {
+                if let Err(error) = workspace.save_folders() {
+                    eprintln!("Save Workspace folders: {error:#}");
+                }
+                return Ok(());
+            }
             Accept::TimedOut | Accept::Woken => (),
         }
     }
@@ -759,6 +939,7 @@ fn gui_attach(gui: &mut Option<GuiLease>, token: Option<String>, owner: GuiOwner
                 owner,
                 graphics: None,
                 frame_due: None,
+                visible: BTreeMap::new(),
             });
             token
         }
@@ -789,12 +970,7 @@ mod tests {
         let client = RpcClient::new(root.0.clone()).unwrap();
         thread::scope(|scope| {
             let server = scope.spawn(|| {
-                run(
-                    &endpoint,
-                    root.0.join("integration"),
-                    Duration::from_secs(3),
-                )
-                .unwrap();
+                run(&endpoint, &root.0, Duration::from_secs(3)).unwrap();
             });
             let deadline = Instant::now() + REQUEST_TIME;
             let mut stalled = loop {
@@ -855,12 +1031,7 @@ mod tests {
         let client = RpcClient::new(root.0.clone()).unwrap();
         thread::scope(|scope| {
             let server = scope.spawn(|| {
-                run(
-                    &endpoint,
-                    root.0.join("integration"),
-                    Duration::from_secs(3),
-                )
-                .unwrap();
+                run(&endpoint, &root.0, Duration::from_secs(3)).unwrap();
             });
             let deadline = Instant::now() + REQUEST_TIME;
             let ready = loop {

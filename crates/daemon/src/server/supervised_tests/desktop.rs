@@ -26,7 +26,7 @@ fn osc99_replies_target_the_source_terminal_across_a_selection_change() {
             fixture
                 .call(Request::GraphicsFocus {
                     lease: token.clone(),
-                    terminal: terminal.into(),
+                    terminal: Some(terminal.into()),
                 })
                 .reply,
             Reply::Ok
@@ -151,7 +151,7 @@ fn clipboard_write_commits_once_and_requires_its_active_lease() {
             fixture
                 .call(Request::GraphicsFocus {
                     lease: token.clone(),
-                    terminal: terminal.clone(),
+                    terminal: Some(terminal.clone()),
                 })
                 .reply,
             Reply::Ok

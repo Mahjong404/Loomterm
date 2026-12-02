@@ -403,19 +403,28 @@ impl RemoteTerminal {
     }
 
     pub(super) fn notification_pressed(&mut self, tag: &str, cx: &mut Context<Self>) -> bool {
-        let Some(index) = self
+        self.notification_pressed_in(tag, true, cx).unwrap_or(false)
+    }
+
+    pub(super) fn notification_pressed_in(
+        &mut self,
+        tag: &str,
+        standalone: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        let index = self
             .desktop
             .notices
             .iter()
-            .position(|notice| notice.tag.as_ref() == tag)
-        else {
-            return false;
-        };
+            .position(|notice| notice.tag.as_ref() == tag)?;
         let notice = self.desktop.notices.remove(index).expect("found notice");
-        if !self.tabs.iter().any(|tab| {
-            tab.terminal == notice.terminal && matches!(tab.state, super::TerminalState::Running)
-        }) {
-            return false;
+        if standalone
+            && !self.tabs.iter().any(|tab| {
+                tab.terminal == notice.terminal
+                    && matches!(tab.state, super::TerminalState::Running)
+            })
+        {
+            return Some(false);
         }
         if notice.report {
             self.notification_reply(
@@ -425,6 +434,6 @@ impl RemoteTerminal {
                 },
             );
         }
-        notice.focus && self.send(Command::Select(notice.terminal), cx)
+        Some(notice.focus && (!standalone || self.send(Command::Select(notice.terminal), cx)))
     }
 }
