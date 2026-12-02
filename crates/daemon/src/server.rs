@@ -340,7 +340,12 @@ fn serve<'scope>(
                         .as_ref()
                         .is_some_and(|g| g.token == lease && g.expires > Instant::now())
                     {
-                        if stopping || searching {
+                        if query.is_empty() {
+                            match registry.clear_search(&terminal) {
+                                Ok(()) => Reply::Ok,
+                                Err(cause) => error(format!("{cause:#}")),
+                            }
+                        } else if stopping || searching {
                             error("Daemon is stopping or a search is already running")
                         } else {
                             match registry.prepare_search(&terminal, query, backwards) {
@@ -708,7 +713,6 @@ fn identity() -> anyhow::Result<Instance> {
     Ok(Instance {
         id: random_token()?,
         pid: std::process::id(),
-        lifecycle: crate::platform::lifecycle(false)?,
     })
 }
 

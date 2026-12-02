@@ -317,7 +317,6 @@ mod tests {
             instance: Instance {
                 id: "daemon".into(),
                 pid: 1,
-                lifecycle: crate::protocol::Lifecycle::HostManaged,
             },
             reply,
         }

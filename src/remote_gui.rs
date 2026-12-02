@@ -13,9 +13,9 @@ use ely_gpui_component::forms::TextInput;
 use ely_gpui_component::primitives::FocusScope;
 use gpui::{
     App, AppContext, Bounds, Context, EntityInputHandler, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, ParentElement, Pixels, Point,
-    Render, ScrollWheelEvent, Size, Styled, Task, TitlebarOptions, UTF16Selection, Window,
-    WindowBounds, WindowOptions, div, point, px, size,
+    IntoElement, KeyBinding, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, ParentElement,
+    Pixels, Point, Render, ScrollWheelEvent, Size, Styled, Task, TitlebarOptions, UTF16Selection,
+    Window, WindowBounds, WindowOptions, div, point, px, size,
 };
 use gpui::{Entity, Subscription};
 use loomterm_daemon::{
@@ -59,6 +59,11 @@ pub fn open(root: PathBuf, cx: &mut App) -> anyhow::Result<()> {
     crate::settings::SettingsStore::init(cx)?;
     crate::i18n::init(cx);
     crate::interface::init(cx);
+    cx.bind_keys([KeyBinding::new(
+        "shift-enter",
+        crate::term::input::FindNewer,
+        Some(crate::term::input::FIND_INPUT),
+    )]);
     #[cfg(target_os = "linux")]
     themes::omarchy::start(cx)?;
     let settings = crate::settings::SettingsStore::get(cx);
@@ -147,7 +152,9 @@ struct RemoteTerminal {
     pixels: BTreeMap<u64, Arc<gpui::RenderImage>>,
     geometry: Option<(Bounds<Pixels>, Size<Pixels>)>,
     pointer: interaction::Pointer,
-    query: Option<Entity<TextInput>>,
+    query: Option<(Entity<TextInput>, Subscription)>,
+    search_query: Option<String>,
+    held_keys: BTreeMap<KeyIdentity, String>,
     paste: Option<String>,
     desktop: desktop::Desktop,
     focused: bool,
@@ -175,12 +182,12 @@ impl RemoteTerminal {
     ) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
         focus.focus(window, cx);
-        let updates = cx.spawn(async move |view, cx| {
+        let updates = cx.spawn_in(window, async move |view, cx| {
             while let Some(updates) = updates.next().await {
                 if view
-                    .update(cx, |view, cx| {
+                    .update_in(cx, |view, window, cx| {
                         for update in updates {
-                            view.update_surface(update, cx);
+                            view.update_surface(update, window, cx);
                         }
                     })
                     .is_err()
@@ -222,6 +229,8 @@ impl RemoteTerminal {
             geometry: None,
             pointer: Default::default(),
             query: None,
+            search_query: None,
+            held_keys: BTreeMap::new(),
             paste: None,
             desktop: desktop::Desktop::default(),
             focused: true,
@@ -246,9 +255,22 @@ impl RemoteTerminal {
         }
     }
 
-    fn update_surface(&mut self, update: Update, cx: &mut Context<Self>) {
+    fn update_surface(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>) {
         match update {
             Update::Active(id) => {
+                if self.active.as_ref() != Some(&id) {
+                    use gpui::Focusable as _;
+                    if self
+                        .query
+                        .as_ref()
+                        .is_some_and(|(input, _)| input.focus_handle(cx).is_focused(window))
+                    {
+                        window.focus(&self.focus, cx);
+                    }
+                    self.query = None;
+                    self.search_query = None;
+                    self.held_keys.clear();
+                }
                 self.active = Some(id);
                 self.viewport = None;
                 self.pixels.clear();
@@ -384,8 +406,23 @@ impl RemoteTerminal {
 
     fn key(&mut self, stroke: &Keystroke, action: Action, cx: &mut Context<Self>) {
         let mods = stroke.modifiers;
+        let identity = KeyIdentity::of(&stroke.key);
+        let pressed = (action == Action::Release)
+            .then(|| self.held_keys.remove(&identity))
+            .flatten();
+        let name = match action {
+            Action::Press => stroke.key.as_str(),
+            Action::Repeat => self
+                .held_keys
+                .get(&identity)
+                .map_or(stroke.key.as_str(), String::as_str),
+            Action::Release => match &pressed {
+                Some(name) => name,
+                None => return,
+            },
+        };
         let key = Key {
-            name: &stroke.key,
+            name,
             text: stroke.key_char.as_deref().unwrap_or_default(),
             shift: mods.shift,
             ctrl: mods.control,
@@ -403,9 +440,28 @@ impl RemoteTerminal {
             text: mode.contains(TermMode::REPORT_ASSOCIATED_TEXT),
         };
         if let Some(bytes) = keys::encode(&key, mode.contains(TermMode::APP_CURSOR), kitty) {
-            self.send(Command::Input(bytes), cx);
+            if self.send(Command::Input(bytes), cx) && kitty.events && action == Action::Press {
+                self.held_keys.insert(identity, stroke.key.clone());
+            }
             cx.stop_propagation();
         }
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum KeyIdentity {
+    #[cfg(windows)]
+    Code(u16),
+    Name(String),
+}
+
+impl KeyIdentity {
+    fn of(name: &str) -> Self {
+        #[cfg(windows)]
+        if let Some((code, _)) = crate::term::win32::virtual_key(name) {
+            return Self::Code(code);
+        }
+        Self::Name(name.to_owned())
     }
 }
 
@@ -450,7 +506,17 @@ impl Render for RemoteTerminal {
             .px(px(self.settings.padding_x))
             .py(px(self.settings.padding_y))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if view.shortcuts(event, window, cx) || view.query.is_some() || view.paste.is_some()
+                if view.shortcuts(event, window, cx)
+                    || !view.focus.is_focused(window)
+                    || view.paste.is_some()
+                {
+                    return;
+                }
+                if event.is_held
+                    && view.modes.contains(TermMode::REPORT_EVENT_TYPES)
+                    && !view
+                        .held_keys
+                        .contains_key(&KeyIdentity::of(&event.keystroke.key))
                 {
                     return;
                 }
@@ -467,9 +533,7 @@ impl Render for RemoteTerminal {
                 }
             }))
             .on_key_up(cx.listener(|view, event: &KeyUpEvent, _, cx| {
-                if view.query.is_none() && view.paste.is_none() {
-                    view.key(&event.keystroke, Action::Release, cx)
-                }
+                view.key(&event.keystroke, Action::Release, cx);
             }));
         let look = match remote_look(&self.settings, self.settings.font_size, &self.ink, window) {
             Ok(look) => look,

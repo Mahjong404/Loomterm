@@ -102,6 +102,7 @@ impl Loader {
             .spawn(move || {
                 let mut pixels = BTreeMap::new();
                 let mut previous_terminal = String::new();
+                let mut previous_generation = None;
                 let mut failures = BTreeMap::<u64, u8>::new();
                 let mut retry = false;
                 let mut stamp = 0;
@@ -126,9 +127,12 @@ impl Loader {
                     };
                     if previous_terminal != view.terminal {
                         pixels.clear();
+                        previous_terminal.clone_from(&view.terminal);
+                    }
+                    if previous_generation != Some(generation) {
                         failures.clear();
                         last_published = None;
-                        previous_terminal.clone_from(&view.terminal);
+                        previous_generation = Some(generation);
                     }
                     stamp += 1;
                     retain_frames(&mut pixels, &view.images, stamp);
@@ -151,7 +155,7 @@ impl Loader {
                             .collect();
                         let revision = state.view.revision;
                         if last_published.as_ref().is_some_and(|(prior, visible)| {
-                            *prior == revision && *visible == versions
+                            *prior == (generation, revision) && *visible == versions
                         }) {
                             return;
                         }
@@ -159,7 +163,7 @@ impl Loader {
                             .iter()
                             .map(|&version| (version, Arc::clone(&pixels[&version].texture)))
                             .collect();
-                        last_published = Some((revision, versions));
+                        last_published = Some(((generation, revision), versions));
                         updates.publish(Update::Images {
                             terminal: view.terminal.clone(),
                             pictures,
@@ -213,6 +217,17 @@ impl Loader {
             },
             join,
         ))
+    }
+
+    pub(super) fn activate(&self, terminal: &str, updates: Publisher) {
+        let mut state = self.state.lock().unwrap();
+        state.generation += 1;
+        state.view = View {
+            terminal: terminal.into(),
+            updates: Some(updates),
+            ..View::default()
+        };
+        let _ = self.wake.try_send(());
     }
 
     pub(super) fn load(

@@ -25,7 +25,7 @@ pub mod ssh;
 mod view;
 mod wheel;
 #[cfg(windows)]
-mod win32;
+pub(crate) mod win32;
 pub mod zoom;
 
 pub use fonts::{ICONS, MONO, load_font};

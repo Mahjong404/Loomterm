@@ -20,7 +20,7 @@ use loomterm_daemon::{
         TerminalState, TerminalStatus,
     },
     remote_surface::RemoteSurface,
-    surface::{ImageRef, SurfaceHeader},
+    surface::SurfaceHeader,
 };
 
 mod desktop;
@@ -482,6 +482,18 @@ fn run(
                 };
                 match selected {
                     Ok(selected) => {
+                        if terminal.terminal == selected.terminal {
+                            continue;
+                        }
+                        let _ = request(
+                            &session.client,
+                            Request::Search {
+                                terminal: terminal.terminal.clone(),
+                                lease: session.token.clone(),
+                                query: String::new(),
+                                backwards: false,
+                            },
+                        );
                         session.focus_graphics(&selected.terminal)?;
                         terminal = selected;
                         {
@@ -638,12 +650,7 @@ fn watch(
                             || !connection.is_closed() && selection.lock().unwrap().0 == generation;
                         let mut visible = updates.clone();
                         visible.selection = Some((selection.clone(), generation));
-                        images.load(
-                            &terminal,
-                            0,
-                            std::iter::empty::<ImageRef>(),
-                            visible.clone(),
-                        );
+                        images.activate(&terminal, visible.clone());
                         let result = present(
                             &client,
                             &terminal,

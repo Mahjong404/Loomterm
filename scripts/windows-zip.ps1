@@ -1,6 +1,6 @@
 # windows-zip.ps1: the release build with icon and ConPTY, zipped.
 Set-Location (Join-Path $PSScriptRoot '..') -ErrorAction Stop
-cargo build --release --locked
+cargo build --release --locked -p loomterm -p loomterm-daemon
 if ($LASTEXITCODE -ne 0) { throw "windows-zip: cargo build failed" }
 $version = ((cargo pkgid) -split '[#@]')[-1]
 if ($version -notmatch '^[0-9]') { throw "windows-zip: cargo pkgid names no version" }
@@ -13,6 +13,6 @@ $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
 $out = Join-Path $target 'release'
 $zip = Join-Path $out "Loomterm-$version-windows-$arch.zip"
 Copy-Item 'vendor/conpty/LICENSE' (Join-Path $out 'LICENSE-conpty') -ErrorAction Stop
-$files = 'loomterm.exe', 'conpty.dll', 'OpenConsole.exe', 'OpenConsoleProxy.dll', 'LICENSE-conpty' | ForEach-Object { Join-Path $out $_ }
+$files = 'loomterm.exe', 'loomterm-daemon.exe', 'conpty.dll', 'OpenConsole.exe', 'OpenConsoleProxy.dll', 'LICENSE-conpty' | ForEach-Object { Join-Path $out $_ }
 Compress-Archive -Force -Path $files -DestinationPath $zip -ErrorAction Stop
 Write-Output "windows-zip: $zip"

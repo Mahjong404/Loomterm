@@ -20,7 +20,7 @@ Windows 原生开发采用 Rust 1.95.0 MSVC 及 Visual Studio Build Tools。锁�
 
 ### 由用户级 Daemon 持有工作终端
 
-GUI 或自动化调用者的退出属于连接生命周期。Daemon 持有唯一 PTY、解析器和工作进程，使 Detach 保留真实 Shell 状态。预验证在 Windows 覆盖了正常退出、强制退出和重新连接。按需启动及空闲退出控制常驻成本，登录自启可配置。跨 Daemon 重启持久化的是布局与启动信息。[生命周期](architecture.md#7-daemon-生命周期)
+GUI 或自动化调用者退出属于连接生命周期。Daemon 持有唯一 PTY、解析器和工作进程，使 Detach 保留真实 Shell 状态。Windows 预验证覆盖了正常退出、强制退出和重新连接。按需启动和空闲退出控制常驻成本，并支持无需登录配置的便携使用。外部终止后的可靠性重点是恢复工作环境和任务。 [生命周期](architecture.md#7-daemon-生命周期)
 
 ### 基础协议回复复用 PTY 的输入通道
 
@@ -58,7 +58,7 @@ SettingsStore 在应用侧保存配置。Runtime 启动和实时更新共用只�
 
 历史 V04 观察到仍在 Job 中的 Shell 可跨 Client 退出保留变量和目录。受控 Kill-on-close Job 在最后一个句柄关闭时会终止成员。受控三层实验也证明显式脱离后仍可能属于祖先 Job。WezTerm 的 Windows 启动通过 `DETACHED_PROCESS` 隔离控制台，服务路径允许处于 Job 中。[Windows Job](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [WezTerm 启动源码](https://github.com/wezterm/wezterm/blob/20240203-110809-5046fc22/wezterm-mux-server/src/main.rs#L145-L154)
 
-Loomterm 先复用同用户已就绪实例。创建时根据直接所属 Job 的权限优先尝试脱离，查询失败或显式脱离被系统拒绝时仍可尝试普通后台创建。服务进程报告自身的 Job 状态。原版 Herdr 将直接 Job 的 Kill-on-close 纳入就绪判断，新版 Core 在一般环境允许普通后台进程。Loomterm 采用兼容启动，将 Kill-on-close 作为风险诊断，并保留显式严格启动。严格启动检查新进程和最终取得端点的实际实例。Herdr `ExecGroup` 的受管进程 Job 属于另一层回收契约。Loomterm 继续使用 ConPTY 的关闭、排水和回收顺序，Handoff 保持自己的资源边界。[Herdr CLI](https://github.com/herdrdev/herdr/blob/e8d7d9705a7a2c89cef4dd42079379f05685af87/src/platform/windows.rs#L1656-L1701) · [Herdr Core](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/crates/herdr-core/src/platform/windows.rs#L574-L674) · [ExecGroup](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/crates/herdr-core/src/platform/windows_exec.rs#L124-L176)
+Loomterm 先复用同用户已就绪实例。创建时根据直接所属 Job 的权限优先尝试脱离，查询失败或显式脱离被系统拒绝时可尝试普通后台创建。Herdr CLI 将直接 Job 的 Kill-on-close 纳入就绪判断，Herdr Core 在一般环境允许普通后台进程。历史实测和生产进程回归均表明，Job 成员关系与 Shell 能否跨 Client 退出保留是不同问题。统一入口和状态聚焦实例身份、就绪及连接结果，兼容受宿主管理的正常运行，也支持无需登录自启的便携使用。Herdr `ExecGroup` 的受管进程 Job 属于另一层回收契约。Loomterm 保留 ConPTY 关闭、排水、回收顺序及 Handoff 所有权。 [Herdr CLI](https://github.com/herdrdev/herdr/blob/e8d7d9705a7a2c89cef4dd42079379f05685af87/src/platform/windows.rs#L1656-L1701) · [Herdr Core](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/crates/herdr-core/src/platform/windows.rs#L574-L674) · [ExecGroup](https://github.com/herdrdev/herdr-core/blob/d21484342a1431b018f41e753b328ad049983649/crates/herdr-core/src/platform/windows_exec.rs#L124-L176)
 
 Windows 启动使用 `CreateProcessW` 禁用句柄继承，避免 Daemon 持有启动者的输出管道，导致 CLI 调用方无法读到 EOF。
 
@@ -79,6 +79,8 @@ Windows 新的附加请求可在旧 GUI 的进程句柄表明其已退出时立�
 ### 图像版本与独立像素分页
 
 Daemon 在 Term 和 Graphics 的既定锁序内采集位置与不可变像素引用。多个 Placement 可共用同一像素版本。Surface 更新只携带图像引用，Client 在独立工作线程按页读取 36 KiB 像素并校验版本。并发的文字刷新可以继续使用相同版本，替换、删除及切换 Terminal 会使旧结果失效。每个视口最多投影 128 个 Placement 和 64 MiB 的不同像素，便于沿用现有 64 KiB 控制帧。Base64 和短连接的代价由大图实测决定是否需要进一步调整。
+
+Client 按每次视图附加区分图像结果，快速切回同一 Terminal 时仍可发布已缓存的有效像素。搜索范围随同一份 Surface 修订号提交，Daemon 从活动 Grid 投影有界可见匹配。Grid 变化后旧的当前匹配坐标失效，Client 仅绘制当前查询的结果。
 
 剪贴板待处理状态绑定 GUI 租约、活动 Terminal 和请求编号。Client 复用已有许可交互，执行写入前向 Daemon 领取一次有效提交。Daemon 限制队列和请求寿命。读取回复按完整 OSC 帧写入，扩展协议的待写数据使用既有输入预算。
 

@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     task::{Wake, Waker},
@@ -54,11 +54,21 @@ impl Wake for Completion {
 struct Activity {
     terminal: u64,
     pending: AtomicBool,
+    grid_epoch: AtomicU64,
     sender: Sender<u64>,
     wake: WakeHandle,
 }
 
 impl Activity {
+    fn grid_changed(&self) {
+        self.grid_epoch.fetch_add(1, Ordering::Relaxed);
+        self.mark();
+    }
+
+    fn grid_epoch(&self) -> u64 {
+        self.grid_epoch.load(Ordering::Relaxed)
+    }
+
     fn mark(&self) {
         if !self.pending.swap(true, Ordering::AcqRel) && self.sender.send(self.terminal).is_ok() {
             self.wake.wake();
@@ -68,11 +78,11 @@ impl Activity {
 
 impl Wake for Activity {
     fn wake(self: Arc<Self>) {
-        self.mark();
+        self.grid_changed();
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.mark();
+        self.grid_changed();
     }
 }
 
@@ -138,11 +148,16 @@ impl Registry {
         since: Option<u64>,
     ) -> anyhow::Result<SurfaceUpdate> {
         let number = self.terminal_id(id)?;
-        let Some(terminal) = self.terminals.get(&number) else {
+        let Some(terminal) = self.terminals.get_mut(&number) else {
             return self.surfaces.cached(id, since);
         };
         terminal.pty.graphics().tick_visible(Instant::now());
-        let surface = Surface::capture_pty(&terminal.pty)?;
+        let surface = Surface::capture_pty_with(&terminal.pty, |term, header| {
+            header.search = terminal
+                .search
+                .as_mut()
+                .map(|search| Box::new(search.visible(term, terminal.activity.grid_epoch())));
+        })?;
         self.surfaces.publish(id, since, surface)
     }
 
@@ -212,6 +227,7 @@ impl Registry {
         let activity = Arc::new(Activity {
             terminal,
             pending: AtomicBool::new(false),
+            grid_epoch: AtomicU64::new(0),
             sender: self.activity.clone(),
             wake: self.wake.clone(),
         });
@@ -359,7 +375,6 @@ impl Registry {
             .into_iter()
             .filter_map(|id| {
                 let terminal = self.terminals.get_mut(&id)?;
-                terminal.search_epoch = terminal.search_epoch.wrapping_add(1);
                 terminal.activity.pending.store(false, Ordering::Release);
                 Some(self.make_id(id))
             })

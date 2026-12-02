@@ -120,12 +120,6 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: sh scripts/check.sh test
-      - name: Check the Windows independent Daemon host
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          LOOMTERM_CI_PR_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: ./scripts/daemon-windows-host.ps1 -Ci
       - name: Build
         run: cargo build --locked
 

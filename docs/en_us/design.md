@@ -65,17 +65,19 @@ After the early shutdown fix and combined regression land, the independent Runti
 
 ## User Daemon lifecycle
 
-The experimental `loomterm --remote` window attaches through IPC, switches between daemon-owned Terminals, and renders a local viewport cache. The Windows Release smoke test connects to a production host-managed Daemon and verifies the original Shell's variable and working directory after normal and forced GUI exit. With lease recovery based on the peer process handle, one forced-exit smoke trial reached a visible window in 343 ms. PR #16 merged after desktop review and four-platform validation.
+Stages 2A Runtime compilation, 2B User Daemon, 2C Local IPC, 2D Native Client, and transparent connection have landed. The experimental `loomterm --remote` window attaches to and switches Terminals through IPC. Windows Release smoke verified the original Shell’s variable and working directory after normal and forced GUI exit. Stage 2F provides layout and launch data persistence. Full task recovery is separate follow-up work.
 
-2E adds Kitty image versions, pixel pages, animation clocks, clipboard requests, and basic desktop notifications to the remote path. Remote notifications can display and focus a Terminal. The live notification list and activation reports still need work. Acceptance covers cross-process pixel replacement and deletion, reconnect, expiry of clipboard grants, and regular input during a large image transfer. Persistent split layouts follow in a separate slice.
+`loomterm-daemon` exposes lifecycle control, Terminal operations, and bounded state inspection. Each connection carries one length-prefixed JSON request with a 64 KiB frame limit. The Client starts the Daemon on demand and verifies instance identity. The Windows ZIP places the Daemon and bundled ConPTY beside the GUI.
 
-`loomterm-daemon` exposes lifecycle control and bounded state inspection. Connections carry one length-prefixed JSON request of up to 64 KiB, with up to eight connections served concurrently. This entry point exercises real Terminal creation, lookup, and shutdown. Later features add formal JSON RPC methods, Events, reconnection, and login startup.
-
-Windows service acceptance covers production host-managed startup and supervised regressions. The controlled Job test verifies shell state after launcher exit, process and endpoint loss on Job closure, and rejection of the old Terminal ID by a new instance. `DaemonAcceptance` separately runs the `start --require-independent` probe and strict positive cases. Windows x64 and ARM64 hosted environments reported `BLOCKED_ENV` due to Job restrictions. The strict positive cases remain a separate coverage gap. Ordinary service acceptance uses observed startup, interaction, shutdown, and reclamation.
+Windows service acceptance exercises normal startup, reconnect, interaction, shutdown, and reclamation. A controlled Job test verifies Shell state after launcher exit, process and endpoint loss on closure of a kill-on-close Job, and rejection of the old Terminal ID by the replacement instance. A platform test can separately verify permitted breakaway on a suitable host.
 
 ## Kitty graphics and desktop services
 
 Remote text updates, controls, and pixel pages run independently. Looping animations can reuse a bounded pixel cache. Clipboard and OSC 99 use GPUI desktop operations, with notification close and expiry subject to platform support.
+
+## Stage 2F shared layout and persistence
+
+Stage 2F begins after 2E lands. Map the existing split tree and Tab, Group, and Pane operations, then integrate shared layout state into the Daemon. Persistent layout IDs are separate from Terminal IDs scoped to the current Daemon instance. Layout edits and GUI reconnect reuse existing Terminals while that instance lives. After restart, persisted layout and launch information restore the workspace, and Terminals receive IDs under the new instance. Migration of the existing `sessions.json` and handling of invalid launch settings need dedicated validation. The Daemon writes shared layout and the Client saves its own UI settings.
 
 ## Open implementation decisions
 

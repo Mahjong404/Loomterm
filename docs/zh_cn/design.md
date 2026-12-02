@@ -65,17 +65,19 @@ Windows 的 `through_conpty::readiness::windows_headless_runtime_combines_shell_
 
 ## 用户 Daemon 生命周期
 
-实验入口 `loomterm --remote` 通过 IPC 附加和切换 Daemon 持有的 Terminal，使用本地视口缓存绘制。Windows Release Smoke 连接生产宿主管理 Daemon，在 GUI 正常关闭和强制结束后核对原 Shell 的变量和工作目录。改用对端进程句柄回收租约后，单次强制退出重连至窗口可见耗时 343 毫秒。#16 完成人工桌面审查和四平台验收后合入。
+2A Runtime 编译边界、2B 用户 Daemon、2C Local IPC、2D Native Client 和透明连接已合入。`loomterm --remote` 通过 IPC 附加和切换 Terminal。Windows Release Smoke 核对了 GUI 正常关闭和强制结束后原 Shell 的变量及工作目录。2F 提供布局和启动信息持久化。完整任务恢复另行设计。
 
-2E 在远程入口接入 Kitty 图像版本、像素分页、动画时钟、剪贴板请求及基础桌面通知。远程通知支持显示和聚焦，活动通知列表与点击报告仍有差距。验收重点包括跨进程像素替换与删除、断线重连、剪贴板租约失效，以及大图传输期间的普通输入。Split 布局持久化由后续切片承接。
+`loomterm-daemon` 提供生命周期控制、终端操作及有界状态读取。连接使用长度前缀和 JSON 请求，最大片段为 64 KiB，每个连接执行一个请求。Client 按需启动且核验实例身份。Windows ZIP 随 GUI 提供同目录 Daemon 和 bundled ConPTY。
 
-`loomterm-daemon` 提供生命周期控制与有界状态读取。连接使用长度前缀和 JSON 请求，最大片段为 64 KiB，每个连接执行一个请求，最多同时处理八个连接。此入口支持验证真实终端创建、查找和退出。正式 JSON RPC 方法、Events、重连与登录自启由各自后续 Feature 接入。
-
-Windows 普通服务验收覆盖正式宿主管理入口和受监督回归。受控 Job 测试验证启动者退出后保留 Shell 状态、关闭 Job 后进程和端点消失，以及新实例拒绝旧 Terminal ID。`DaemonAcceptance` 另行运行 `start --require-independent` 和严格正向测试。Windows x64 和 ARM64 托管环境均因 Job 限制报告 `BLOCKED_ENV`，严格正向作为专项缺口保留。普通服务按实际启动、交互、停止和回收结果验收。
+Windows 按普通用户路径验收启动、重连、交互、停止和回收。受控 Job 测试验证启动者退出后保留 Shell 状态、关闭 Kill-on-close Job 后进程和端点消失，以及新实例拒绝旧 Terminal ID。条件合适时可额外运行验证合法脱离的底层测试。
 
 ## Kitty 图像与桌面服务
 
 远程 Client 与 Daemon 独立刷新文字、控制操作及像素分页。循环动画可复用有界像素缓存。剪贴板和 OSC 99 通知复用平台 GPUI 操作，其中通知关闭和到期受平台支持限制。
+
+## 2F 共享布局与持久化
+
+2F 在 2E 合入后开始。先梳理现有 Split 树及 Tab、Group、Pane 的操作，再将布局状态接入 Daemon。持久布局 ID 与当前 Daemon 实例的 Terminal ID 分离。活动实例内的布局修改和 GUI 重连复用原有 Terminal。Daemon 重启后用持久布局和启动信息恢复工作环境，Terminal 获得新实例下的 ID。已有 `sessions.json` 的迁移及无效启动配置的处理需要单独验证。Daemon 单写共享布局，Client 保存自己的界面设置。
 
 ## 当前待定设计
 

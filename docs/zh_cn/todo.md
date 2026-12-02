@@ -6,6 +6,15 @@
 
 - Terminal History 恢复。
 
+## Workspace 与任务恢复
+
+- 支持 Daemon 异常退出、外部宿主终止及重启后的工作环境和任务恢复，并与 Terminal History 恢复衔接。
+- 支持可恢复的 AI Coding Agent Session、任务上下文和工作进度，降低对原进程持续运行的依赖。
+
+## 发行与便携版
+
+- 支持便携版 Loomterm。Client 自动发现、启动并连接 Daemon，无需选择 Windows 生命周期模式或依赖登录启动项、系统服务及预先运行的 Daemon。
+
 ## CLI
 
 - 交互式单 Terminal Attach。
@@ -18,6 +27,10 @@
 ## GUI
 
 - Client 和 Daemon 分离后，重新处理当前暂时禁用的宠物模块。
+
+### Desktop Notifications
+
+- 优化 Windows 桌面通知后的任务栏注意力状态。当用户点击通知横幅并成功切换到发出通知的 Terminal 或对应页面后，清除该通知所触发的任务栏应用图标 Requesting Attention 效果。
 
 ### Terminal Search
 

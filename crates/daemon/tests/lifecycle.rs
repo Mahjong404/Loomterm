@@ -12,10 +12,6 @@ use serde_json::Value;
 #[path = "lifecycle/measure.rs"]
 mod measure;
 
-#[cfg(windows)]
-#[path = "lifecycle/windows_host.rs"]
-mod windows_host;
-
 const EXE: &str = env!("CARGO_BIN_EXE_loomterm-daemon");
 const TIMEOUT: Duration = Duration::from_secs(25);
 
@@ -129,13 +125,13 @@ fn hold_shell() -> [&'static str; 3] {
 }
 
 #[cfg(windows)]
-fn hold_shell() -> [&'static str; 5] {
+fn hold_shell() -> [std::ffi::OsString; 5] {
     [
-        "powershell.exe",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        r#"$value='daemon-retained'; [Console]::WriteLine('PROBE_READY'); $end=[DateTime]::UtcNow.AddSeconds(45); while (!(Test-Path -LiteralPath 'release') -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 100 }; [Console]::WriteLine($value+':'+(Get-Item -LiteralPath '.').Name); exit 37"#,
+        std::env::var_os("LOOMTERM_TEST_POWERSHELL").unwrap_or_else(|| "powershell.exe".into()),
+        "-NoProfile".into(),
+        "-NonInteractive".into(),
+        "-Command".into(),
+        r#"$value='daemon-retained'; [Console]::WriteLine('PROBE_READY'); $end=[DateTime]::UtcNow.AddSeconds(45); while (!(Test-Path -LiteralPath 'release') -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 100 }; [Console]::WriteLine($value+':'+(Get-Item -LiteralPath '.').Name); exit 37"#.into(),
     ]
 }
 
@@ -193,25 +189,17 @@ fn observe_idle_exit(_: &Instance, pid: u32) -> impl FnOnce() + use<> {
     }
 }
 
-#[cfg(windows)]
 #[test]
-#[ignore = "run by Windows independence acceptance"]
-fn production_start_capability() {
-    windows_host::check_production_start();
-}
-
-#[test]
-#[cfg_attr(windows, ignore = "requires an independent Windows Daemon host")]
-fn independent_daemon_owns_real_shells_and_can_restart() {
+fn daemon_owns_real_shells_and_can_restart() {
     let instance = Instance::new();
-    let start = ["start", "--require-independent"];
+    let start = ["start"];
     let calls: Vec<_> = (0..5)
         .map(|_| instance.command(&start).spawn().unwrap())
         .collect();
     let handles: Vec<_> = calls.into_iter().map(collect).map(response).collect();
     let identity = &handles[0]["instance"];
     assert!(identity["id"].as_str().is_some());
-    assert_eq!(identity["lifecycle"], "independent");
+    assert!(identity.get("lifecycle").is_none());
     for handle in &handles {
         assert_eq!(&handle["instance"], identity);
         assert_eq!(handle["phase"], "ready");
@@ -257,7 +245,6 @@ fn independent_daemon_owns_real_shells_and_can_restart() {
     await_idle();
     assert!(!instance.output(&["status"]).status.success());
     let replacement = instance.call(&start);
-    assert_eq!(replacement["instance"]["lifecycle"], "independent");
     assert_ne!(&replacement["instance"]["id"], &identity["id"]);
     assert!(!instance.output(&["inspect", terminal]).status.success());
     assert_eq!(instance.call(&["stop"])["phase"], "stopped");

@@ -6,6 +6,15 @@
 
 - Restore terminal history.
 
+## Workspace and task recovery
+
+- Restore the work environment and tasks after a Daemon crash, external termination, or restart, in conjunction with Terminal History recovery.
+- Support recoverable AI Coding Agent sessions, task context, and progress to reduce dependence on the original process staying alive.
+
+## Distribution and portable edition
+
+- Support a portable Loomterm edition. The Client discovers, starts, and connects to the Daemon automatically, without a Windows lifecycle choice, login entry, system service, or prestarted Daemon.
+
 ## CLI
 
 - Interactive attachment to a single Terminal.
@@ -18,6 +27,10 @@
 ## GUI
 
 - Revisit the temporarily disabled pet module after Client and Daemon separation.
+
+### Desktop Notifications
+
+- Clear the Windows taskbar Requesting Attention state associated with a desktop notification after the user clicks the notification banner and successfully navigates to its originating Terminal or page.
 
 ### Terminal Search
 

@@ -170,7 +170,7 @@ Daemon 通过有界队列向当前 GUI 租约交付桌面请求。剪贴板请�
 
 ## 7. Daemon 生命周期
 
-采用独立启停的用户级后台进程（不要求系统高权限 Service）。Hybrid 启动方式：默认按需启动，允许配置登录自启。应保证同一用户／产品运行实例的启动互斥、端点身份、就绪判定和可靠重连。
+Daemon 是可独立启停的用户级后台进程。Client 自动发现并核验同用户、同产品实例，无有效实例时按需启动。普通和便携使用都只需运行产品，无需管理员权限、系统服务、登录启动项或预先启动 Daemon。未来可选登录自启仍使用同一连接契约。
 
 | 操作／条件 | 设计语义 |
 | --- | --- |
@@ -186,9 +186,13 @@ Daemon 通过有界队列向当前 GUI 租约交付桌面请求。剪贴板请�
 
 生命周期实现由 `loomterm-daemon` 独立运行。按需启动通过已就绪的同用户端点确认实例。每次启动生成新的实例 ID，Registry 持有该实例下各 Terminal 的 Runtime，按 Worker 完成通知回收。显式停止停止接纳新 Terminal，并等待实际回收。请求超时后，Daemon 继续持有正在回收的 Runtime。
 
-Windows 使用限制到当前用户 SID 的本地命名管道，首管道实例提供排他绑定。优先复用已就绪实例，其次使用 Windows 允许的脱离方式或普通后台创建。Status 根据服务进程的实际 Job 查询报告 `independent`、`host_managed`、`host_managed_kill_on_close` 或 `unknown`。Kill-on-close 只描述已查到的直接所属 Job，外层 Job 仍可终止 Daemon 和工作 Terminal。Daemon 单独持有 Runtime，Client 退出时继续服务。需要确认实例脱离 Job 的调用者可显式使用 `start --require-independent`。Unix 使用私有目录中的实例锁和 Unix Domain Socket，核对对端 UID，后台进程建立独立会话。
+Windows 使用限制到当前用户 SID 的本地命名管道，首管道实例提供排他绑定。创建时优先使用 Windows 允许的脱离方式，必要时正常创建后台进程。Job 成员关系属于平台实现细节。外部 Job 或宿主可终止 Daemon 和工作 Terminal，Client 通过实例身份识别服务变化。Unix 使用私有目录中的实例锁和 Unix Domain Socket，核对对端 UID，后台进程建立独立会话。
 
-正常 Detach 与 Daemon stop 是两个不同操作。现有 GUI 继续以进程内方式运行。GUI Detach 随远程 Client 接入，登录自启随系统集成实施。
+远程 GUI 正常退出时 Detach，显式 Daemon stop 有序回收工作资源。恢复分三层。
+
+- **连接恢复**重新附加仍存活的 Daemon 和 Terminal，继续使用原进程、Grid、History 和 Runtime 状态。
+- **工作环境恢复**在新 Daemon 中根据持久化的 Workspace、Tab、Pane、Split、Group、启动配置和工作目录恢复布局及启动入口。基础能力由 2F 提供。
+- **任务恢复**作为后续专项，使用 Agent 原生 Resume、可恢复 Session、任务上下文和工作进度，并结合 Terminal History 恢复。恢复内容和历史并不恢复原 OS 进程。可能有副作用的任务由用户或明确授权的恢复流程启动。
 
 ## 8. Client、窗口和输入控制
 
