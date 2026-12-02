@@ -6,7 +6,7 @@ use alacritty_terminal::{
 };
 use ely_gpui_component::{
     buttons::{ButtonVariant, IconButton},
-    forms::Input,
+    forms::{Input, InputEvent},
     i18n::text,
     primitives::IconName,
     theme::ControlSize,
@@ -74,7 +74,24 @@ impl RemoteTerminal {
         });
         match header.colors().and_then(|colors| {
             let ink = Ink::new(&self.theme, &colors);
-            Ok((ink, remote_frame(header, cells, &ink, &colors, selection)?))
+            let wash = self.theme.cursor;
+            let lit = header
+                .search
+                .as_ref()
+                .filter(|result| self.search_query.as_ref() == Some(&result.query))
+                .into_iter()
+                .flat_map(|result| &result.matches)
+                .map(|hit| {
+                    (
+                        GridPoint::from(hit.start)..=GridPoint::from(hit.end),
+                        wash.opacity(if hit.current { 0.55 } else { 0.25 }),
+                    )
+                })
+                .collect::<Vec<_>>();
+            Ok((
+                ink,
+                remote_frame(header, cells, &ink, &colors, selection, &lit)?,
+            ))
         }) {
             Ok((ink, frame)) => {
                 self.ink = ink;
@@ -284,21 +301,59 @@ impl RemoteTerminal {
     }
 
     fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self
-            .query
-            .get_or_insert_with(|| cx.new(|cx| TextInput::new(window, cx)))
-            .clone();
+        if self.query.is_none() {
+            let query = cx.new(|cx| TextInput::new(window, cx));
+            let input = cx.subscribe_in(&query, window, |view, _, event, _, cx| match event {
+                InputEvent::Submit => view.search(false, cx),
+                InputEvent::Changed => view.clear_search(cx),
+                _ => {}
+            });
+            self.query = Some((query, input));
+        }
+        let (query, _) = self.query.as_ref().unwrap();
         window.focus(&query.focus_handle(cx), cx);
         cx.notify();
     }
 
     fn search(&mut self, backwards: bool, cx: &mut Context<Self>) {
-        if let Some(input) = self.query.as_ref() {
+        if let Some((input, _)) = self.query.as_ref() {
             let query = input.read(cx).text().to_string();
-            if !query.is_empty() {
-                self.send(Command::Search { query, backwards }, cx);
+            if !query.is_empty()
+                && self.send(
+                    Command::Search {
+                        query: query.clone(),
+                        backwards,
+                    },
+                    cx,
+                )
+            {
+                self.search_query = Some(query);
+                self.reproject();
+                cx.notify();
             }
         }
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.query = None;
+        self.clear_search(cx);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn clear_search(&mut self, cx: &mut Context<Self>) {
+        if self.search_query.take().is_none() {
+            return;
+        }
+        self.send(
+            Command::Search {
+                query: String::new(),
+                backwards: false,
+            },
+            cx,
+        );
+        self.reproject();
+        cx.notify();
     }
 
     pub(super) fn shortcuts(
@@ -314,17 +369,7 @@ impl RemoteTerminal {
         } else {
             mods.control && mods.shift
         };
-        if self.query.is_some() {
-            match key {
-                "escape" => {
-                    self.query = None;
-                    window.focus(&self.focus, cx);
-                    cx.notify();
-                }
-                "enter" => self.search(mods.shift, cx),
-                _ => return false,
-            }
-        } else if self.paste.is_some() {
+        if self.paste.is_some() && self.focus.is_focused(window) {
             if key == "enter" {
                 let value = self.paste.take().unwrap();
                 self.send_paste(&value, cx);
@@ -334,11 +379,20 @@ impl RemoteTerminal {
                 return true;
             }
             cx.notify();
+        } else if command && !mods.alt && key == "f" {
+            self.open_find(window, cx);
+        } else if key == "escape" && self.query.is_some() {
+            self.close_find(window, cx);
+        } else if !self.focus.is_focused(window) {
+            return false;
         } else if command && !mods.alt {
             match key {
-                "f" => self.open_find(window, cx),
                 "c" => self.copy(cx),
                 "v" => {
+                    if self.modes.contains(TermMode::PASTE_EVENTS) {
+                        self.clipboard_paste_event(cx);
+                        return true;
+                    }
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                         let bracketed = self.modes.contains(TermMode::BRACKETED_PASTE);
                         if text.len() > loomterm_daemon::protocol::MAX_FRAME {
@@ -428,13 +482,25 @@ impl RemoteTerminal {
                     .on_click(cx.listener(|view, _, window, cx| view.open_find(window, cx))),
             );
         bar = bar.child(tabs);
-        if let Some(query) = self.query.as_ref() {
+        if let Some((query, _)) = self.query.as_ref() {
             bar = bar.child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(Input::new(query).size(ControlSize::Sm))
+                    .key_context(crate::term::input::FIND)
+                    .on_action(
+                        cx.listener(|view, _: &crate::term::input::FindNewer, _, cx| {
+                            view.search(true, cx);
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .max_w(px(320.))
+                            .child(Input::new(query).size(ControlSize::Sm)),
+                    )
                     .child(
                         button("remote-older", IconName::ChevronUp, "find.previous")
                             .on_click(cx.listener(|view, _, _, cx| view.search(true, cx))),
@@ -442,6 +508,11 @@ impl RemoteTerminal {
                     .child(
                         button("remote-newer", IconName::ChevronDown, "find.next")
                             .on_click(cx.listener(|view, _, _, cx| view.search(false, cx))),
+                    )
+                    .child(
+                        button("remote-find-close", IconName::X, "dialog.close").on_click(
+                            cx.listener(|view, _, window, cx| view.close_find(window, cx)),
+                        ),
                     ),
             );
         }

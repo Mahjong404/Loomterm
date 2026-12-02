@@ -216,7 +216,8 @@ impl Screen {
     }
 
     /// Places it; a replaced one's serial and children stay.
-    pub fn place(&mut self, mut placement: Placement) {
+    pub fn place(&mut self, mut placement: Placement) -> Result<(), super::Error> {
+        const MAX_PLACEMENTS: usize = 1024;
         let key = (placement.image, placement.id);
         let same = |kept: &Placement| placement.id > 0 && (kept.image, kept.id) == key;
         match self.placements.iter().position(same) {
@@ -225,11 +226,15 @@ impl Screen {
                 self.placements[at] = placement;
             }
             None => {
+                if self.placements.len() >= MAX_PLACEMENTS {
+                    return Err(super::Error::Space);
+                }
                 self.serial += 1;
                 placement.serial = self.serial;
                 self.placements.push(placement);
             }
         }
+        Ok(())
     }
 
     /// Stores `image`; evicted images take their placements along.

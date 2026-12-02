@@ -24,11 +24,14 @@ use crate::{
 
 const MAX_CLIENTS: usize = 8;
 const GUI_LEASE_MS: u32 = 6000;
+pub(crate) mod desktop;
 
 struct GuiLease {
     token: String,
     expires: Instant,
     owner: GuiOwner,
+    graphics: Option<String>,
+    frame_due: Option<Instant>,
 }
 
 #[cfg(test)]
@@ -95,14 +98,21 @@ fn serve<'scope>(
     let mut cleanup_error = None;
     let mut gui: Option<GuiLease> = None;
     let mut searching = false;
+    let desktop = Arc::new(desktop::Desktop::new(listener.wake_handle()));
 
     loop {
         let failure = registry.finish_completed(|status| {
+            desktop.finish(&status.terminal);
             clients
                 .journal
                 .push(Some(status.terminal), EventKind::Exited, Some(status.state));
         });
         for terminal in registry.take_changes() {
+            if let Some(lease) = gui.as_mut()
+                && lease.graphics.as_deref() == Some(&terminal)
+            {
+                lease.frame_due = Some(Instant::now());
+            }
             clients
                 .journal
                 .push(Some(terminal.clone()), EventKind::Metadata, None);
@@ -116,6 +126,29 @@ fn serve<'scope>(
         let now = Instant::now();
         if gui.as_ref().is_some_and(|lease| lease.expires <= now) {
             gui = None;
+            registry.graphics_focus(None)?;
+            desktop.focus(None, |id, bytes| {
+                let _ = registry.desktop_reply(id, bytes);
+            });
+        }
+        let desktop_due = desktop.expire(now, |id, bytes| {
+            let _ = registry.desktop_reply(id, bytes);
+        });
+        if desktop.take_change() {
+            clients.journal.push(None, EventKind::Desktop, None);
+        }
+        if !stopping
+            && let Some(lease) = gui.as_mut()
+            && let Some(terminal) = &lease.graphics
+            && lease.frame_due.is_some_and(|due| due <= now)
+        {
+            let (changed, next) = registry.graphics_tick(terminal, now);
+            lease.frame_due = next.map(|delay| now + delay);
+            if changed {
+                clients
+                    .journal
+                    .push(Some(terminal.clone()), EventKind::Surface, None);
+            }
         }
         if stopping && registry.len() == 0 {
             if let Some(stop) = current_stop.take() {
@@ -190,7 +223,7 @@ fn serve<'scope>(
                 },
                 Request::Create(_) if stopping => error("Daemon is stopping"),
                 Request::Create(spec) => {
-                    let result = registry.create_launch(spec);
+                    let result = registry.create_launch(spec, &desktop);
                     if let Ok(status) = &result {
                         clients.journal.push(
                             Some(status.terminal.clone()),
@@ -211,6 +244,11 @@ fn serve<'scope>(
                 Request::Close { terminal: id } => {
                     let result = registry.close(&id);
                     if let Ok((status, true)) = &result {
+                        if gui.as_ref().and_then(|lease| lease.graphics.as_deref())
+                            == Some(id.as_str())
+                        {
+                            desktop.focus(None, |_, _| {});
+                        }
                         clients.journal.push(
                             Some(id),
                             EventKind::Stopping,
@@ -271,6 +309,19 @@ fn serve<'scope>(
                     },
                     Err(cause) => error(format!("{cause:#}")),
                 },
+                Request::ImagePage {
+                    terminal,
+                    revision,
+                    version,
+                    offset,
+                } => match registry.image_page(&terminal, revision, version, offset) {
+                    Ok(page) => Reply::ImagePage { page },
+                    Err(cause) if cause.is::<StaleCapture>() => Reply::Error {
+                        code: SURFACE_EXPIRED,
+                        message: cause.to_string(),
+                    },
+                    Err(cause) => error(format!("{cause:#}")),
+                },
                 Request::Scroll {
                     terminal,
                     lines,
@@ -289,7 +340,12 @@ fn serve<'scope>(
                         .as_ref()
                         .is_some_and(|g| g.token == lease && g.expires > Instant::now())
                     {
-                        if stopping || searching {
+                        if query.is_empty() {
+                            match registry.clear_search(&terminal) {
+                                Ok(()) => Reply::Ok,
+                                Err(cause) => error(format!("{cause:#}")),
+                            }
+                        } else if stopping || searching {
                             error("Daemon is stopping or a search is already running")
                         } else {
                             match registry.prepare_search(&terminal, query, backwards) {
@@ -334,10 +390,97 @@ fn serve<'scope>(
                         }
                     }
                 }
-                Request::GuiAttach { token } => gui_attach(&mut gui, token, owner),
+                Request::GraphicsFocus { lease, terminal } => {
+                    match gui
+                        .as_mut()
+                        .filter(|owner| owner.token == lease && owner.expires > Instant::now())
+                    {
+                        Some(owner) if !stopping => {
+                            match registry.graphics_focus(Some(&terminal)) {
+                                Ok(()) => {
+                                    desktop.focus(Some(&terminal), |id, bytes| {
+                                        let _ = registry.desktop_reply(id, bytes);
+                                    });
+                                    owner.graphics = Some(terminal);
+                                    owner.frame_due = Some(Instant::now());
+                                    Reply::Ok
+                                }
+                                Err(cause) => error(format!("{cause:#}")),
+                            }
+                        }
+                        _ => error("GUI lease has expired or belongs to another client"),
+                    }
+                }
+                Request::DesktopEvent { lease, terminal } => {
+                    gui_reply(gui.as_ref(), Some(&lease), || Reply::Desktop {
+                        event: desktop.take(&terminal),
+                    })
+                }
+                Request::DesktopCommit {
+                    lease,
+                    terminal,
+                    ticket,
+                } => gui_reply(gui.as_ref(), Some(&lease), || {
+                    if !registry.desktop_active(&terminal) {
+                        return error("Terminal is no longer active");
+                    }
+                    let lease_expires = gui.as_ref().expect("validated GUI lease").expires;
+                    match desktop.commit(&terminal, ticket, lease_expires) {
+                        Ok(millis) => Reply::DesktopCommit { millis },
+                        Err(cause) => error(format!("{cause:#}")),
+                    }
+                }),
+                Request::DesktopReply {
+                    lease,
+                    terminal,
+                    ticket,
+                    bytes,
+                    finished,
+                } => gui_reply(gui.as_ref(), Some(&lease), || {
+                    match desktop.reply(&terminal, ticket, bytes, finished, |bytes| {
+                        registry.desktop_reply(&terminal, bytes)
+                    }) {
+                        Err(cause)
+                            if cause
+                                .downcast_ref::<io::Error>()
+                                .is_some_and(|cause| cause.kind() == io::ErrorKind::WouldBlock) =>
+                        {
+                            Reply::Error {
+                                code: protocol::DESKTOP_BUSY,
+                                message: "Terminal reply queue is full".into(),
+                            }
+                        }
+                        result => unit(result),
+                    }
+                }),
+                Request::NotificationReply {
+                    lease,
+                    terminal,
+                    response,
+                } => gui_reply(gui.as_ref(), Some(&lease), || {
+                    unit(
+                        desktop::notification_reply(response)
+                            .and_then(|bytes| registry.desktop_reply(&terminal, bytes)),
+                    )
+                }),
+                Request::GuiAttach { token } => {
+                    let fresh = token.is_none();
+                    let reply = gui_attach(&mut gui, token, owner);
+                    if fresh && matches!(reply, Reply::GuiAttached { .. }) {
+                        registry.graphics_focus(None)?;
+                        desktop.focus(None, |id, bytes| {
+                            let _ = registry.desktop_reply(id, bytes);
+                        });
+                    }
+                    reply
+                }
                 Request::GuiDetach { token } => {
                     if gui.as_ref().is_some_and(|lease| lease.token == token) {
                         gui = None;
+                        registry.graphics_focus(None)?;
+                        desktop.focus(None, |id, bytes| {
+                            let _ = registry.desktop_reply(id, bytes);
+                        });
                         Reply::Ok
                     } else {
                         error("GUI lease has expired or belongs to another client")
@@ -377,7 +520,16 @@ fn serve<'scope>(
         let deadline = if stopping {
             current_stop.as_ref().map(|stop| stop.deadline)
         } else {
-            gui.as_ref().map(|lease| lease.expires).or(idle_deadline)
+            gui.as_ref()
+                .map(|lease| {
+                    lease
+                        .frame_due
+                        .map_or(lease.expires, |frame| frame.min(lease.expires))
+                })
+                .or(idle_deadline)
+                .into_iter()
+                .chain(desktop_due)
+                .min()
         };
         let connection = match listener.accept(deadline, clients.active < MAX_CLIENTS) {
             Ok(connection) => connection,
@@ -524,6 +676,14 @@ fn gui_control(
     token: Option<&str>,
     operation: impl FnOnce() -> anyhow::Result<()>,
 ) -> Reply {
+    gui_reply(lease, token, || unit(operation()))
+}
+
+fn gui_reply(
+    lease: Option<&GuiLease>,
+    token: Option<&str>,
+    operation: impl FnOnce() -> Reply,
+) -> Reply {
     if let Some(token) = token
         && !lease.is_some_and(|lease| lease.token == token && lease.expires > Instant::now())
     {
@@ -532,7 +692,7 @@ fn gui_control(
             message: "GUI lease has expired or belongs to another client".into(),
         };
     }
-    unit(operation())
+    operation()
 }
 
 fn terminal(result: anyhow::Result<protocol::TerminalStatus>) -> Reply {
@@ -597,6 +757,8 @@ fn gui_attach(gui: &mut Option<GuiLease>, token: Option<String>, owner: GuiOwner
                 token: token.clone(),
                 expires,
                 owner,
+                graphics: None,
+                frame_due: None,
             });
             token
         }

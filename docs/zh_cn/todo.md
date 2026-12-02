@@ -28,6 +28,10 @@
 
 - Client 和 Daemon 分离后，重新处理当前暂时禁用的宠物模块。
 
+### Desktop Notifications
+
+- 优化 Windows 桌面通知后的任务栏注意力状态。当用户点击通知横幅并成功切换到发出通知的 Terminal 或对应页面后，清除该通知所触发的任务栏应用图标 Requesting Attention 效果。
+
 ### Terminal Search
 
 - 修复搜索框点击穿透及焦点异常。点击搜索框时，鼠标容易作用于下方的 Terminal 内容，搜索框未获得焦点。具体原因待确认，安排在 Client 与 Daemon 分离完成后处理。

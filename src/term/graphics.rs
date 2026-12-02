@@ -24,6 +24,43 @@ pub struct Pictures {
 }
 
 impl Pictures {
+    pub(crate) fn remote(
+        &mut self,
+        placements: &[loomterm_daemon::surface::ImagePlacement],
+        textures: &std::collections::BTreeMap<u64, Arc<RenderImage>>,
+    ) -> (Vec<Shown>, Vec<Arc<RenderImage>>) {
+        let shown: Vec<_> = placements
+            .iter()
+            .filter_map(|placement| {
+                let image = placement.image;
+                let texture = textures.get(&image.version)?;
+                let (layer, whole, clip) = placement.geometry().ok()?;
+                Some(Shown {
+                    layer,
+                    picture: self
+                        .built
+                        .entry(image.version)
+                        .or_insert_with(|| Arc::clone(texture))
+                        .clone(),
+                    whole: bounds(whole),
+                    clip: bounds(clip),
+                })
+            })
+            .collect();
+        let mut stale = Vec::new();
+        self.built.retain(|version, image| {
+            let keep = textures.contains_key(version)
+                && placements
+                    .iter()
+                    .any(|placement| placement.image.version == *version);
+            if !keep {
+                stale.push(Arc::clone(image));
+            }
+            keep
+        });
+        (shown, stale)
+    }
+
     pub fn shown(
         &mut self,
         shared: &Shared,
@@ -75,12 +112,15 @@ fn bounds(rect: CellBounds) -> Bounds<f32> {
 
 /// GPUI expects BGRA pixels.
 fn texture(image: Picture<'_>) -> RenderImage {
-    let mut pixels = image.rgba.to_vec();
+    render_image(image.width, image.height, image.rgba.to_vec())
+}
+
+pub(crate) fn render_image(width: u32, height: u32, mut pixels: Vec<u8>) -> RenderImage {
     for pixel in pixels.chunks_exact_mut(4) {
         pixel.swap(0, 2);
     }
-    let buffer = RgbaImage::from_raw(image.width, image.height, pixels)
-        .expect("an image's pixels fill its size");
+    let buffer =
+        RgbaImage::from_raw(width, height, pixels).expect("an image's pixels fill its size");
     RenderImage::new([Frame::new(buffer)])
 }
 

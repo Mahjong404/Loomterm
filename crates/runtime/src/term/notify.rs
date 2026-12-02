@@ -1,9 +1,10 @@
 use base64::Engine;
+use serde::{Deserialize, Serialize};
 
 use super::status::BASE64;
 
 /// A notification a program asks for: OSC 9, 777 or 99.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Notice {
     /// OSC 99's identifier, which updates, closes and answers name; none for OSC 9, 777 and OSC 99 without one.
     pub id: Option<String>,
@@ -19,7 +20,7 @@ pub struct Notice {
 }
 
 /// Where a program's work stands, OSC 9;4.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Progress {
     Remove,
     Set(Option<u8>),
@@ -29,7 +30,7 @@ pub enum Progress {
 }
 
 /// What a program asks of notifications and progress.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Ask {
     Show(Notice),
     /// Closes the notification this id names: OSC 99's `p=close`.

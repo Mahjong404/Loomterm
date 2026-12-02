@@ -1,6 +1,9 @@
 use std::{
     collections::HashMap,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use super::{Error, frames::Animation};
@@ -15,11 +18,11 @@ pub(super) struct Image {
     pub number: u32,
     pub width: u32,
     pub height: u32,
-    pub pixels: Vec<u8>,
+    pub pixels: Arc<Vec<u8>>,
     pub transient: bool,
     /// When it was stored: newest answers, oldest goes first.
     pub generation: u64,
-    /// What shows, a texture's key; a new frame changes it.
+    /// The base pixels' immutable texture key.
     pub version: u64,
     /// Its frames past the first, once animation names it.
     pub animation: Option<Animation>,
@@ -32,7 +35,7 @@ impl Image {
             number: 0,
             width,
             height,
-            pixels,
+            pixels: Arc::new(pixels),
             transient,
             generation: 0,
             version: 0,
@@ -46,16 +49,33 @@ impl Image {
     }
 
     /// The pixels shown now: its current frame's.
-    pub fn shown(&self) -> &[u8] {
+    pub fn shown(&self) -> &Arc<Vec<u8>> {
         let current = self
             .animation
             .as_ref()
             .map_or(0, |animation| animation.current);
-        self.frame(current + 1).expect("the current frame is there")
+        self.frame_pixels(current + 1)
+            .expect("the current frame is there")
+    }
+
+    pub fn shown_version(&self) -> u64 {
+        self.animation
+            .as_ref()
+            .and_then(|animation| {
+                animation
+                    .current
+                    .checked_sub(1)
+                    .map(|i| &animation.frames[i])
+            })
+            .map_or(self.version, |frame| frame.version)
     }
 
     /// Frame `number`, 1 its own pixels; none past the last.
     pub fn frame(&self, number: usize) -> Option<&[u8]> {
+        self.frame_pixels(number).map(|pixels| pixels.as_slice())
+    }
+
+    fn frame_pixels(&self, number: usize) -> Option<&Arc<Vec<u8>>> {
         match number {
             0 => None,
             1 => Some(&self.pixels),
@@ -66,19 +86,21 @@ impl Image {
     pub fn frame_mut(&mut self, number: usize) -> Option<&mut Vec<u8>> {
         match number {
             0 => None,
-            1 => Some(&mut self.pixels),
-            _ => Some(&mut self.animation.as_mut()?.frames.get_mut(number - 2)?.pixels),
+            1 => {
+                self.version = fresh();
+                Some(Arc::make_mut(&mut self.pixels))
+            }
+            _ => {
+                let frame = self.animation.as_mut()?.frames.get_mut(number - 2)?;
+                frame.version = fresh();
+                Some(Arc::make_mut(&mut frame.pixels))
+            }
         }
-    }
-
-    /// A new version: what shows changed.
-    pub fn changed(&mut self) {
-        self.version = fresh();
     }
 }
 
 /// One count for both screens, so textures never collide.
-fn fresh() -> u64 {
+pub(super) fn fresh() -> u64 {
     static COUNT: AtomicU64 = AtomicU64::new(1);
     COUNT.fetch_add(1, Ordering::Relaxed)
 }

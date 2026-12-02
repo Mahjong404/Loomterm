@@ -13,6 +13,9 @@ const ROOT: &str = "LOOMTERM_TEST_SUPERVISED_DAEMON_ROOT";
 const IDLE: Duration = Duration::from_secs(4);
 const TIMEOUT: Duration = Duration::from_secs(15);
 
+mod desktop;
+mod graphics;
+
 #[cfg(windows)]
 #[test]
 fn gui_lease_client_child() {

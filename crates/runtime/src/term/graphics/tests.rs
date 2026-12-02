@@ -40,12 +40,15 @@ fn a_direct_image_is_stored_as_rgba_and_answered() {
     );
     let image = graphics.image(31).expect("stored");
     assert_eq!((image.width, image.height), (2, 1));
-    assert_eq!(image.pixels, [1, 2, 3, 255, 4, 5, 6, 255]);
+    assert_eq!(image.pixels.as_slice(), [1, 2, 3, 255, 4, 5, 6, 255]);
     assert_eq!(
         send(&mut graphics, "i=2,p=4,s=1,v=1", &[9, 8, 7, 6]),
         reply("i=2,p=4", "OK")
     );
-    assert_eq!(graphics.image(2).expect("stored").pixels, [9, 8, 7, 6]);
+    assert_eq!(
+        graphics.image(2).expect("stored").pixels.as_slice(),
+        [9, 8, 7, 6]
+    );
     // Without an id or a number, it is stored unanswered.
     assert_eq!(send(&mut graphics, "s=1,v=1", &[0; 4]), None);
     assert_eq!(ids(&graphics).len(), 3);
@@ -101,7 +104,7 @@ fn chunks_join_answer_once_at_the_end_and_keep_their_first_quiet() {
         raw(&mut graphics, &format!("m=0;{last}")),
         reply("i=5", "OK")
     );
-    assert_eq!(graphics.image(5).expect("stored").pixels, pixels);
+    assert_eq!(graphics.image(5).expect("stored").pixels.as_slice(), pixels);
     // q=1 on the first chunk holds for the last.
     raw(
         &mut graphics,
@@ -129,7 +132,7 @@ fn zlib_and_png_decode_to_rgba() {
         reply("i=1", "OK")
     );
     assert_eq!(
-        graphics.image(1).expect("stored").pixels,
+        graphics.image(1).expect("stored").pixels.as_slice(),
         [10, 20, 30, 255, 40, 50, 60, 255]
     );
     let rgba = image::RgbaImage::from_raw(1, 2, vec![1, 2, 3, 4, 5, 6, 7, 8]).expect("pixels");
@@ -140,7 +143,7 @@ fn zlib_and_png_decode_to_rgba() {
     assert_eq!(send(&mut graphics, "i=2,f=100", &png), reply("i=2", "OK"));
     let image = graphics.image(2).expect("stored");
     assert_eq!((image.width, image.height), (1, 2));
-    assert_eq!(image.pixels, [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(image.pixels.as_slice(), [1, 2, 3, 4, 5, 6, 7, 8]);
     let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     zlib.write_all(&png).expect("it compresses");
     let both = zlib.finish().expect("it ends");
@@ -205,7 +208,7 @@ fn a_reused_id_replaces_its_image() {
     let mut graphics = Graphics::new(0, (80, 24), (10, 20));
     send(&mut graphics, "i=4,s=1,v=1", &[1; 4]);
     send(&mut graphics, "i=4,s=1,v=1", &[2; 4]);
-    assert_eq!(graphics.image(4).expect("stored").pixels, [2; 4]);
+    assert_eq!(graphics.image(4).expect("stored").pixels.as_slice(), [2; 4]);
     // The old image goes as the new starts, even failing.
     send(&mut graphics, "i=4,s=1,v=1", &[3; 3]);
     assert!(ids(&graphics).is_empty());

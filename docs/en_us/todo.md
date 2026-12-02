@@ -28,6 +28,10 @@
 
 - Revisit the temporarily disabled pet module after Client and Daemon separation.
 
+### Desktop Notifications
+
+- Clear the Windows taskbar Requesting Attention state associated with a desktop notification after the user clicks the notification banner and successfully navigates to its originating Terminal or page.
+
 ### Terminal Search
 
 - Fix click-through and focus in the search field. A click may reach the Terminal content beneath the field and leave it unfocused. Investigate and fix after Client and Daemon separation.

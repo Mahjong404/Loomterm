@@ -251,7 +251,7 @@ fn owns(pid: u32, tag: &str) -> bool {
 }
 
 /// `text` as markup reads it as text.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -272,7 +272,7 @@ fn finished(status: Option<i32>, words: &I18n) -> String {
 }
 
 /// A program's notification as posted: its title, then its body, each line shown as text.
-fn said(notice: &Notice) -> String {
+pub(crate) fn said(notice: &Notice) -> String {
     let lines = notice.title.lines().chain(notice.body.lines());
     let shown: Vec<String> = lines.map(plain).filter(|line| !line.is_empty()).collect();
     shown.join("\n")

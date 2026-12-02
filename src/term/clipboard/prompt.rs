@@ -22,64 +22,70 @@ impl TerminalView {
     /// The read asking, over the window; Escape denies it.
     pub(in crate::term) fn clipboard_prompt(&self, cx: &Context<Self>) -> Option<Dialog> {
         let asking = self.clips.asking.as_ref()?;
-        let types = asking.read.mimes.join(" ");
-        let detail = match &asking.read.pass {
-            Some(pass) => text(
-                cx,
-                "et.clipboard.named",
-                &[("name", &plain(&pass.name)), ("types", &types)],
-            ),
-            None => text(cx, "et.clipboard.unnamed", &[("types", &types)]),
-        };
         let view = cx.entity();
-        let decide = move |allow, always| {
-            let view = view.clone();
-            move |cx: &mut App| view.update(cx, |view, cx| view.decide(allow, always, cx))
-        };
-        let closed = decide(false, false);
-        let mut dialog = Dialog::new(
-            "clipboard-read",
-            text(cx, "et.clipboard.title", &[]),
-            move |_, cx| closed(cx),
-        )
-        .detail(detail)
-        .child(preview(asking.item.as_ref(), cx));
-        let button = |id: &'static str, key: &str, allow, always, variant| {
-            let label = text(cx, key, &[]);
-            let pick = decide(allow, always);
-            move |close: ely_gpui_component::overlays::Close| {
-                Button::new(id, label)
-                    .variant(variant)
-                    .on_click(move |_, window, cx| {
-                        pick(cx);
-                        close(window, cx);
-                    })
-            }
-        };
+        Some(read_prompt(asking, cx, move |allow, always, cx| {
+            view.update(cx, |view, cx| view.decide(allow, always, cx))
+        }))
+    }
+}
+
+pub(crate) fn read_prompt(
+    asking: &super::Asking,
+    cx: &App,
+    decide: impl Fn(bool, bool, &mut App) + Clone + 'static,
+) -> Dialog {
+    let types = asking.read.mimes.join(" ");
+    let detail = match &asking.read.pass {
+        Some(pass) => text(
+            cx,
+            "et.clipboard.named",
+            &[("name", &plain(&pass.name)), ("types", &types)],
+        ),
+        None => text(cx, "et.clipboard.unnamed", &[("types", &types)]),
+    };
+    let closed = decide.clone();
+    let mut dialog = Dialog::new(
+        "clipboard-read",
+        text(cx, "et.clipboard.title", &[]),
+        move |_, cx| closed(false, false, cx),
+    )
+    .detail(detail)
+    .child(preview(asking.item.as_ref(), cx));
+    let button = |id: &'static str, key: &str, allow, always, variant| {
+        let label = text(cx, key, &[]);
+        let pick = decide.clone();
+        move |close: ely_gpui_component::overlays::Close| {
+            Button::new(id, label)
+                .variant(variant)
+                .on_click(move |_, window, cx| {
+                    pick(allow, always, cx);
+                    close(window, cx);
+                })
+        }
+    };
+    dialog = dialog.action(button(
+        "clipboard-deny",
+        "et.clipboard.deny",
+        false,
+        false,
+        ButtonVariant::Secondary,
+    ));
+    if asking.read.pass.is_some() {
         dialog = dialog.action(button(
-            "clipboard-deny",
-            "et.clipboard.deny",
-            false,
-            false,
+            "clipboard-always",
+            "et.clipboard.always",
+            true,
+            true,
             ButtonVariant::Secondary,
         ));
-        if asking.read.pass.is_some() {
-            dialog = dialog.action(button(
-                "clipboard-always",
-                "et.clipboard.always",
-                true,
-                true,
-                ButtonVariant::Secondary,
-            ));
-        }
-        Some(dialog.action(button(
-            "clipboard-allow",
-            "et.clipboard.allow",
-            true,
-            false,
-            ButtonVariant::Primary,
-        )))
     }
+    dialog.action(button(
+        "clipboard-allow",
+        "et.clipboard.allow",
+        true,
+        false,
+        ButtonVariant::Primary,
+    ))
 }
 
 /// The clipboard's first lines of text, its image, its files.

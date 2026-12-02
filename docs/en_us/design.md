@@ -65,11 +65,19 @@ After the early shutdown fix and combined regression land, the independent Runti
 
 ## User Daemon lifecycle
 
-Stages 2A Runtime compilation, 2B User Daemon, 2C Local IPC, and 2D Native Client have landed. The experimental `loomterm --remote` window attaches to and switches Terminals through IPC. Windows Release smoke verified the original Shell’s variable and working directory after normal and forced GUI exit. Stage 2E covers Kitty graphics and desktop services. Stage 2F provides layout and launch data persistence. Full task recovery is separate follow-up work.
+Stages 2A Runtime compilation, 2B User Daemon, 2C Local IPC, 2D Native Client, and transparent connection have landed. The experimental `loomterm --remote` window attaches to and switches Terminals through IPC. Windows Release smoke verified the original Shell’s variable and working directory after normal and forced GUI exit. Stage 2F provides layout and launch data persistence. Full task recovery is separate follow-up work.
 
 `loomterm-daemon` exposes lifecycle control, Terminal operations, and bounded state inspection. Each connection carries one length-prefixed JSON request with a 64 KiB frame limit. The Client starts the Daemon on demand and verifies instance identity. The Windows ZIP places the Daemon and bundled ConPTY beside the GUI.
 
 Windows service acceptance exercises normal startup, reconnect, interaction, shutdown, and reclamation. A controlled Job test verifies Shell state after launcher exit, process and endpoint loss on closure of a kill-on-close Job, and rejection of the old Terminal ID by the replacement instance. A platform test can separately verify permitted breakaway on a suitable host.
+
+## Kitty graphics and desktop services
+
+Remote text updates, controls, and pixel pages run independently. Looping animations can reuse a bounded pixel cache. Clipboard and OSC 99 use GPUI desktop operations, with notification close and expiry subject to platform support.
+
+## Stage 2F shared layout and persistence
+
+Stage 2F begins after 2E lands. Map the existing split tree and Tab, Group, and Pane operations, then integrate shared layout state into the Daemon. Persistent layout IDs are separate from Terminal IDs scoped to the current Daemon instance. Layout edits and GUI reconnect reuse existing Terminals while that instance lives. After restart, persisted layout and launch information restore the workspace, and Terminals receive IDs under the new instance. Migration of the existing `sessions.json` and handling of invalid launch settings need dedicated validation. The Daemon writes shared layout and the Client saves its own UI settings.
 
 ## Open implementation decisions
 

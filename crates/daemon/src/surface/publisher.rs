@@ -3,7 +3,7 @@ use std::{collections::VecDeque, fmt};
 use anyhow::{Context as _, ensure};
 use serde::{Deserialize, Serialize};
 
-use super::{Surface, SurfaceChunk, SurfaceDelta, SurfaceHeader};
+use super::{ImagePage, Surface, SurfaceChunk, SurfaceDelta, SurfaceHeader};
 
 const RETAINED_SURFACES: usize = 4;
 
@@ -31,9 +31,14 @@ pub enum SurfaceUpdate {
 pub struct Publisher {
     captures: VecDeque<(String, Surface)>,
     revision: u64,
+    focused: Option<String>,
 }
 
 impl Publisher {
+    pub(crate) fn focus(&mut self, terminal: Option<String>) {
+        self.focused = terminal;
+    }
+
     /// Publish after releasing the Term lock. Revisions belong to this Publisher.
     pub fn publish(
         &mut self,
@@ -76,7 +81,12 @@ impl Publisher {
             },
         };
         if self.captures.len() == RETAINED_SURFACES {
-            self.captures.pop_front();
+            let evict = self
+                .captures
+                .iter()
+                .position(|(id, _)| self.focused.as_ref() != Some(id))
+                .expect("only one capture can be focused");
+            self.captures.remove(evict);
         }
         let id = previous.map_or_else(|| terminal.to_owned(), |(id, _)| id);
         self.captures.push_back((id, capture));
@@ -117,6 +127,22 @@ impl Publisher {
         };
         self.touch(index);
         Ok(update)
+    }
+
+    pub fn image_page(
+        &self,
+        terminal: &str,
+        revision: u64,
+        version: u64,
+        offset: usize,
+    ) -> anyhow::Result<ImagePage> {
+        let index = self.position(terminal).ok_or(StaleCapture)?;
+        let surface = &self.captures[index].1;
+        ensure!(
+            surface.header.revision >= revision && surface.pixels.contains_key(&version),
+            StaleCapture
+        );
+        ImagePage::encode(&surface.pixels, version, offset)
     }
 
     fn position(&self, terminal: &str) -> Option<usize> {

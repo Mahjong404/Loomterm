@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 anyhow = "1"
+base64 = "0.22"
 dirs = "7"
 getrandom = "0.3"
 loomterm-runtime = { path = "../runtime" }

@@ -12,16 +12,21 @@ use anyhow::{Context, ensure};
 use std::{sync::Arc, time::Instant};
 
 use super::Registry;
+use crate::surface::{MAX_SEARCH_MATCHES, SurfaceMatch, SurfaceSearch};
 
 pub(super) struct Search {
     query: String,
     last: Option<Match>,
+    regex: Box<RegexSearch>,
+    grid_epoch: u64,
 }
 
 pub(crate) struct Task {
     grid: Arc<FairMutex<Term<loomterm_runtime::term::Listener>>>,
     epoch: u64,
-    state: Search,
+    activity: Arc<super::Activity>,
+    query: String,
+    last: Option<(u64, Match)>,
     backwards: bool,
 }
 
@@ -31,6 +36,17 @@ pub(crate) struct Found {
 }
 
 impl Registry {
+    pub(crate) fn clear_search(&mut self, id: &str) -> anyhow::Result<()> {
+        let number = self.terminal_id(id)?;
+        if let Some(terminal) = self.terminals.get_mut(&number) {
+            terminal.search_epoch = terminal.search_epoch.wrapping_add(1);
+            if terminal.search.take().is_some() {
+                terminal.activity.mark();
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn prepare_search(
         &self,
         id: &str,
@@ -51,59 +67,66 @@ impl Registry {
             .search
             .as_ref()
             .filter(|s| s.query == query)
-            .and_then(|s| s.last.clone());
+            .and_then(|s| s.last.clone().map(|hit| (s.grid_epoch, hit)));
         Ok(Task {
             grid: terminal.pty.term.clone(),
             epoch: terminal.search_epoch,
-            state: Search { query, last },
+            activity: terminal.activity.clone(),
+            query,
+            last,
             backwards,
         })
     }
 
-    pub(crate) fn finish_search(&mut self, id: &str, found: Found) -> anyhow::Result<bool> {
+    pub(crate) fn finish_search(&mut self, id: &str, mut found: Found) -> anyhow::Result<bool> {
         let number = self.terminal_id(id)?;
         let terminal = self
             .terminals
             .get_mut(&number)
             .context("Terminal closed during search")?;
+        let mut term = terminal.pty.term.lock();
         ensure!(
-            !terminal.stopping
-                && found.epoch == terminal.search_epoch
-                && !terminal
-                    .activity
-                    .pending
-                    .load(std::sync::atomic::Ordering::Acquire),
+            !terminal.stopping && found.epoch == terminal.search_epoch,
             "Terminal changed during search"
         );
+        let changed = found.state.grid_epoch != terminal.activity.grid_epoch();
+        if changed {
+            found.state.last = None;
+        }
         let matched = found.state.last.is_some();
         if let Some(hit) = &found.state.last {
-            let mut term = terminal.pty.term.lock();
             let point = *hit.start();
             ensure!(
                 point == point.grid_clamp(&*term, Boundary::Grid),
                 "Search result left the grid"
             );
             term.scroll_to_point(point);
-            drop(term);
-            terminal.activity.mark();
         }
+        drop(term);
         terminal.search = Some(found.state);
+        terminal.activity.mark();
+        ensure!(
+            !changed,
+            "Terminal changed during search; retry to navigate"
+        );
         Ok(matched)
     }
 }
 
 impl Task {
-    pub(crate) fn run(mut self, deadline: Instant) -> anyhow::Result<Found> {
-        let mut regex = literal_pattern(&self.state.query)?;
+    pub(crate) fn run(self, deadline: Instant) -> anyhow::Result<Found> {
+        let mut regex = literal_pattern(&self.query)?;
         let backwards = self.backwards;
         let term = self.grid.lock();
+        let grid_epoch = self.activity.grid_epoch();
         let top = Line(-(term.grid().display_offset() as i32));
         let direction = if backwards {
             Direction::Left
         } else {
             Direction::Right
         };
-        let origin = match (&self.state.last, backwards) {
+        let last = self.last.filter(|(epoch, _)| *epoch == grid_epoch);
+        let origin = match (last.as_ref().map(|(_, hit)| hit), backwards) {
             (Some(last), false) => {
                 last.end()
                     .grid_clamp(&*term, Boundary::Grid)
@@ -118,18 +141,107 @@ impl Task {
             (None, true) => Point::new(top + term.screen_lines() - 1, term.last_column()),
         };
         drop(term);
-        self.state.last = scan(
+        let last = scan(
             &self.grid,
             &mut regex,
-            self.state.query.chars().count(),
+            self.query.chars().count(),
             origin,
             direction,
             deadline,
         )?;
         Ok(Found {
             epoch: self.epoch,
-            state: self.state,
+            state: Search {
+                query: self.query,
+                last,
+                regex: Box::new(regex),
+                grid_epoch,
+            },
         })
+    }
+}
+
+impl Search {
+    pub(super) fn visible<T>(&mut self, term: &Term<T>, grid_epoch: u64) -> SurfaceSearch {
+        if self.grid_epoch != grid_epoch {
+            self.last = None;
+        }
+        let top = Point::new(Line(-(term.grid().display_offset() as i32)), Column(0));
+        let bottom = Point::new(top.line + term.screen_lines() - 1, term.last_column());
+        // Include a literal crossing either viewport edge, including wide cells.
+        let margin = self.query.chars().count() * 3;
+        let start = top.sub(term, Boundary::Grid, margin);
+        let grid_end = Point::new(term.bottommost_line(), term.last_column());
+        let mut end = bottom.add(term, Boundary::Grid, margin);
+        while end < grid_end && skipped_end(term, end, true) {
+            end = end.add(term, Boundary::Grid, 1);
+        }
+        let mut cursor = start;
+        let mut matches = Vec::new();
+        while cursor <= bottom && matches.len() < MAX_SEARCH_MATCHES {
+            let Some(hit) = term.regex_search_right(&mut self.regex, cursor, end) else {
+                break;
+            };
+            if *hit.start() < cursor || *hit.end() > end || *hit.start() > bottom {
+                break;
+            }
+            if *hit.end() >= top {
+                matches.push(SurfaceMatch {
+                    start: (*hit.start()).into(),
+                    end: (*hit.end()).into(),
+                    current: self.last.as_ref() == Some(&hit),
+                });
+            }
+            let next = hit.end().add(term, Boundary::Grid, 1);
+            if next <= *hit.end() {
+                break;
+            }
+            cursor = next;
+        }
+        // Backward navigation can pick an occurrence that overlaps the forward scan.
+        if let Some(hit) = self.last.as_ref()
+            && !matches.iter().any(|hit| hit.current)
+            && *hit.start() >= start
+            && *hit.start() <= bottom
+            && *hit.end() >= top
+            && *hit.end() <= end
+            && term
+                .regex_search_right(&mut self.regex, *hit.start(), end)
+                .as_ref()
+                == Some(hit)
+        {
+            matches.retain(|other| {
+                Point::from(other.end) < *hit.start() || Point::from(other.start) > *hit.end()
+            });
+            if matches.len() == MAX_SEARCH_MATCHES {
+                matches.pop();
+            }
+            matches.push(SurfaceMatch {
+                start: (*hit.start()).into(),
+                end: (*hit.end()).into(),
+                current: true,
+            });
+            matches.sort_unstable_by_key(|hit| Point::from(hit.start));
+        }
+        SurfaceSearch {
+            query: self.query.clone(),
+            matches,
+        }
+    }
+}
+
+fn skipped_end<T>(term: &Term<T>, point: Point, forward: bool) -> bool {
+    let flags = term.grid()[point].flags;
+    if forward {
+        flags.intersects(Flags::WIDE_CHAR | Flags::LEADING_WIDE_CHAR_SPACER)
+    } else {
+        flags.contains(Flags::WIDE_CHAR_SPACER)
+            || (flags.contains(Flags::WIDE_CHAR)
+                && point.column == Column(0)
+                && point.line > term.topmost_line()
+                && term.grid()[point.sub(term, Boundary::Grid, 1)]
+                    .flags
+                    .contains(Flags::LEADING_WIDE_CHAR_SPACER))
     }
 }
 
@@ -181,20 +293,7 @@ fn scan<T>(
             // Alacritty skips wide-character spacers while searching. Pick an inclusive
             // end the iterator actually visits so it cannot wrap past the page limit.
             while end + 1 < count {
-                let p = point(end);
-                let flags = term.grid()[p].flags;
-                let skipped = if forward {
-                    flags.intersects(Flags::WIDE_CHAR | Flags::LEADING_WIDE_CHAR_SPACER)
-                } else {
-                    flags.contains(Flags::WIDE_CHAR_SPACER)
-                        || (flags.contains(Flags::WIDE_CHAR)
-                            && p.column == Column(0)
-                            && p.line > top
-                            && term.grid()[p.sub(&*term, Boundary::Grid, 1)]
-                                .flags
-                                .contains(Flags::LEADING_WIDE_CHAR_SPACER))
-                };
-                if !skipped {
+                if !skipped_end(&term, point(end), forward) {
                     break;
                 }
                 end += 1;
@@ -244,6 +343,28 @@ mod tests {
         term::{Config, Term, test::TermSize},
         vte::ansi::Processor,
     };
+
+    #[test]
+    fn viewport_highlights_are_recomputed_with_a_wrapped_wide_match() {
+        let mut term = Term::new(Config::default(), &TermSize::new(5, 4), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, "1234a界\r\na界".as_bytes());
+        let mut search = Search {
+            query: "a界".into(),
+            last: Some(Point::new(Line(0), Column(4))..=Point::new(Line(1), Column(1))),
+            regex: Box::new(literal_pattern("a界").unwrap()),
+            grid_epoch: 0,
+        };
+        let before = search.visible(&term, 0).matches;
+        assert_eq!(before.len(), 2);
+        assert!(before[0].current);
+        assert_eq!(before[0].start.line, 0);
+        assert_eq!(before[0].end.line, 1);
+        parser.advance(&mut term, b"\x1b[1;5HX");
+        let after = search.visible(&term, 1).matches;
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0], before[1]);
+    }
 
     #[test]
     fn literal_search_crosses_wrap_and_advances_past_the_match() {

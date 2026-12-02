@@ -65,11 +65,19 @@ Windows 的 `through_conpty::readiness::windows_headless_runtime_combines_shell_
 
 ## 用户 Daemon 生命周期
 
-2A Runtime 编译边界、2B 用户 Daemon、2C Local IPC 及 2D Native Client 已合入。实验入口 `loomterm --remote` 通过 IPC 附加和切换 Terminal。Windows Release Smoke 核对了 GUI 正常关闭和强制结束后原 Shell 的变量及工作目录。2E 处理 Kitty 图像和桌面服务，2F 提供布局和启动信息持久化，完整任务恢复另行设计。
+2A Runtime 编译边界、2B 用户 Daemon、2C Local IPC、2D Native Client 和透明连接已合入。`loomterm --remote` 通过 IPC 附加和切换 Terminal。Windows Release Smoke 核对了 GUI 正常关闭和强制结束后原 Shell 的变量及工作目录。2F 提供布局和启动信息持久化。完整任务恢复另行设计。
 
 `loomterm-daemon` 提供生命周期控制、终端操作及有界状态读取。连接使用长度前缀和 JSON 请求，最大片段为 64 KiB，每个连接执行一个请求。Client 按需启动且核验实例身份。Windows ZIP 随 GUI 提供同目录 Daemon 和 bundled ConPTY。
 
 Windows 按普通用户路径验收启动、重连、交互、停止和回收。受控 Job 测试验证启动者退出后保留 Shell 状态、关闭 Kill-on-close Job 后进程和端点消失，以及新实例拒绝旧 Terminal ID。条件合适时可额外运行验证合法脱离的底层测试。
+
+## Kitty 图像与桌面服务
+
+远程 Client 与 Daemon 独立刷新文字、控制操作及像素分页。循环动画可复用有界像素缓存。剪贴板和 OSC 99 通知复用平台 GPUI 操作，其中通知关闭和到期受平台支持限制。
+
+## 2F 共享布局与持久化
+
+2F 在 2E 合入后开始。先梳理现有 Split 树及 Tab、Group、Pane 的操作，再将布局状态接入 Daemon。持久布局 ID 与当前 Daemon 实例的 Terminal ID 分离。活动实例内的布局修改和 GUI 重连复用原有 Terminal。Daemon 重启后用持久布局和启动信息恢复工作环境，Terminal 获得新实例下的 ID。已有 `sessions.json` 的迁移及无效启动配置的处理需要单独验证。Daemon 单写共享布局，Client 保存自己的界面设置。
 
 ## 当前待定设计
 

@@ -1,7 +1,8 @@
+mod desktop;
 mod interaction;
 mod network;
 
-use std::{ffi::OsString, ops::Range, path::PathBuf, rc::Rc};
+use std::{collections::BTreeMap, ffi::OsString, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use alacritty_terminal::{
     term::{TermMode, color::Colors},
@@ -9,11 +10,12 @@ use alacritty_terminal::{
 };
 use anyhow::{Context as _, ensure};
 use ely_gpui_component::forms::TextInput;
+use ely_gpui_component::primitives::FocusScope;
 use gpui::{
     App, AppContext, Bounds, Context, EntityInputHandler, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, ParentElement, Pixels, Point,
-    Render, ScrollWheelEvent, Size, Styled, Task, TitlebarOptions, UTF16Selection, Window,
-    WindowBounds, WindowOptions, div, point, px, size,
+    IntoElement, KeyBinding, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, ParentElement,
+    Pixels, Point, Render, ScrollWheelEvent, Size, Styled, Task, TitlebarOptions, UTF16Selection,
+    Window, WindowBounds, WindowOptions, div, point, px, size,
 };
 use gpui::{Entity, Subscription};
 use loomterm_daemon::{
@@ -27,6 +29,7 @@ use crate::{
     settings::Settings,
     term::{
         frame::{Frame, GridView, remote_frame, remote_grid, remote_look},
+        graphics::Pictures,
         ink::Ink,
         keys::{self, Action, Key, Kitty},
     },
@@ -56,6 +59,11 @@ pub fn open(root: PathBuf, cx: &mut App) -> anyhow::Result<()> {
     crate::settings::SettingsStore::init(cx)?;
     crate::i18n::init(cx);
     crate::interface::init(cx);
+    cx.bind_keys([KeyBinding::new(
+        "shift-enter",
+        crate::term::input::FindNewer,
+        Some(crate::term::input::FIND_INPUT),
+    )]);
     #[cfg(target_os = "linux")]
     themes::omarchy::start(cx)?;
     let settings = crate::settings::SettingsStore::get(cx);
@@ -86,6 +94,28 @@ pub fn open(root: PathBuf, cx: &mut App) -> anyhow::Result<()> {
         return Err(error).context("open Loomterm remote window");
     }
     cx.set_app_identity(app::APP_ID, "Loomterm");
+    cx.on_system_notification_response(|response, cx| {
+        let tag = response.tag;
+        for window in cx
+            .windows()
+            .into_iter()
+            .filter_map(|window| window.downcast::<RemoteTerminal>())
+        {
+            if window
+                .update(cx, |view, window, cx| {
+                    if view.notification_pressed(&tag, cx) {
+                        window.activate_window();
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false)
+            {
+                break;
+            }
+        }
+    });
     cx.on_app_quit(move |_| {
         quit.close();
         let completed = completed.take();
@@ -110,6 +140,7 @@ struct RemoteTerminal {
     connection: Connection,
     settings: Settings,
     theme: themes::TerminalTheme,
+    focus_scope: FocusHandle,
     focus: FocusHandle,
     frame: Rc<Frame>,
     ink: Ink,
@@ -117,10 +148,15 @@ struct RemoteTerminal {
     active: Option<String>,
     tabs: Vec<TerminalStatus>,
     viewport: Option<(SurfaceHeader, Vec<alacritty_terminal::term::cell::Cell>)>,
+    pictures: Pictures,
+    pixels: BTreeMap<u64, Arc<gpui::RenderImage>>,
     geometry: Option<(Bounds<Pixels>, Size<Pixels>)>,
     pointer: interaction::Pointer,
-    query: Option<Entity<TextInput>>,
+    query: Option<(Entity<TextInput>, Subscription)>,
+    search_query: Option<String>,
+    held_keys: BTreeMap<KeyIdentity, String>,
     paste: Option<String>,
+    desktop: desktop::Desktop,
     focused: bool,
     _focus: [Subscription; 3],
     notice: Option<String>,
@@ -146,12 +182,12 @@ impl RemoteTerminal {
     ) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
         focus.focus(window, cx);
-        let updates = cx.spawn(async move |view, cx| {
+        let updates = cx.spawn_in(window, async move |view, cx| {
             while let Some(updates) = updates.next().await {
                 if view
-                    .update(cx, |view, cx| {
+                    .update_in(cx, |view, window, cx| {
                         for update in updates {
-                            view.update_surface(update, cx);
+                            view.update_surface(update, window, cx);
                         }
                     })
                     .is_err()
@@ -179,6 +215,7 @@ impl RemoteTerminal {
         let refocus =
             |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| view.refocus(window, cx);
         Self {
+            focus_scope: cx.focus_handle(),
             _focus: [
                 cx.observe_window_activation(window, refocus),
                 cx.on_focus(&focus, window, refocus),
@@ -187,10 +224,15 @@ impl RemoteTerminal {
             active: None,
             tabs: Vec::new(),
             viewport: None,
+            pictures: Pictures::default(),
+            pixels: BTreeMap::new(),
             geometry: None,
             pointer: Default::default(),
             query: None,
+            search_query: None,
+            held_keys: BTreeMap::new(),
             paste: None,
+            desktop: desktop::Desktop::default(),
             focused: true,
             connection,
             settings: crate::settings::SettingsStore::get(cx).clone(),
@@ -213,21 +255,52 @@ impl RemoteTerminal {
         }
     }
 
-    fn update_surface(&mut self, update: Update, cx: &mut Context<Self>) {
+    fn update_surface(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>) {
         match update {
             Update::Active(id) => {
+                if self.active.as_ref() != Some(&id) {
+                    use gpui::Focusable as _;
+                    if self
+                        .query
+                        .as_ref()
+                        .is_some_and(|(input, _)| input.focus_handle(cx).is_focused(window))
+                    {
+                        window.focus(&self.focus, cx);
+                    }
+                    self.query = None;
+                    self.search_query = None;
+                    self.held_keys.clear();
+                }
                 self.active = Some(id);
                 self.viewport = None;
+                self.pixels.clear();
                 self.frame = Rc::new(Frame::default());
                 self.pointer = Default::default();
                 self.finished = None;
                 self.marked = None;
                 self.paste = None;
+                self.desktop.clear_clipboard();
                 self.modes = TermMode::empty();
                 self.size = None;
                 self.blink = false;
             }
             Update::Tabs(tabs) => self.tabs = tabs,
+            Update::Images {
+                terminal,
+                mut pictures,
+            } => {
+                if self.active.as_deref() == Some(&terminal)
+                    && let Some((header, _)) = &self.viewport
+                {
+                    pictures.retain(|version, _| {
+                        header
+                            .images
+                            .iter()
+                            .any(|placement| placement.image.version == *version)
+                    });
+                    self.pixels = pictures;
+                }
+            }
             Update::Surface {
                 terminal,
                 header,
@@ -250,6 +323,12 @@ impl RemoteTerminal {
                 }
                 self.modes = TermMode::from_bits_truncate(header.modes);
                 self.blink = header.cursor.blinking;
+                self.pixels.retain(|version, _| {
+                    header
+                        .images
+                        .iter()
+                        .any(|placement| placement.image.version == *version)
+                });
                 self.viewport = Some((header, cells));
                 self.reproject();
             }
@@ -259,6 +338,19 @@ impl RemoteTerminal {
                 }
             }
             Update::Notice(notice) => self.notice = Some(notice),
+            Update::Disconnected => {
+                self.desktop.clear_clipboard();
+                self.clear_notifications(cx);
+            }
+            Update::Desktop(event) => self.desktop_event(event, cx),
+            Update::DesktopCompleted { terminal, ticket } => {
+                self.desktop_completed(&terminal, ticket)
+            }
+            Update::DesktopCommit {
+                terminal,
+                ticket,
+                until,
+            } => self.desktop_commit(&terminal, ticket, until, cx),
             Update::Finished {
                 terminal,
                 state,
@@ -282,6 +374,7 @@ impl RemoteTerminal {
                 self.notice = None;
                 self.blink = false;
                 self.marked = None;
+                self.desktop.clear_clipboard();
             }
         }
         cx.notify();
@@ -294,8 +387,15 @@ impl RemoteTerminal {
         if self.finished.is_some() && !matches!(command, Command::Select(_) | Command::New) {
             return false;
         }
+        let dismiss_clipboard =
+            matches!(command, Command::Select(_) | Command::New | Command::Close);
         match self.connection.send(self.active.clone(), command) {
-            Ok(()) => true,
+            Ok(()) => {
+                if dismiss_clipboard {
+                    self.desktop.clear_clipboard();
+                }
+                true
+            }
             Err(message) => {
                 self.notice = Some(message.into());
                 cx.notify();
@@ -306,8 +406,23 @@ impl RemoteTerminal {
 
     fn key(&mut self, stroke: &Keystroke, action: Action, cx: &mut Context<Self>) {
         let mods = stroke.modifiers;
+        let identity = KeyIdentity::of(&stroke.key);
+        let pressed = (action == Action::Release)
+            .then(|| self.held_keys.remove(&identity))
+            .flatten();
+        let name = match action {
+            Action::Press => stroke.key.as_str(),
+            Action::Repeat => self
+                .held_keys
+                .get(&identity)
+                .map_or(stroke.key.as_str(), String::as_str),
+            Action::Release => match &pressed {
+                Some(name) => name,
+                None => return,
+            },
+        };
         let key = Key {
-            name: &stroke.key,
+            name,
             text: stroke.key_char.as_deref().unwrap_or_default(),
             shift: mods.shift,
             ctrl: mods.control,
@@ -325,9 +440,28 @@ impl RemoteTerminal {
             text: mode.contains(TermMode::REPORT_ASSOCIATED_TEXT),
         };
         if let Some(bytes) = keys::encode(&key, mode.contains(TermMode::APP_CURSOR), kitty) {
-            self.send(Command::Input(bytes), cx);
+            if self.send(Command::Input(bytes), cx) && kitty.events && action == Action::Press {
+                self.held_keys.insert(identity, stroke.key.clone());
+            }
             cx.stop_propagation();
         }
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum KeyIdentity {
+    #[cfg(windows)]
+    Code(u16),
+    Name(String),
+}
+
+impl KeyIdentity {
+    fn of(name: &str) -> Self {
+        #[cfg(windows)]
+        if let Some((code, _)) = crate::term::win32::virtual_key(name) {
+            return Self::Code(code);
+        }
+        Self::Name(name.to_owned())
     }
 }
 
@@ -372,7 +506,17 @@ impl Render for RemoteTerminal {
             .px(px(self.settings.padding_x))
             .py(px(self.settings.padding_y))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if view.shortcuts(event, window, cx) || view.query.is_some() || view.paste.is_some()
+                if view.shortcuts(event, window, cx)
+                    || !view.focus.is_focused(window)
+                    || view.paste.is_some()
+                {
+                    return;
+                }
+                if event.is_held
+                    && view.modes.contains(TermMode::REPORT_EVENT_TYPES)
+                    && !view
+                        .held_keys
+                        .contains_key(&KeyIdentity::of(&event.keystroke.key))
                 {
                     return;
                 }
@@ -389,13 +533,16 @@ impl Render for RemoteTerminal {
                 }
             }))
             .on_key_up(cx.listener(|view, event: &KeyUpEvent, _, cx| {
-                if view.query.is_none() && view.paste.is_none() {
-                    view.key(&event.keystroke, Action::Release, cx)
-                }
+                view.key(&event.keystroke, Action::Release, cx);
             }));
         let look = match remote_look(&self.settings, self.settings.font_size, &self.ink, window) {
             Ok(look) => look,
-            Err(error) => return root.child(format!("{error:#}")),
+            Err(error) => {
+                return FocusScope::new(&self.focus_scope)
+                    .root()
+                    .size_full()
+                    .child(root.child(format!("{error:#}")));
+            }
         };
         let grid = remote_grid(
             cx.entity(),
@@ -403,12 +550,20 @@ impl Render for RemoteTerminal {
             cursor,
             self.marked.clone(),
             look,
-            (Vec::new(), Vec::new()),
+            self.pictures.remote(
+                self.viewport
+                    .as_ref()
+                    .map_or(&[], |(header, _)| header.images.as_slice()),
+                &self.pixels,
+            ),
         );
         let bar = self.toolbar(cx);
         let grid = self.interactive_grid(grid, cx);
-        root.child(bar)
-            .child(grid)
+        FocusScope::new(&self.focus_scope)
+            .root()
+            .size_full()
+            .child(root.child(bar).child(grid))
+            .children(self.clipboard_prompt(cx))
             .children(self.notice.iter().map(|notice| {
                 div()
                     .absolute()

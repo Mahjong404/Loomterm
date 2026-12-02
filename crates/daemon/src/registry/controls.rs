@@ -177,7 +177,7 @@ impl Registry {
             !terminal.stopping && terminal.pty.try_resize(size, cell),
             "Terminal is stopping"
         );
-        terminal.activity.mark();
+        terminal.activity.grid_changed();
         Ok(())
     }
 

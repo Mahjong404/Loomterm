@@ -3,14 +3,27 @@ use std::{
     path::PathBuf,
 };
 
-use crate::surface::{SurfaceChunk, SurfaceUpdate};
+use crate::surface::{ImagePage, SurfaceChunk, SurfaceUpdate};
+use loomterm_runtime::term::{clipboard, pty::DesktopEvent};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub const MAX_FRAME: usize = 64 * 1024;
 pub const VERSION: u32 = 1;
 pub const SURFACE_EXPIRED: i32 = -32010;
-pub const CAPABILITIES: &[&str] = &["terminal.v1", "events.v1", "surface.v1", "gui.v1"];
+pub const DESKTOP_BUSY: i32 = -32011;
+pub const NOTIFICATION_LIMIT: usize = 32;
+// An OSC 5522 refusal can echo the request ID and add framing and a status.
+pub const DESKTOP_REPLY_PART: usize = clipboard::BODY + 64;
+pub const DESKTOP_REPLY_MAX: usize = 64 * 1024 * 1024;
+pub const CAPABILITIES: &[&str] = &[
+    "terminal.v1",
+    "events.v1",
+    "surface.v1",
+    "gui.v1",
+    "graphics.v1",
+    "desktop.v1",
+];
 const METHODS: &[&str] = &[
     "hello",
     "status",
@@ -27,6 +40,12 @@ const METHODS: &[&str] = &[
     "events",
     "surface",
     "surface_page",
+    "image_page",
+    "graphics_focus",
+    "desktop_event",
+    "desktop_commit",
+    "desktop_reply",
+    "notification_reply",
     "scroll",
     "search",
     "gui_attach",
@@ -96,6 +115,37 @@ pub enum Request {
         revision: u64,
         start: usize,
         row: Option<usize>,
+    },
+    ImagePage {
+        terminal: String,
+        revision: u64,
+        version: u64,
+        offset: usize,
+    },
+    GraphicsFocus {
+        lease: String,
+        terminal: String,
+    },
+    DesktopEvent {
+        lease: String,
+        terminal: String,
+    },
+    DesktopCommit {
+        lease: String,
+        terminal: String,
+        ticket: u64,
+    },
+    DesktopReply {
+        lease: String,
+        terminal: String,
+        ticket: u64,
+        bytes: String,
+        finished: bool,
+    },
+    NotificationReply {
+        lease: String,
+        terminal: String,
+        response: NotificationReply,
     },
     Scroll {
         terminal: String,
@@ -185,6 +235,7 @@ pub struct Palette {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
+    Desktop,
     Created,
     Exited,
     Metadata,
@@ -292,6 +343,15 @@ pub enum Reply {
     SurfacePage {
         page: SurfaceChunk,
     },
+    ImagePage {
+        page: ImagePage,
+    },
+    Desktop {
+        event: Option<DesktopRequest>,
+    },
+    DesktopCommit {
+        millis: u32,
+    },
     GuiAttached {
         token: String,
         lease_ms: u32,
@@ -304,6 +364,21 @@ pub enum Reply {
         code: i32,
         message: String,
     },
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct DesktopRequest {
+    pub terminal: String,
+    pub ticket: u64,
+    pub event: DesktopEvent,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NotificationReply {
+    Activated { id: String },
+    Alive { id: String, active: Vec<String> },
+    Untracked { id: String },
 }
 
 #[derive(Debug, Deserialize, Serialize)]

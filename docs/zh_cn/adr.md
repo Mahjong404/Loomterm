@@ -75,3 +75,13 @@ Windows 启动使用 `CreateProcessW` 禁用句柄继承，避免 Daemon 持有�
 Daemon 为最近访问的至多四个 Terminal 各保留一份视口快照。分页绑定实例、Terminal 和版本，行级更新还绑定基础版本。Client 收齐并验证所有页后才替换绘制缓存，过期时重新读取快照。单活动 GUI 通过限时租约附加，释放租约后 Terminal 仍归 Registry 持有。
 
 Windows 新的附加请求可在旧 GUI 的进程句柄表明其已退出时立即回收租约。Daemon 从管道获得身份，为每个租约保留至多一个句柄。无法取得句柄时按租约期限回收。
+
+### 图像版本与独立像素分页
+
+Daemon 在 Term 和 Graphics 的既定锁序内采集位置与不可变像素引用。多个 Placement 可共用同一像素版本。Surface 更新只携带图像引用，Client 在独立工作线程按页读取 36 KiB 像素并校验版本。并发的文字刷新可以继续使用相同版本，替换、删除及切换 Terminal 会使旧结果失效。每个视口最多投影 128 个 Placement 和 64 MiB 的不同像素，便于沿用现有 64 KiB 控制帧。Base64 和短连接的代价由大图实测决定是否需要进一步调整。
+
+Client 按每次视图附加区分图像结果，快速切回同一 Terminal 时仍可发布已缓存的有效像素。搜索范围随同一份 Surface 修订号提交，Daemon 从活动 Grid 投影有界可见匹配。Grid 变化后旧的当前匹配坐标失效，Client 仅绘制当前查询的结果。
+
+剪贴板待处理状态绑定 GUI 租约、活动 Terminal 和请求编号。Client 复用已有许可交互，执行写入前向 Daemon 领取一次有效提交。Daemon 限制队列和请求寿命。读取回复按完整 OSC 帧写入，扩展协议的待写数据使用既有输入预算。
+
+Client 为仍可见的动画保留近期像素版本，最多额外缓存 64 帧和 32 MiB。停止、隐藏或替换动画后清除相应帧。GPUI 继续按当前视口释放不可见纹理。OSC 99 通知通过有界队列交付，按 Terminal 管理 ID 和活动列表。回执核验 GUI 租约和来源 Terminal，系统通知缺少关闭回调时报告 `untracked`。

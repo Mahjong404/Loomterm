@@ -128,6 +128,7 @@ pub fn remote_frame(
     ink: &Ink,
     colors: &Colors,
     selection: Option<SelectionRange>,
+    lit: &[(Match, Hsla)],
 ) -> anyhow::Result<Frame> {
     anyhow::ensure!(
         header.viewport_cell_count()? == cells.len(),
@@ -160,7 +161,7 @@ pub fn remote_frame(
             (point, cell)
         }),
         ink,
-        &[],
+        lit,
         None,
     ))
 }
@@ -184,6 +185,7 @@ fn project<'a>(
     let mut rows = vec![Row::default(); view.rows];
     let at = view.cursor.point;
     let mut cursor = None;
+    let mut matches = lit;
     for (point, cell) in cells {
         let row = (point.line.0 + offset) as usize;
         let mut look = style(cell, ink, view.colors);
@@ -197,14 +199,25 @@ fn project<'a>(
                     && column.0 != 0
                     && contains(Point::new(line, column - 1)))
         };
-        if view
+        let selected = view
             .selection
             .as_ref()
-            .is_some_and(|range| covers(&|at| range.contains(at)))
-        {
+            .is_some_and(|range| covers(&|at| range.contains(at)));
+        if selected {
             look.bg = Some(ink.selection);
             look.fg = ink.selection_text.unwrap_or(look.fg);
-        } else if let Some((_, wash)) = lit.iter().find(|(hit, _)| covers(&|at| hit.contains(&at)))
+        }
+        // Matches arrive in grid order. Retain a previous column for the wide spacer.
+        let prior = Point::new(point.line, Column(point.column.0.saturating_sub(1)));
+        while matches.first().is_some_and(|(hit, _)| *hit.end() < prior) {
+            matches = &matches[1..];
+        }
+        let next = Point::new(point.line, point.column + 1);
+        if !selected
+            && let Some((_, wash)) = matches
+                .iter()
+                .take_while(|(hit, _)| *hit.start() <= next)
+                .find(|(hit, _)| covers(&|at| hit.contains(&at)))
         {
             look.bg = Some(*wash);
         }
@@ -479,8 +492,15 @@ mod tests {
                     .unwrap();
             let colors = header.colors().unwrap();
             let cells = header.decode_cells(&chunk.cells).unwrap();
-            let remote =
-                remote_frame(&header, &cells, &Ink::new(theme, &colors), &colors, None).unwrap();
+            let remote = remote_frame(
+                &header,
+                &cells,
+                &Ink::new(theme, &colors),
+                &colors,
+                None,
+                &[],
+            )
+            .unwrap();
             assert_eq!(remote.rows, local.rows);
             assert_eq!(remote.cursor, local.cursor);
             assert_eq!(remote.caret, local.caret);

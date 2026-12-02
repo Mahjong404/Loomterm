@@ -41,10 +41,16 @@ fn a_file_reads_from_its_offset_for_its_size_and_stays() {
     let path = bytes(&file);
     let first = send(&mut graphics, "i=1,t=f,f=24,s=1,v=1,O=2,S=3", &path);
     assert_eq!(first, reply(1, "OK"));
-    assert_eq!(graphics.image(1).expect("stored").pixels, [1, 2, 3, 255]);
+    assert_eq!(
+        graphics.image(1).expect("stored").pixels.as_slice(),
+        [1, 2, 3, 255]
+    );
     let rest = send(&mut graphics, "i=2,t=f,f=24,s=1,v=1,O=3", &path);
     assert_eq!(rest, reply(2, "OK"));
-    assert_eq!(graphics.image(2).expect("stored").pixels, [2, 3, 9, 255]);
+    assert_eq!(
+        graphics.image(2).expect("stored").pixels.as_slice(),
+        [2, 3, 9, 255]
+    );
     assert!(file.exists());
 }
 
@@ -159,7 +165,10 @@ fn shared_memory_is_read_then_unlinked() {
         send(&mut graphics, "i=1,t=s,s=1,v=1,O=2", name.as_bytes()),
         reply(1, "OK")
     );
-    assert_eq!(graphics.image(1).expect("stored").pixels, [1, 2, 3, 4]);
+    assert_eq!(
+        graphics.image(1).expect("stored").pixels.as_slice(),
+        [1, 2, 3, 4]
+    );
     // SAFETY: a NUL-ended name.
     #[cfg(target_os = "macos")]
     let again = unsafe { libc::shm_open(c.as_ptr(), libc::O_RDONLY, 0 as libc::c_uint) };
@@ -212,7 +221,10 @@ fn shared_memory_is_read_then_closed() {
         send(&mut graphics, "i=1,t=s,s=1,v=1,O=2", name.as_bytes()),
         reply(1, "OK")
     );
-    assert_eq!(graphics.image(1).expect("stored").pixels, [1, 2, 3, 4]);
+    assert_eq!(
+        graphics.image(1).expect("stored").pixels.as_slice(),
+        [1, 2, 3, 4]
+    );
     // SAFETY: the handle made above.
     unsafe { CloseHandle(handle) };
     assert_eq!(

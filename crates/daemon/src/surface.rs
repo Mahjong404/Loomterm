@@ -17,7 +17,9 @@ use alacritty_terminal::{
 use anyhow::{Context as _, ensure};
 use serde::{Deserialize, Serialize};
 
+mod graphics;
 mod publisher;
+pub use graphics::{ImagePage, ImagePlacement, ImageRef};
 pub use publisher::{Publisher, StaleCapture, SurfaceUpdate};
 
 pub const MAX_COLUMNS: usize = 512;
@@ -303,6 +305,25 @@ pub struct SurfaceHeader {
     pub selection: Option<SurfaceSelection>,
     pub modes: u32,
     pub color_overrides: Vec<(usize, [u8; 3])>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImagePlacement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<Box<SurfaceSearch>>,
+}
+
+pub(crate) const MAX_SEARCH_MATCHES: usize = 256;
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SurfaceSearch {
+    pub query: String,
+    pub matches: Vec<SurfaceMatch>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SurfaceMatch {
+    pub start: SurfacePoint,
+    pub end: SurfacePoint,
+    pub current: bool,
 }
 
 pub fn cell_count(columns: usize, lines: usize) -> anyhow::Result<usize> {
@@ -343,6 +364,24 @@ impl SurfaceHeader {
                 "invalid terminal selection"
             );
         }
+        graphics::validate(&self.images)?;
+        if let Some(search) = &self.search {
+            let top = -(self.display_offset as i32);
+            let bottom = top + self.lines as i32;
+            ensure!(
+                !search.query.is_empty()
+                    && search.query.len() <= 512
+                    && search.matches.len() <= MAX_SEARCH_MATCHES
+                    && search.matches.iter().all(|hit| {
+                        contains(hit.start)
+                            && contains(hit.end)
+                            && hit.start.line < bottom
+                            && hit.end.line >= top
+                            && Point::from(hit.start) <= Point::from(hit.end)
+                    }),
+                "invalid terminal search projection"
+            );
+        }
         Ok(count)
     }
 
@@ -380,11 +419,20 @@ impl SurfaceHeader {
 }
 
 /// An immutable capture kept by the publisher while its pages are fetched.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Surface {
     pub header: SurfaceHeader,
     cells: Vec<SurfaceCell>,
+    pixels: graphics::Pixels,
 }
+
+impl PartialEq for Surface {
+    fn eq(&self, other: &Self) -> bool {
+        self.header == other.header && self.cells == other.cells
+    }
+}
+
+impl Eq for Surface {}
 
 /// A contiguous region of row-major cells, starting at a zero-based cell offset.
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -426,6 +474,8 @@ impl Surface {
             color_overrides: (0..COUNT)
                 .filter_map(|index| content.colors[index].map(|Rgb { r, g, b }| (index, [r, g, b])))
                 .collect(),
+            images: Vec::new(),
+            search: None,
         };
         header.viewport_cell_count()?;
         let mut cells = Vec::with_capacity(count);
@@ -434,7 +484,38 @@ impl Surface {
             cells.push(SurfaceCell::capture(indexed.cell, &mut extra_remaining)?);
         }
         ensure!(cells.len() == count, "terminal viewport cell count changed");
-        Ok(Self { header, cells })
+        Ok(Self {
+            header,
+            cells,
+            pixels: Default::default(),
+        })
+    }
+
+    pub(crate) fn capture_pty(pty: &loomterm_runtime::term::Pty) -> anyhow::Result<Self> {
+        Self::capture_pty_with(pty, |_, _| {})
+    }
+
+    pub(crate) fn capture_pty_with(
+        pty: &loomterm_runtime::term::Pty,
+        decorate: impl FnOnce(&Term<loomterm_runtime::term::Listener>, &mut SurfaceHeader),
+    ) -> anyhow::Result<Self> {
+        let term = pty.term.lock();
+        let mut surface = Self::capture(&term, 0)?;
+        decorate(&term, &mut surface.header);
+        let shared = pty.graphics();
+        if shared.has_placements() {
+            let runs = if shared.has_virtual_placements() {
+                loomterm_runtime::term::graphics::runs(&term)
+            } else {
+                Vec::new()
+            };
+            (surface.header.images, surface.pixels) = graphics::capture(shared.shown(
+                &runs,
+                surface.header.display_offset,
+                (surface.header.columns, surface.header.lines),
+            ));
+        }
+        Ok(surface)
     }
 
     pub fn cells(&self) -> &[SurfaceCell] {
