@@ -158,7 +158,7 @@ impl Workspace {
             return registry.create_launch(launch, desktop);
         }
         let mut next = self.layout.clone();
-        let pane = next.add(String::new(), Launch::from_spec(&launch), None)?;
+        let pane = next.add_tab(String::new(), Launch::from_spec(&launch), None)?;
         self.create_bound(next, pane, launch, registry, desktop)
     }
 
@@ -177,6 +177,26 @@ impl Workspace {
         }
         self.live.insert(pane, status.terminal.clone());
         Ok(status)
+    }
+
+    fn duplicate_launch(&self, pane: PaneId, registry: &Registry) -> anyhow::Result<Launch> {
+        let mut launch = self
+            .layout
+            .launches
+            .get(&pane)
+            .context("Unknown Pane ID")?
+            .clone();
+        if let Some(cwd) = self
+            .live
+            .get(&pane)
+            .and_then(|id| registry.local_folder(id))
+        {
+            let prior = std::mem::replace(&mut launch.cwd, cwd);
+            if launch.validate().is_err() {
+                launch.cwd = prior;
+            }
+        }
+        Ok(launch)
     }
 
     pub(crate) fn edit(
@@ -199,30 +219,22 @@ impl Workspace {
             spec
         };
         let (pane, launch) = match edit {
-            Edit::NewTab { name, launch } => (next.add(name, launch.clone(), None)?, launch),
+            Edit::NewTab { name, launch } => (next.add_tab(name, launch.clone(), None)?, launch),
             Edit::Split {
                 tab,
                 pane,
                 axis,
                 launch,
-            } => (
-                next.add(String::new(), launch.clone(), Some((tab, pane, axis)))?,
-                launch,
-            ),
+            } => (next.split(tab, pane, axis, launch.clone())?, launch),
             Edit::Duplicate { tab, pane, axis } => {
-                let mut launch = next.launches.get(&pane).context("Unknown Pane ID")?.clone();
-                if let Some(cwd) = self
-                    .live
-                    .get(&pane)
-                    .and_then(|id| registry.local_folder(id))
-                {
-                    let prior = std::mem::replace(&mut launch.cwd, cwd);
-                    if launch.validate().is_err() {
-                        launch.cwd = prior;
-                    }
-                }
+                let launch = self.duplicate_launch(pane, registry)?;
+                (next.split(tab, pane, axis, launch.clone())?, launch)
+            }
+            Edit::DuplicateTab { tab } => {
+                let source = next.tab_mut(tab)?.focused;
+                let launch = self.duplicate_launch(source, registry)?;
                 (
-                    next.add(String::new(), launch.clone(), Some((tab, pane, axis)))?,
+                    next.add_tab(String::new(), launch.clone(), Some(tab))?,
                     launch,
                 )
             }

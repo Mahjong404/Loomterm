@@ -195,11 +195,7 @@ impl RemoteWorkspace {
                     }),
             )
             .item(Self::edit_item(
-                Edit::Duplicate {
-                    tab: id,
-                    pane: tab.focused,
-                    axis: Axis::Horizontal,
-                },
+                Edit::DuplicateTab { tab: id },
                 text(cx, "et.session.duplicate", &[]),
                 IconName::Copy,
                 cx,

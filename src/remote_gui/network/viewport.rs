@@ -47,6 +47,11 @@ impl State {
             .then(|| self.visible.keys().cloned().collect())
     }
 
+    pub(super) fn visible_for_focus_change(&self, terminal: &str) -> Option<Vec<String>> {
+        (self.visible(terminal) && self.focused.as_deref() != Some(terminal))
+            .then(|| self.visible.keys().cloned().collect())
+    }
+
     pub(super) fn set(
         &mut self,
         terminals: Vec<String>,
@@ -558,9 +563,13 @@ mod tests {
             .set(vec!["one".into(), "two".into()], Some("one".into()))
             .unwrap();
         let two = state.visible["two"];
-        state
-            .set(vec!["one".into(), "two".into()], Some("two".into()))
-            .unwrap();
+        let press = Command::MousePress(vec![1]);
+        assert!(!state.accepts("two", &press, true));
+        assert!(state.visible_for_focus_change("one").is_none());
+        assert!(state.visible_for_focus_change("hidden").is_none());
+        let visible = state.visible_for_focus_change("two").unwrap();
+        state.set(visible, Some("two".into())).unwrap();
+        assert!(state.accepts("two", &press, true));
         assert_eq!(state.visible["two"], two);
         assert!(state.accepts("one", &Command::FocusReport(false), true));
         assert!(!state.accepts("one", &Command::Input(vec![1]), true));

@@ -355,7 +355,25 @@ fn workspace_duplicate_uses_live_local_directory_without_waiting_for_save() {
     );
     assert!(duplicate.remote.is_none());
     registry.stop_all();
-    registry.wait_after_endpoint_loss(TIMEOUT).unwrap();
+    // Reap without draining the activity queue to exercise a coalesced folder report and exit.
+    until("terminal shutdowns", || {
+        let failure = registry.finish_completed(
+            |status, folder| {
+                if let Some(folder) = folder {
+                    workspace.note_folder(&status.terminal, folder);
+                }
+            },
+            |_| {},
+        );
+        assert!(failure.is_none(), "{failure:?}");
+        (registry.len() == 0).then_some(())
+    });
+    workspace.save_folders().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.root.join("workspace.json")).unwrap()).unwrap();
+    let pane = tab.focused.0.to_string();
+    let saved_folder = saved["layout"]["launches"][pane]["cwd"].as_str().unwrap();
+    assert_eq!(PathBuf::from(saved_folder).canonicalize().unwrap(), local);
 }
 
 struct Fixture {

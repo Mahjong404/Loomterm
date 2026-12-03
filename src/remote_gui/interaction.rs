@@ -169,7 +169,15 @@ impl RemoteTerminal {
             },
             MouseMode { tracking, format },
         ) {
-            self.send(Command::Input(bytes), cx);
+            let command = if !self.standalone
+                && gesture == Gesture::Press
+                && matches!(button, Some(Button::Left | Button::Middle | Button::Right))
+            {
+                Command::MousePress(bytes)
+            } else {
+                Command::Input(bytes)
+            };
+            self.send(command, cx);
             return true;
         }
         false

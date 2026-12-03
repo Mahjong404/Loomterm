@@ -125,6 +125,9 @@ pub enum Edit {
         pane: PaneId,
         axis: Axis,
     },
+    DuplicateTab {
+        tab: TabId,
+    },
     Open {
         pane: PaneId,
     },
@@ -203,39 +206,61 @@ impl LayoutState {
         Ok(id)
     }
 
-    pub(super) fn add(
+    pub(super) fn split(
+        &mut self,
+        tab: TabId,
+        at: PaneId,
+        axis: Axis,
+        launch: Launch,
+    ) -> anyhow::Result<PaneId> {
+        launch.validate()?;
+        let pane = PaneId(self.id()?);
+        let current = self.tab_mut(tab)?;
+        ensure!(
+            current.layout.order().len() < MAX_PANES,
+            "Tab has too many Panes"
+        );
+        ensure!(current.layout.split(at, axis, pane), "Unknown Pane in Tab");
+        current.focused = pane;
+        self.selected = Some(tab);
+        self.launches.insert(pane, launch);
+        Ok(pane)
+    }
+
+    pub(super) fn add_tab(
         &mut self,
         name: String,
         launch: Launch,
-        split: Option<(TabId, PaneId, Axis)>,
+        after: Option<TabId>,
     ) -> anyhow::Result<PaneId> {
         launch.validate()?;
         validate_name(&name)?;
+        ensure!(self.tabs.len() < MAX_TABS, "Workspace has too many Tabs");
+        let (index, group) = match after {
+            Some(after) => {
+                let (index, source) = self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, tab)| tab.id == after)
+                    .context("Unknown Tab ID")?;
+                (index + 1, source.group)
+            }
+            None => (self.tabs.len(), None),
+        };
         let pane = PaneId(self.id()?);
-        match split {
-            Some((tab, at, axis)) => {
-                let current = self.tab_mut(tab)?;
-                ensure!(
-                    current.layout.order().len() < MAX_PANES,
-                    "Tab has too many Panes"
-                );
-                ensure!(current.layout.split(at, axis, pane), "Unknown Pane in Tab");
-                current.focused = pane;
-                self.selected = Some(tab);
-            }
-            None => {
-                ensure!(self.tabs.len() < MAX_TABS, "Workspace has too many Tabs");
-                let id = TabId(self.id()?);
-                self.tabs.push(Tab {
-                    id,
-                    name,
-                    group: None,
-                    layout: Layout::Pane(pane),
-                    focused: pane,
-                });
-                self.selected = Some(id);
-            }
-        }
+        let id = TabId(self.id()?);
+        self.tabs.insert(
+            index,
+            Tab {
+                id,
+                name,
+                group,
+                layout: Layout::Pane(pane),
+                focused: pane,
+            },
+        );
+        self.selected = Some(id);
         self.launches.insert(pane, launch);
         Ok(pane)
     }
@@ -372,6 +397,7 @@ impl LayoutState {
             Edit::NewTab { .. }
             | Edit::Split { .. }
             | Edit::Duplicate { .. }
+            | Edit::DuplicateTab { .. }
             | Edit::Open { .. } => {
                 unreachable!("runtime operations are handled before changing the layout")
             }
@@ -443,3 +469,43 @@ fn validate_name(name: &str) -> anyhow::Result<()> {
 mod legacy;
 mod store;
 pub(crate) use store::Workspace;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adjacent_tab_inherits_group_without_changing_source_layout() {
+        let launch = Launch {
+            cwd: std::env::current_dir().unwrap(),
+            program: Vec::new(),
+            shell_integration: None,
+        };
+        let mut layout = LayoutState::default();
+        let first = layout
+            .add_tab("Source".into(), launch.clone(), None)
+            .unwrap();
+        let source = layout.selected.unwrap();
+        layout
+            .apply(Edit::NewGroup {
+                name: "Group".into(),
+                tab: Some(source),
+            })
+            .unwrap();
+        let focused = layout
+            .split(source, first, Axis::Horizontal, launch.clone())
+            .unwrap();
+        let group = layout.tabs[0].group;
+        layout
+            .add_tab("Following".into(), launch.clone(), None)
+            .unwrap();
+        let following = layout.selected.unwrap();
+        let duplicate = layout.add_tab(String::new(), launch, Some(source)).unwrap();
+        let inserted = &layout.tabs[1];
+        assert_eq!(layout.tabs[0].layout.order(), vec![first, focused]);
+        assert_eq!(inserted.layout.order(), vec![duplicate]);
+        assert_eq!(inserted.group, group);
+        assert_eq!(layout.selected, Some(inserted.id));
+        assert_eq!(layout.tabs[2].id, following);
+    }
+}

@@ -30,6 +30,7 @@ mod workspace;
 
 pub(super) enum Command {
     Input(Vec<u8>),
+    MousePress(Vec<u8>),
     FocusReport(bool),
     Paste {
         text: String,
@@ -624,6 +625,17 @@ fn run(
                 command => command,
             };
             let Some(id) = target else { continue };
+            // GPUI delivers focus observers after mouse-down dispatch.
+            if managed && matches!(&command, Command::MousePress(_)) {
+                let visible = state.lock().unwrap().visible_for_focus_change(&id);
+                if let Some(visible) = visible
+                    && let Err(error) =
+                        set_viewports(&session, &state, updates, visible, Some(id.clone()))
+                {
+                    updates.publish(Update::Notice(format!("{error:#}")));
+                    continue;
+                }
+            }
             let accepted = state.lock().unwrap().accepts(&id, &command, managed);
             if !accepted {
                 if !managed {
@@ -666,7 +678,7 @@ fn run(
                     text,
                     bracketed,
                 },
-                Command::Input(bytes) => Request::Input {
+                Command::Input(bytes) | Command::MousePress(bytes) => Request::Input {
                     terminal: id,
                     bytes,
                     gui: Some(session.token.clone()),

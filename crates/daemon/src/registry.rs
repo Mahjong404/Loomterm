@@ -310,9 +310,7 @@ impl Registry {
 
     pub(crate) fn local_folder(&self, id: &str) -> Option<PathBuf> {
         let terminal = self.terminals.get(&self.terminal_id(id).ok()?)?;
-        terminal.pty.with_metadata(|metadata| {
-            (metadata.folder_reports > 0).then(|| metadata.effective_folder().0.to_owned())
-        })
+        reported_local_folder(&terminal.pty)
     }
 
     pub(crate) fn desktop_reply(&self, id: &str, bytes: Vec<u8>) -> anyhow::Result<()> {
@@ -382,7 +380,7 @@ impl Registry {
 
     pub(crate) fn finish_completed(
         &mut self,
-        mut exited: impl FnMut(TerminalStatus),
+        mut exited: impl FnMut(TerminalStatus, Option<PathBuf>),
         mut expired: impl FnMut(String),
     ) -> Option<String> {
         let mut failure = None;
@@ -414,7 +412,7 @@ impl Registry {
             {
                 expired(status.terminal);
             }
-            exited(status.clone());
+            exited(status.clone(), reported_local_folder(&terminal.pty));
             self.recent.push_back((id, status));
         }
         failure
@@ -535,6 +533,12 @@ impl Terminal {
             self.stopping = true;
         }
     }
+}
+
+fn reported_local_folder(pty: &Pty) -> Option<PathBuf> {
+    pty.with_metadata(|metadata| {
+        (metadata.folder_reports > 0).then(|| metadata.effective_folder().0.to_owned())
+    })
 }
 
 pub(crate) fn bounded(mut value: String, limit: usize) -> String {

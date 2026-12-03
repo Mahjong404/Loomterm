@@ -109,19 +109,28 @@ fn serve<'scope>(
     let desktop = Arc::new(desktop::Desktop::new(listener.wake_handle()));
 
     loop {
+        let mut final_folders = Vec::new();
+        let mut expired_terminals = Vec::new();
         let failure = registry.finish_completed(
-            |status| {
+            |status, folder| {
                 desktop.finish(&status.terminal);
+                if let Some(folder) = folder {
+                    final_folders.push((status.terminal.clone(), folder));
+                }
                 clients
                     .journal
                     .push(Some(status.terminal), EventKind::Exited, Some(status.state));
             },
-            |terminal| {
-                if workspace.forget_terminal(&terminal) {
-                    clients.journal.push(None, EventKind::Workspace, None);
-                }
-            },
+            |terminal| expired_terminals.push(terminal),
         );
+        for (terminal, folder) in final_folders {
+            workspace.note_folder(&terminal, folder);
+        }
+        for terminal in expired_terminals {
+            if workspace.forget_terminal(&terminal) {
+                clients.journal.push(None, EventKind::Workspace, None);
+            }
+        }
         for change in registry.take_changes() {
             let terminal = change.terminal;
             if let Some(folder) = change.folder {
@@ -149,7 +158,7 @@ fn serve<'scope>(
             cleanup_error.get_or_insert(failure);
         }
         let now = Instant::now();
-        if workspace.has_pending_folders() {
+        if !stopping && workspace.has_pending_folders() {
             let due = save_folders.get_or_insert(now + Duration::from_secs(2));
             if *due <= now {
                 if let Err(error) = workspace.save_folders() {
@@ -200,6 +209,11 @@ fn serve<'scope>(
             }
         }
         if stopping && registry.len() == 0 {
+            if let Err(error) = workspace.save_folders() {
+                let message = format!("Save Workspace folders: {error:#}");
+                eprintln!("{message}");
+                cleanup_error.get_or_insert(message);
+            }
             if let Some(stop) = current_stop.take() {
                 let reply = match cleanup_error {
                     Some(message) => error(message),
@@ -666,9 +680,6 @@ fn serve<'scope>(
                         clients.journal.push(None, EventKind::Stopping, None);
                     }
                     stopping = true;
-                    if let Err(error) = workspace.save_folders() {
-                        eprintln!("Save Workspace folders: {error:#}");
-                    }
                     idle_deadline = None;
                     registry.stop_all();
                     current_stop = Some(Stop {
