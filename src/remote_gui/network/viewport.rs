@@ -216,6 +216,7 @@ impl Watch<'_> {
         let mut topology_due = self.managed.then(Instant::now);
         let mut topology = workspace::Reader::default();
         let mut tabs = self.managed.then(TerminalList::default);
+        let mut metadata = BTreeMap::<String, Instant>::new();
         let mut last_refreshed = String::new();
         while !self.connection.is_closed() {
             let (visible, focused, focus_generation, refresh_workspace) = {
@@ -254,8 +255,8 @@ impl Watch<'_> {
                     Ok(workspace::Progress::Current) => topology_due = None,
                     Ok(workspace::Progress::Pending) => (),
                     Err(error) => {
-                        log::debug!("workspace page will be retried: {error:#}");
-                        topology_due = Some(Instant::now() + Duration::from_millis(100));
+                        self.updates.publish(Update::Notice(format!("{error:#}")));
+                        topology_due = None;
                     }
                 }
             }
@@ -265,6 +266,19 @@ impl Watch<'_> {
                 tabs = None;
             }
             let now = Instant::now();
+            if let Some(id) = metadata
+                .iter()
+                .filter(|(_, deadline)| **deadline <= now)
+                .min_by_key(|(_, deadline)| **deadline)
+                .map(|(id, _)| id.clone())
+            {
+                metadata.remove(&id);
+                if let Ok(status) =
+                    terminal_status(self.client, Request::TerminalMetadata { terminal: id })
+                {
+                    self.updates.publish(Update::Terminal(status));
+                }
+            }
             let ready = |entry: &(&String, &View)| entry.1.ready(now);
             let next = views
                 .range((
@@ -294,6 +308,7 @@ impl Watch<'_> {
             let deadline = views
                 .values()
                 .filter_map(View::deadline)
+                .chain(metadata.values().copied())
                 .chain(topology_due)
                 .chain(tabs.as_ref().map(|_| Instant::now()))
                 .min();
@@ -355,6 +370,15 @@ impl Watch<'_> {
             for event in events {
                 if matches!(event.kind, EventKind::Desktop) {
                     desktop_pending = true;
+                }
+                if self.managed
+                    && matches!(event.kind, EventKind::Metadata)
+                    && let Some(id) = event.terminal
+                {
+                    metadata
+                        .entry(id)
+                        .or_insert_with(|| Instant::now() + Duration::from_millis(250));
+                    continue;
                 }
                 let Some(view) = event.terminal.as_deref().and_then(|id| views.get_mut(id)) else {
                     continue;

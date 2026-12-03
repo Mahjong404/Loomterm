@@ -38,7 +38,19 @@ use crate::{
 };
 
 use network::{Command, Connection, Update, Updates};
-pub use workspace::open_workspace;
+pub use workspace::{open_dropped_folder, open_workspace};
+
+pub fn workspace_args(
+    args: impl Iterator<Item = OsString>,
+) -> anyhow::Result<(PathBuf, app::args::Args)> {
+    let mut args = args.peekable();
+    let root = if args.peek().is_some_and(|flag| flag == "--state-dir") {
+        state_dir(args.by_ref().take(2))?
+    } else {
+        default_root()?
+    };
+    Ok((root, app::args::parse(args)?))
+}
 
 pub fn state_dir(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<PathBuf> {
     let Some(flag) = args.next() else {

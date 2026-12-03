@@ -17,8 +17,7 @@ fn osc99_replies_target_the_source_terminal_across_a_selection_change() {
         fixture.client.request(Request::Status).ok()
     });
     let selected = fixture.create().terminal;
-    let Reply::GuiAttached { token, .. } = fixture.call(Request::GuiAttach { token: None }).reply
-    else {
+    let Reply::GuiAttached { token, .. } = fixture.call(Request::gui_attach(None)).reply else {
         panic!("attach GUI lease");
     };
     let focus = |terminal: &str| {
@@ -142,9 +141,7 @@ fn clipboard_write_commits_once_and_requires_its_active_lease() {
     };
     let terminal = status.terminal;
     let attach = || {
-        let Reply::GuiAttached { token, .. } =
-            fixture.call(Request::GuiAttach { token: None }).reply
-        else {
+        let Reply::GuiAttached { token, .. } = fixture.call(Request::gui_attach(None)).reply else {
             panic!("attach GUI lease");
         };
         assert!(matches!(

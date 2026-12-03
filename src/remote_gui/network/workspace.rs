@@ -1,11 +1,65 @@
 use anyhow::{bail, ensure};
 use loomterm_daemon::{
     Client,
-    protocol::{Reply, Request},
+    protocol::{Config, Palette, Reply, Request, TerminalState, WORKSPACE_CHANGED},
     workspace::WorkspacePage,
 };
 
 const MAX_TABS: usize = 64;
+
+pub(super) struct DefaultsSync {
+    pub(super) config: Option<Config>,
+    pub(super) palette: Option<Palette>,
+    next: Option<u64>,
+    pending: std::vec::IntoIter<String>,
+}
+
+impl DefaultsSync {
+    pub(super) fn new(config: Option<Config>, palette: Option<Palette>) -> Self {
+        Self {
+            config,
+            palette,
+            next: Some(0),
+            pending: Vec::new().into_iter(),
+        }
+    }
+
+    // One RPC per step so the control loop can check input and lease renewal between calls.
+    pub(super) fn step(&mut self, client: &Client) -> bool {
+        if let Some(terminal) = self.pending.next() {
+            if let Err(error) = super::request(
+                client,
+                Request::Configure {
+                    terminal,
+                    config: self.config,
+                    palette: self.palette,
+                },
+            ) {
+                log::debug!("Workspace Terminal configuration: {error:#}");
+            }
+            return true;
+        }
+        let Some(after) = self.next else {
+            return false;
+        };
+        match super::list_terminal_page(client, after) {
+            Ok((terminals, next)) => {
+                self.next = next;
+                self.pending = terminals
+                    .into_iter()
+                    .filter(|status| matches!(status.state, TerminalState::Running))
+                    .map(|status| status.terminal)
+                    .collect::<Vec<_>>()
+                    .into_iter();
+                true
+            }
+            Err(error) => {
+                log::debug!("Workspace Terminal defaults could not be synchronized: {error:#}");
+                false
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Edits {
@@ -58,7 +112,10 @@ impl Reader {
     fn read_page(&mut self, client: &Client, instance: &str) -> anyhow::Result<Progress> {
         let offset = self.pages.len();
         let first = self.pages.first();
-        let next = page(client, instance, offset, first.map(|page| page.revision))?;
+        let Some(next) = page(client, instance, offset, first.map(|page| page.revision))? else {
+            self.pages.clear();
+            return Ok(Progress::Pending);
+        };
         if offset == 0 && self.revision == Some(next.revision) {
             return Ok(Progress::Current);
         }
@@ -86,7 +143,7 @@ fn page(
     instance: &str,
     offset: usize,
     revision: Option<u64>,
-) -> anyhow::Result<WorkspacePage> {
+) -> anyhow::Result<Option<WorkspacePage>> {
     let response = client.request(Request::Workspace {
         offset,
         revision,
@@ -97,7 +154,11 @@ fn page(
         "Loomterm Daemon restarted"
     );
     match response.reply {
-        Reply::Workspace { page } => Ok(*page),
+        Reply::Workspace { page } => Ok(Some(*page)),
+        Reply::Error {
+            code: WORKSPACE_CHANGED,
+            ..
+        } if offset > 0 => Ok(None),
         Reply::Error { message, .. } => bail!("{message}"),
         _ => bail!("unexpected Daemon workspace response"),
     }

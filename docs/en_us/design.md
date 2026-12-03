@@ -79,6 +79,8 @@ Remote text updates, controls, and pixel pages run independently. Looping animat
 
 Stage 2E has landed. The 2F candidate adds Daemon-owned layout, group, and split RPCs backed by the shared split tree. Persistent layout IDs are separate from Terminal IDs scoped to the current Daemon instance. Windows x64 coverage verifies preservation of a damaged file, layout retention across restart, and rejection of workspace edits from a retired instance. The native workspace candidate opens with `--workspace` and reuses the Terminal renderer, Files, Git, and Settings components. The default entry point, interaction parity with the existing workspace, system Handoff, and integration performance still require acceptance.
 
+The Workspace shares theme, Settings, and window initialization with the existing interface. Its sidebars reuse the collapse controls and width persistence. Tabs show the active Pane's directory and OSC agent status. Running Terminals retain their OSC color overrides. External Herdr status and remote Files still need integration.
+
 ## Stage 2 closeout and preparation
 
 After 2F and 2G merge, complete the following in order before starting Stage 3.

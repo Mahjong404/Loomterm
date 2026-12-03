@@ -71,6 +71,8 @@ The Daemon resolves TerminalId to the sole working Runtime, with its Term and PT
 
 The Daemon versions, validates, and atomically replaces the layout file. The Client owns its UI settings. The Daemon can import an existing `sessions.json` as inactive layout, preserving the program, arguments, and local working directory. It batches local working-directory updates reported by shells. After restart, explicit Open starts a new Terminal for the selected Pane. A damaged layout document remains intact and Workspace requests report the read error. Basic Terminal control remains available.
 
+The Daemon Workspace and upstream comparison entry share application and window initialization. The Client owns themes, windows, Settings, and sidebar rendering. The Daemon publishes layout and Terminal metadata independently, including the selected Pane's directory and aggregate status. Layout edits retain the existing Terminal.
+
 ## 5. Ownership
 
 | Resource | Owner and behavior |

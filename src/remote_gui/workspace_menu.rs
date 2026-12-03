@@ -1,8 +1,8 @@
 use ely_gpui_component::{
     forms::{Input, InputEvent},
-    menus::{Menu, MenuItem},
+    menus::{Menu, MenuItem, OverflowMenu},
 };
-use gpui::{Focusable, MouseButton};
+use gpui::{Focusable, MouseButton, PathPromptOptions};
 use loomterm_daemon::workspace::GroupId;
 
 use super::*;
@@ -20,6 +20,60 @@ pub(super) struct Editing {
 }
 
 impl RemoteWorkspace {
+    pub(super) fn profiles(&self, cx: &Context<Self>) -> OverflowMenu {
+        let workspace = cx.entity();
+        let chooser = workspace.clone();
+        crate::profiles::menu_button(
+            &self.found_shells,
+            cx,
+            move |program, folder, _, cx| {
+                workspace.update(cx, |this, cx| {
+                    let cwd = folder.unwrap_or_else(|| this.start_folder(SettingsStore::get(cx)));
+                    this.launch_tab(
+                        Launch {
+                            cwd,
+                            program,
+                            shell_integration: Some(true),
+                        },
+                        cx,
+                    );
+                });
+            },
+            move |window, cx| {
+                chooser.update(cx, |this, cx| this.choose_folder(window, cx));
+            },
+        )
+    }
+
+    fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choosing_folder {
+            return;
+        }
+        self.choosing_folder = true;
+        let selected = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(text(cx, "et.files.choose_folder", &[])),
+        });
+        cx.spawn_in(window, async move |workspace, cx| {
+            let result = selected.await;
+            let _ = workspace.update_in(cx, |this, _, cx| {
+                this.choosing_folder = false;
+                match result {
+                    Ok(Ok(Some(mut paths))) if paths.len() == 1 => {
+                        this.launch_tab(shell_at(paths.remove(0), SettingsStore::get(cx)), cx);
+                    }
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) => this.notice = Some(format!("{error:#}")),
+                    Err(error) => this.notice = Some(error.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn rename(&mut self, target: Name, window: &mut Window, cx: &mut Context<Self>) {
         let name = match target {
             Name::Tab(id) => self

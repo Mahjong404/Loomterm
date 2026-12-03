@@ -1,4 +1,9 @@
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use ely_gpui_component::{
     buttons::{Button, ButtonVariant, IconButton, SegmentedControl},
@@ -7,29 +12,36 @@ use ely_gpui_component::{
     layout::SplitPane,
     lists::ListItem,
     menus::ContextMenu,
-    primitives::IconName,
-    shell::{ColumnShell, ShellColumn},
-    theme::{ActiveTheme, ControlSize},
+    primitives::{IconName, Tooltip},
+    shell::{ColumnShell, ResizeBorder, ShellColumn},
+    theme::{ActiveTheme, ControlSize, IconSize},
 };
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window,
-    WindowOptions, div, prelude::FluentBuilder, px,
+    Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    div, prelude::FluentBuilder, px,
 };
 use loomterm_daemon::{
     layout::{Axis, Layout},
-    protocol::TerminalStatus,
+    protocol::{AgentPhase, TerminalStatus},
     workspace::{Edit, Group, Launch, PaneId, Tab, TabId, WorkspacePage},
 };
 
 use crate::{
-    files::Files,
-    git::panel::GitPanel,
+    blur::Blur,
+    files::{Files, Here},
+    git::panel::{Acted, GitPanel},
+    sessions::{
+        self,
+        orb::{self, Look},
+    },
     settings::{PanelTab, SettingsStore, StartIn},
     themes,
     workspace::{
         self as actions, CloseSession, LastSession, NewSession, NextPane, NextSession,
-        PreviousPane, PreviousSession, SelectSession, SplitDown, SplitRight,
+        PreviousPane, PreviousSession, SelectSession, SplitDown, SplitRight, TogglePanel,
+        ToggleSessions, toggles, wallpaper,
+        widths::{Dragged, Side},
     },
 };
 
@@ -38,36 +50,40 @@ use super::{Command, Connection, RemoteTerminal, Update, Updates, network::Launc
 #[path = "workspace_menu.rs"]
 mod menu;
 
-pub fn open_workspace(root: PathBuf, cx: &mut App) -> anyhow::Result<()> {
-    super::app::register_fonts(cx)?;
-    SettingsStore::init(cx)?;
-    crate::i18n::init(cx);
-    crate::interface::init(cx);
-    crate::settings::window::init(cx);
-    crate::keymap::init(cx);
-    #[cfg(target_os = "linux")]
-    themes::omarchy::start(cx)?;
+pub fn open_workspace(
+    root: PathBuf,
+    asked: super::app::args::Args,
+    cx: &mut App,
+) -> anyhow::Result<()> {
+    super::app::start_gui(cx)?;
     let settings = SettingsStore::get(cx);
     let theme = themes::active(settings, cx.window_appearance(), cx);
+    let initial = match (asked.folder, asked.command) {
+        (folder, Some((program, args))) => Some(Launch {
+            cwd: match folder {
+                Some(folder) => folder,
+                None => std::env::current_dir()?,
+            },
+            program: std::iter::once(program).chain(args).collect(),
+            shell_integration: Some(false),
+        }),
+        (Some(folder), None) => Some(shell_at(folder, settings)),
+        (None, None) => None,
+    };
     let (connection, updates, completed) =
         Connection::open_workspace(root, LaunchDefaults::new(settings, &theme))?;
     let quit = connection.clone();
     let mut completed = Some(completed);
-    let window = cx.open_window(
-        WindowOptions {
-            window_min_size: Some(gpui::size(px(460.), px(300.))),
-            ..Default::default()
-        },
-        |window, cx| {
-            window.set_app_id(super::app::APP_ID);
-            cx.new(|cx| RemoteWorkspace::new(connection, updates, theme, window, cx))
-        },
-    );
+    let window = super::app::open_main_window(cx, |window, cx| {
+        cx.new(|cx| {
+            super::app::keep_bounds(window, cx);
+            RemoteWorkspace::new(connection, updates, theme, initial, window, cx)
+        })
+    });
     if let Err(error) = window {
         quit.close();
         return Err(error);
     }
-    cx.set_app_identity(super::app::APP_ID, actions::TITLE);
     cx.on_system_notification_response(|response, cx| {
         for handle in cx
             .windows()
@@ -106,6 +122,41 @@ pub fn open_workspace(root: PathBuf, cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub fn open_dropped_folder(url: &str, cx: &mut App) -> Option<anyhow::Result<()>> {
+    let main = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<RemoteWorkspace>())?;
+    Some((|| {
+        let folder = super::app::dropped_folder(url)?;
+        main.update(cx, |workspace, window, cx| {
+            window.activate_window();
+            let launch = shell_at(folder, SettingsStore::get(cx));
+            if workspace.revision.is_none() {
+                anyhow::ensure!(
+                    workspace.initial.is_none(),
+                    "Workspace already has a pending launch"
+                );
+                workspace.initial = Some(launch);
+            } else {
+                workspace.launch_tab(launch, cx);
+            }
+            Ok(())
+        })?
+    })())
+}
+
+fn shell_at(cwd: PathBuf, settings: &crate::settings::Settings) -> Launch {
+    Launch {
+        cwd,
+        program: (!settings.shell.is_empty())
+            .then(|| settings.shell.clone())
+            .into_iter()
+            .collect(),
+        shell_integration: Some(true),
+    }
+}
+
 struct Pane {
     terminal: String,
     view: Entity<RemoteTerminal>,
@@ -115,20 +166,30 @@ struct Pane {
 struct RemoteWorkspace {
     connection: Connection,
     theme: themes::TerminalTheme,
+    background: Blur,
+    dragged: Dragged,
     revision: Option<u64>,
+    initial: Option<Launch>,
     tabs: Vec<Tab>,
     groups: Vec<Group>,
     selected: Option<TabId>,
     panes: BTreeMap<PaneId, Pane>,
     statuses: Vec<TerminalStatus>,
+    orbs: BTreeMap<String, (Look, Instant)>,
+    orb_tick: Option<Task<()>>,
     files: Entity<Files>,
     git: Entity<GitPanel>,
+    found_shells: Vec<crate::profiles::Found>,
+    choosing_folder: bool,
     folder: PathBuf,
     notice: Option<String>,
     resize: Option<Task<()>>,
     editing: Option<menu::Editing>,
     _updates: Task<()>,
     _settings: Subscription,
+    _palette: Subscription,
+    _here: Subscription,
+    _acted: Subscription,
 }
 
 impl RemoteWorkspace {
@@ -136,6 +197,7 @@ impl RemoteWorkspace {
         connection: Connection,
         mut updates: Updates,
         theme: themes::TerminalTheme,
+        initial: Option<Launch>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -148,6 +210,17 @@ impl RemoteWorkspace {
             files
         });
         let git = cx.new(|cx| GitPanel::new(folder.clone(), window, cx));
+        let here = cx.subscribe(&files, |this, _, Here(folder), cx| {
+            let launch = shell_at(folder.clone(), SettingsStore::get(cx));
+            this.launch_tab(launch, cx);
+        });
+        let acted = cx.subscribe(&git, |this, _, _: &Acted, cx| {
+            this.files.update(cx, |files, cx| {
+                if files.remote().is_none() {
+                    files.show(&this.folder, None, cx);
+                }
+            });
+        });
         let updates = cx.spawn_in(window, async move |workspace, cx| {
             while let Some(updates) = updates.next().await {
                 if workspace
@@ -162,37 +235,68 @@ impl RemoteWorkspace {
                 }
             }
         });
-        let settings = cx.observe_global_in::<SettingsStore>(window, |this, _, cx| {
+        let settings = cx.observe_global_in::<SettingsStore>(window, |this, window, cx| {
             let settings = SettingsStore::get(cx).clone();
-            this.theme = themes::active(&settings, cx.window_appearance(), cx);
-            for pane in this.panes.values() {
-                pane.view.update(cx, |view, cx| {
-                    view.theme = this.theme.clone();
-                    view.settings = settings.clone();
-                    view.reproject();
-                    cx.notify();
-                });
-            }
-            cx.notify();
+            this.background.follow(window, &settings);
+            this.apply_settings(settings, cx);
+        });
+        let palette = cx.observe_global_in::<themes::ActivePalette>(window, |this, _, cx| {
+            this.apply_settings(SettingsStore::get(cx).clone(), cx);
         });
         Self {
             connection,
             theme,
+            background: Blur::new(window, SettingsStore::get(cx)),
+            dragged: Dragged::default(),
             revision: None,
+            initial,
             tabs: Vec::new(),
             groups: Vec::new(),
             selected: None,
             panes: BTreeMap::new(),
             statuses: Vec::new(),
+            orbs: BTreeMap::new(),
+            orb_tick: None,
             files,
             git,
+            found_shells: crate::profiles::detected(),
+            choosing_folder: false,
             folder,
             notice: None,
             resize: None,
             editing: None,
             _updates: updates,
             _settings: settings,
+            _palette: palette,
+            _here: here,
+            _acted: acted,
         }
+    }
+
+    fn apply_settings(&mut self, settings: crate::settings::Settings, cx: &mut Context<Self>) {
+        self.theme = themes::active(&settings, cx.window_appearance(), cx);
+        let defaults = LaunchDefaults::new(&settings, &self.theme);
+        for pane in self.panes.values() {
+            pane.view.update(cx, |view, cx| {
+                view.theme = self.theme.clone();
+                view.settings = settings.clone();
+                view.reproject();
+                cx.notify();
+            });
+        }
+        if let Err(error) = self.connection.send(None, Command::Defaults(defaults)) {
+            log::debug!("Workspace settings: {error}");
+        }
+        cx.notify();
+    }
+
+    fn side_column(&self, side: Side, cx: &Context<Self>) -> ShellColumn {
+        let workspace = cx.entity();
+        self.dragged.column(side, cx, move |width: Pixels, _, cx| {
+            workspace.update(cx, |this, cx| {
+                this.dragged.drag(side, width, |this| &mut this.dragged, cx);
+            });
+        })
     }
 
     fn receive(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>) {
@@ -218,7 +322,12 @@ impl RemoteWorkspace {
                             .iter_mut()
                             .find(|entry| entry.terminal == status.terminal)
                         {
-                            if previous.cwd == status.cwd && previous.title == status.title {
+                            if previous.cwd == status.cwd
+                                && previous.title == status.title
+                                && previous.remote == status.remote
+                                && previous.agent == status.agent
+                                && previous.command_status == status.command_status
+                            {
                                 *previous = status;
                                 return;
                             }
@@ -266,7 +375,7 @@ impl RemoteWorkspace {
     ) {
         let Some(first) = pages.first() else { return };
         let prior = self.active().map(|tab| (tab.id, tab.focused));
-        let initial = self.revision.is_none();
+        let first_view = self.revision.is_none();
         self.revision = Some(first.revision);
         self.groups.clone_from(&first.groups);
         self.selected = first.selected;
@@ -345,9 +454,11 @@ impl RemoteWorkspace {
         } else {
             self.viewports(None);
             window.set_window_title(actions::TITLE);
-            if initial {
-                self.new_tab(cx);
-            }
+        }
+        if let Some(launch) = self.initial.take() {
+            self.launch_tab(launch, cx);
+        } else if first_view && self.tabs.is_empty() {
+            self.new_tab(cx);
         }
         self.update_folder(cx);
         cx.notify();
@@ -384,7 +495,7 @@ impl RemoteWorkspace {
                     .iter()
                     .find(|status| status.terminal == pane.terminal)
             })
-            .map(|status| PathBuf::from(&status.cwd))
+            .map(|status| PathBuf::from(status.local_cwd()))
             .filter(|path| path.is_absolute())
         else {
             return;
@@ -413,6 +524,44 @@ impl RemoteWorkspace {
             .to_owned()
     }
 
+    fn tab_status(&self, tab: &Tab) -> Option<&TerminalStatus> {
+        let pane = self.panes.get(&tab.focused)?;
+        self.statuses
+            .iter()
+            .find(|status| status.terminal == pane.terminal)
+    }
+
+    fn tick_orbs(&mut self, now: Instant, cx: &mut Context<Self>) {
+        self.orbs.retain(|id, _| {
+            self.statuses
+                .iter()
+                .any(|status| &status.terminal == id && status.agent.is_some())
+        });
+        let mut moving = false;
+        for status in &self.statuses {
+            let Some(look) = status.agent.map(agent_look) else {
+                continue;
+            };
+            let state = self
+                .orbs
+                .entry(status.terminal.clone())
+                .or_insert((look, now));
+            if state.0 != look {
+                *state = (look, now);
+            }
+            moving |= orb::moves(look, now.saturating_duration_since(state.1));
+        }
+        if moving && self.orb_tick.is_none() {
+            self.orb_tick = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(orb::wait(now)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.orb_tick = None;
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
     fn edit(&mut self, edit: Edit, cx: &mut Context<Self>) {
         let Some(revision) = self.revision else {
             return;
@@ -428,24 +577,24 @@ impl RemoteWorkspace {
 
     fn new_tab(&mut self, cx: &mut Context<Self>) {
         let settings = SettingsStore::get(cx);
-        let cwd = match settings.start_in {
+        let cwd = self.start_folder(settings);
+        self.launch_tab(shell_at(cwd, settings), cx);
+    }
+
+    fn start_folder(&self, settings: &crate::settings::Settings) -> PathBuf {
+        match settings.start_in {
             StartIn::Home => dirs::home_dir(),
             StartIn::Folder => crate::settings::start_folder(&settings.start_folder).ok(),
             StartIn::Session => Some(self.folder.clone()),
         }
-        .unwrap_or_else(|| self.folder.clone());
-        let program = (!settings.shell.is_empty())
-            .then(|| settings.shell.clone())
-            .into_iter()
-            .collect();
+        .unwrap_or_else(|| self.folder.clone())
+    }
+
+    fn launch_tab(&mut self, launch: Launch, cx: &mut Context<Self>) {
         self.edit(
             Edit::NewTab {
                 name: String::new(),
-                launch: Launch {
-                    cwd,
-                    program,
-                    shell_integration: Some(true),
-                },
+                launch,
             },
             cx,
         );
@@ -615,16 +764,48 @@ impl RemoteWorkspace {
 
 impl Render for RemoteWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.background.fit(window);
         let settings = SettingsStore::get(cx).clone();
+        let now = Instant::now();
+        if settings.show_sessions {
+            self.tick_orbs(now, cx);
+        }
+        let left = toggles::column_toggle(
+            ("toggle-sessions", IconName::PanelLeft),
+            (
+                settings.show_sessions,
+                ["et.tip.hide_sessions", "et.tip.show_sessions"],
+            ),
+            |settings| settings.show_sessions = !settings.show_sessions,
+            cx,
+        );
+        let right = toggles::column_toggle(
+            ("toggle-panel", IconName::PanelRight),
+            (
+                settings.show_panel,
+                ["et.tip.hide_panel", "et.tip.show_panel"],
+            ),
+            |settings| settings.show_panel = !settings.show_panel,
+            cx,
+        );
+        let end = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(right)
+            .children(toggles::gear(cx));
         let new = IconButton::new("workspace-new", IconName::Plus)
             .size(ControlSize::Sm)
             .variant(ButtonVariant::Ghost)
             .tooltip(text(cx, "et.session.new", &[]))
             .on_click(cx.listener(|this, _, _, cx| this.new_tab(cx)));
         let mut shell = ColumnShell::new("workspace")
+            .glass()
             .headers(!window.is_fullscreen())
             .on_close(|window, _| window.remove_window());
+        let mut left = Some(left);
         if settings.show_sessions {
+            let home = dirs::home_dir();
             let row = |(index, tab): (usize, &Tab)| {
                 let id = tab.id;
                 let item = ListItem::new(("workspace-tab", id.0 as usize), self.tab_name(tab, cx))
@@ -642,6 +823,40 @@ impl Render for RemoteWorkspace {
                                 this.edit(Edit::CloseTab { tab: id }, cx);
                             })),
                     );
+                let item = if let Some(status) = self.tab_status(tab) {
+                    let folder = match &status.remote {
+                        Some(remote) => {
+                            sessions::one_line(&format!("{}:{}", remote.host, status.cwd))
+                        }
+                        None => sessions::shown(Path::new(&status.cwd), home.as_deref()),
+                    };
+                    let mark = self.orbs.get(&status.terminal).map(|&(look, since)| {
+                        let theme = cx.theme();
+                        let colors = &theme.colors;
+                        let (color, label) = match look {
+                            Look::Working(_) => (colors.info, "et.status.working"),
+                            Look::Waiting => (colors.warning, "et.status.waiting"),
+                            Look::Error => (colors.danger, "et.status.error"),
+                            Look::Done => (colors.success, "et.status.done"),
+                            Look::Idle => (colors.fg_muted, "et.status.idle"),
+                        };
+                        div()
+                            .id(("workspace-agent", id.0 as usize))
+                            .size(theme.icon_size(IconSize::Xl))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hoverable_tooltip(Tooltip::text(text(cx, label, &[])))
+                            .child(orb::lattice(look, color, now, since))
+                    });
+                    let item = item.description(folder);
+                    match mark {
+                        Some(mark) => item.leading(mark),
+                        None => item,
+                    }
+                } else {
+                    item
+                };
                 self.tab_menu(item, index, tab, cx)
             };
             let mut list = div()
@@ -666,31 +881,32 @@ impl Render for RemoteWorkspace {
                 );
             }
             shell = shell.column(
-                ShellColumn::new("sessions")
-                    .width(px(settings.sessions_width))
+                self.side_column(Side::Sessions, cx)
+                    .leading(left.take().expect("sessions toggle"))
                     .action(new)
+                    .action(self.profiles(cx))
                     .child(list),
             );
         }
         let active = self.active();
         let title = active.map_or_else(|| actions::TITLE.to_owned(), |tab| self.tab_name(tab, cx));
-        shell = shell.column(
-            ShellColumn::new("terminal").title(title).child(
-                div()
-                    .size_full()
-                    .relative()
-                    .children(
-                        active.map(|tab| self.draw(tab.id, tab.focused, &tab.layout, window, cx)),
-                    )
-                    .children(self.notice.iter().map(|notice| {
-                        div()
-                            .absolute()
-                            .bottom(px(8.))
-                            .left(px(8.))
-                            .child(notice.clone())
-                    })),
-            ),
+        let mut terminal = ShellColumn::new("terminal").title(title).child(
+            div()
+                .size_full()
+                .relative()
+                .children(active.map(|tab| self.draw(tab.id, tab.focused, &tab.layout, window, cx)))
+                .child(wallpaper::ruler())
+                .children(self.notice.iter().map(|notice| {
+                    div()
+                        .absolute()
+                        .bottom(px(8.))
+                        .left(px(8.))
+                        .child(notice.clone())
+                })),
         );
+        if let Some(left) = left {
+            terminal = terminal.leading(left);
+        }
         if settings.show_panel {
             let chosen = match settings.panel {
                 PanelTab::Git => "git",
@@ -700,40 +916,33 @@ impl Render for RemoteWorkspace {
                 .size(ControlSize::Sm)
                 .segment("git", text(cx, "et.panel.git", &[]), None)
                 .segment("files", text(cx, "et.panel.files", &[]), None)
-                .on_change(|value, _, cx| {
-                    let panel = if value.as_ref() == "git" {
-                        PanelTab::Git
-                    } else {
-                        PanelTab::Files
-                    };
-                    let _ = SettingsStore::update(cx, |settings| settings.panel = panel);
-                });
+                .on_change(|value, _, cx| toggles::show_tab(value, cx));
             let panel = match settings.panel {
                 PanelTab::Git => self.git.clone().into_any_element(),
                 PanelTab::Files => self.files.clone().into_any_element(),
             };
-            shell = shell.column(
-                ShellColumn::new("panel")
-                    .width(px(settings.panel_width))
-                    .action(
-                        IconButton::new("workspace-settings", IconName::Settings)
-                            .size(ControlSize::Sm)
-                            .tooltip(text(cx, "et.settings.title", &[]))
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(
-                                    Box::new(crate::settings::window::OpenSettings),
-                                    cx,
-                                )
-                            }),
-                    )
-                    .child(div().flex_none().child(switch))
+            shell = shell.column(terminal).column(
+                self.side_column(Side::Panel, cx)
+                    .action(end)
+                    .child(div().flex().justify_center().px_2().pt_2().child(switch))
                     .child(div().flex_1().min_h_0().p_2().child(panel)),
             );
+        } else {
+            shell = shell.column(terminal.action(end));
         }
         crate::interface::dress(div(), cx)
             .size_full()
             .key_context(actions::CONTEXT)
             .map(crate::menus::window_actions)
+            .on_action(cx.listener(|_, _: &ToggleSessions, _, cx| {
+                toggles::toggle(
+                    |settings| settings.show_sessions = !settings.show_sessions,
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|_, _: &TogglePanel, _, cx| {
+                toggles::toggle(|settings| settings.show_panel = !settings.show_panel, cx)
+            }))
             .on_action(cx.listener(|this, _: &NewSession, _, cx| this.new_tab(cx)))
             .on_action(cx.listener(|this, _: &CloseSession, _, cx| {
                 if let Some(pane) = this.active().map(|t| t.focused) {
@@ -774,7 +983,32 @@ impl Render for RemoteWorkspace {
                     );
                 }
             }))
-            .child(shell)
+            .child(
+                ResizeBorder::new()
+                    .when(self.background.see_through(), ResizeBorder::glass)
+                    .child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .children(wallpaper::paint(
+                                &settings,
+                                cx.theme().colors.bg,
+                                window,
+                                cx,
+                            ))
+                            .child(shell),
+                    ),
+            )
+    }
+}
+
+fn agent_look(agent: AgentPhase) -> Look {
+    match agent {
+        AgentPhase::Idle => Look::Idle,
+        AgentPhase::Working => Look::Working(None),
+        AgentPhase::Done => Look::Done,
+        AgentPhase::Blocked => Look::Waiting,
+        AgentPhase::Error => Look::Error,
     }
 }
 

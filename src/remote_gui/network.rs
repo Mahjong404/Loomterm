@@ -36,6 +36,7 @@ pub(super) enum Command {
         bracketed: bool,
     },
     Resize(GridSize),
+    Defaults(LaunchDefaults),
     Scroll(i32),
     Search {
         query: String,
@@ -64,6 +65,7 @@ pub(super) enum Command {
     Changed,
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct LaunchDefaults {
     config: loomterm_daemon::protocol::Config,
     palette: loomterm_daemon::protocol::Palette,
@@ -194,8 +196,14 @@ impl Publisher {
                 | Update::DesktopCompleted { terminal, .. } => Some(terminal.as_str()),
                 _ => None,
             };
-            update.terminal().is_none_or(|id| state.visible(id))
-                && focused.is_none_or(|id| state.focused.as_deref() == Some(id))
+            match update {
+                Update::Terminal(_) => true,
+                update if update.is_notification() => true,
+                _ => {
+                    update.terminal().is_none_or(|id| state.visible(id))
+                        && focused.is_none_or(|id| state.focused.as_deref() == Some(id))
+                }
+            }
         });
     }
 
@@ -344,7 +352,7 @@ impl Session {
             bail!("unexpected Daemon handshake");
         };
         let acquire = || -> anyhow::Result<Reply> {
-            let response = client.request(Request::GuiAttach { token: None })?;
+            let response = client.request(Request::gui_attach(None))?;
             ensure!(
                 response.instance.id == instance,
                 "Daemon restarted during GUI attach"
@@ -385,9 +393,7 @@ impl Session {
     fn renew(&mut self) -> anyhow::Result<()> {
         let (token, renewal) = lease(request(
             &self.client,
-            Request::GuiAttach {
-                token: Some(self.token.clone()),
-            },
+            Request::gui_attach(Some(self.token.clone())),
         )?)?;
         ensure!(self.token == token, "Daemon changed the active GUI lease");
         self.renewal = renewal;
@@ -457,7 +463,7 @@ fn lease(reply: Reply) -> anyhow::Result<(String, Instant)> {
 
 fn run(
     root: PathBuf,
-    defaults: LaunchDefaults,
+    mut defaults: LaunchDefaults,
     connection: &Connection,
     commands: Receiver<(Option<String>, Command)>,
     updates: &mut Publisher,
@@ -498,21 +504,55 @@ fn run(
         managed,
     )?;
     let mut edits = workspace::Edits::default();
+    let mut defaults_sync =
+        managed.then(|| workspace::DefaultsSync::new(None, Some(defaults.palette)));
     let result = (|| {
         while !connection.is_closed() {
             if Instant::now() >= session.renewal {
                 session.renew()?;
             }
-            let Ok((target, command)) =
-                commands.recv_timeout(session.renewal.saturating_duration_since(Instant::now()))
-            else {
-                continue;
+            let (target, command) = if let Some(sync) = defaults_sync.as_mut() {
+                match commands.try_recv() {
+                    Ok(message) => message,
+                    Err(mpsc::TryRecvError::Empty) => {
+                        if !sync.step(&session.client) {
+                            defaults_sync = None;
+                        }
+                        continue;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => break,
+                }
+            } else {
+                match commands
+                    .recv_timeout(session.renewal.saturating_duration_since(Instant::now()))
+                {
+                    Ok(message) => message,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
             };
             if connection.is_closed() {
                 break;
             }
             let command = match command {
                 Command::Changed => continue,
+                Command::Defaults(next) if managed => {
+                    if defaults != next {
+                        let config = (defaults.config != next.config
+                            || defaults_sync
+                                .as_ref()
+                                .is_some_and(|sync| sync.config.is_some()))
+                        .then_some(next.config);
+                        let palette = (defaults.palette != next.palette
+                            || defaults_sync
+                                .as_ref()
+                                .is_some_and(|sync| sync.palette.is_some()))
+                        .then_some(next.palette);
+                        defaults = next;
+                        defaults_sync = Some(workspace::DefaultsSync::new(config, palette));
+                    }
+                    continue;
+                }
                 Command::Viewports { visible, focused } if managed => {
                     if let Err(error) = set_viewports(&session, &state, updates, visible, focused) {
                         updates.publish(Update::Notice(format!("{error:#}")));
@@ -598,6 +638,7 @@ fn run(
                 | Command::New
                 | Command::Viewports { .. }
                 | Command::WorkspaceEdit { .. }
+                | Command::Defaults(_)
                 | Command::NotificationReply { .. }
                 | Command::Changed => continue,
                 Command::Search { query, backwards } => Request::Search {

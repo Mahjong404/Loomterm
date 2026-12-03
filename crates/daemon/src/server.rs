@@ -122,8 +122,9 @@ fn serve<'scope>(
                 }
             },
         );
-        for terminal in registry.take_changes() {
-            if let Some(folder) = registry.local_folder(&terminal) {
+        for change in registry.take_changes() {
+            let terminal = change.terminal;
+            if let Some(folder) = change.folder {
                 workspace.note_folder(&terminal, folder);
             }
             if let Some(lease) = gui.as_mut() {
@@ -135,9 +136,11 @@ fn serve<'scope>(
                     lease.frame_due = Some(now);
                 }
             }
-            clients
-                .journal
-                .push(Some(terminal.clone()), EventKind::Metadata, None);
+            if change.metadata_changed {
+                clients
+                    .journal
+                    .push(Some(terminal.clone()), EventKind::Metadata, None);
+            }
             clients
                 .journal
                 .push(Some(terminal), EventKind::Surface, None);
@@ -539,7 +542,7 @@ fn serve<'scope>(
                             .and_then(|bytes| registry.desktop_reply(&terminal, bytes)),
                     )
                 }),
-                Request::GuiAttach { token } => {
+                Request::GuiAttach { token, .. } => {
                     let fresh = token.is_none();
                     let reply = gui_attach(&mut gui, token, owner);
                     if fresh && matches!(reply, Reply::GuiAttached { .. }) {
@@ -574,11 +577,18 @@ fn serve<'scope>(
                 } if (offset == 0 && revision.is_none() && expected.is_none())
                     || (revision.is_some() && expected.as_deref() == Some(&instance.id)) =>
                 {
-                    match workspace.page(offset, revision) {
-                        Ok(page) => Reply::Workspace {
-                            page: Box::new(page),
-                        },
-                        Err(cause) => error(format!("{cause:#}")),
+                    if revision.is_some_and(|revision| revision != workspace.revision()) {
+                        Reply::Error {
+                            code: protocol::WORKSPACE_CHANGED,
+                            message: "Workspace changed; refresh the layout".into(),
+                        }
+                    } else {
+                        match workspace.page(offset, revision) {
+                            Ok(page) => Reply::Workspace {
+                                page: Box::new(page),
+                            },
+                            Err(cause) => error(format!("{cause:#}")),
+                        }
                     }
                 }
                 Request::Workspace { .. } => {
@@ -781,6 +791,16 @@ impl Client {
                 code,
                 message: message.into(),
             },
+            Ok(Request::GuiAttach { version, .. }) if version != Some(protocol::VERSION) => {
+                let offered = version.map_or_else(|| "unspecified".to_owned(), |v| v.to_string());
+                Outcome::Error {
+                    code: -32012,
+                    message: format!(
+                        "GUI protocol version {offered} is incompatible with Daemon version {}",
+                        protocol::VERSION
+                    ),
+                }
+            }
             Ok(request) => match match request {
                 Request::Events { after, wait_ms } => self.journal.read(after, wait_ms),
                 request => {
@@ -790,7 +810,7 @@ impl Client {
                         REQUEST_TIME
                     };
                     let (response, reply) = mpsc::sync_channel(1);
-                    let owner = if matches!(request, Request::GuiAttach { token: None }) {
+                    let owner = if matches!(request, Request::GuiAttach { token: None, .. }) {
                         GuiOwner::from_connection(&connection)
                     } else {
                         GuiOwner::default()
@@ -1060,12 +1080,30 @@ mod tests {
                 response.reply
             };
             let marker = "rpc-variable-retained";
-            let Reply::GuiAttached { token, .. } = request(Request::GuiAttach { token: None })
-            else {
+            let obsolete = Request::GuiAttach {
+                token: None,
+                version: None,
+            };
+            assert!(matches!(
+                request(obsolete),
+                Reply::Error { code: -32012, message } if message.contains("unspecified")
+            ));
+            let Reply::GuiAttached { token, .. } = request(Request::gui_attach(None)) else {
                 panic!("first native client acquires its lease");
             };
             assert!(matches!(
-                request(Request::GuiAttach { token: None }),
+                request(Request::GuiAttach {
+                    token: Some(token.clone()),
+                    version: Some(1),
+                }),
+                Reply::Error { code: -32012, message } if message.contains("version 1")
+            ));
+            assert!(matches!(
+                request(Request::gui_attach(Some(token.clone()))),
+                Reply::GuiAttached { token: renewed, .. } if renewed == token
+            ));
+            assert!(matches!(
+                request(Request::gui_attach(None)),
                 Reply::GuiBusy { .. }
             ));
             let Reply::Terminal { status } = request(Request::Create(LaunchSpec {
@@ -1137,7 +1175,7 @@ mod tests {
                 }),
                 Reply::Ok
             ));
-            let Reply::GuiAttached { .. } = request(Request::GuiAttach { token: None }) else {
+            let Reply::GuiAttached { .. } = request(Request::gui_attach(None)) else {
                 panic!("another native client attaches after detach");
             };
             assert!(matches!(

@@ -210,7 +210,17 @@ impl Workspace {
                 launch,
             ),
             Edit::Duplicate { tab, pane, axis } => {
-                let launch = next.launches.get(&pane).context("Unknown Pane ID")?.clone();
+                let mut launch = next.launches.get(&pane).context("Unknown Pane ID")?.clone();
+                if let Some(cwd) = self
+                    .live
+                    .get(&pane)
+                    .and_then(|id| registry.local_folder(id))
+                {
+                    let prior = std::mem::replace(&mut launch.cwd, cwd);
+                    if launch.validate().is_err() {
+                        launch.cwd = prior;
+                    }
+                }
                 (
                     next.add(String::new(), launch.clone(), Some((tab, pane, axis)))?,
                     launch,

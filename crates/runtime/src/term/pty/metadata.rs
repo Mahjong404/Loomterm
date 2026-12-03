@@ -36,6 +36,7 @@ impl Shell {
 /// Ordered terminal state, which can be read after the worker has joined.
 #[derive(Default)]
 pub struct Metadata {
+    revision: u64,
     pub title: Arc<str>,
     pub launch_folder: PathBuf,
     local: Option<PathBuf>,
@@ -70,6 +71,14 @@ pub enum MetadataNotice {
 }
 
 impl Metadata {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     pub(super) fn new(launch_folder: PathBuf) -> Self {
         Self {
             launch_folder,
@@ -103,6 +112,7 @@ impl Metadata {
     }
 
     fn folder(&mut self, folder: PathBuf, host: Option<String>) {
+        self.changed();
         self.folder_reports += 1;
         self.external = None;
         match host {
@@ -115,6 +125,7 @@ impl Metadata {
     }
 
     fn restate(&mut self, observe: bool) -> MetadataChange {
+        self.changed();
         let mut change = MetadataChange::default();
         if self.records.restate() {
             change.blocked = self.records.shows() == Some(State::Blocked);
@@ -147,16 +158,21 @@ impl Metadata {
             }
             Mark::Input => {
                 self.shell = self.shell.reads();
+                self.changed();
                 None
             }
             Mark::Output => {
                 self.started_at = Some(now);
                 self.shell = Shell::Busy;
+                self.changed();
                 self.ended.take().map(|_| MetadataChange::default())
             }
             Mark::Done(status) => {
                 let changed = self.ended != status;
                 self.ended = status;
+                if changed {
+                    self.changed();
+                }
                 self.command_duration = self
                     .started_at
                     .take()
@@ -190,7 +206,13 @@ impl Metadata {
         let metadata = || shared.lock().expect("pty: metadata");
         let change = match event {
             PtyEvent::Title(title) => {
-                metadata().title.clone_from(&title);
+                {
+                    let mut metadata = metadata();
+                    if metadata.title != title {
+                        metadata.title.clone_from(&title);
+                        metadata.changed();
+                    }
+                }
                 send(PtyEvent::Title(title));
                 return;
             }

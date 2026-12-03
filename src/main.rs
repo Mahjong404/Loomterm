@@ -30,8 +30,8 @@ fn application() -> gpui::Application {
 /// Starts the app; on macOS a folder `dropped` on the icon before it started names the first session's.
 fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--workspace")) {
-        let root = elyterminal::remote_gui::state_dir(std::env::args_os().skip(2))?;
-        return elyterminal::remote_gui::open_workspace(root, cx);
+        let (root, asked) = elyterminal::remote_gui::workspace_args(std::env::args_os().skip(2))?;
+        return elyterminal::remote_gui::open_workspace(root, asked, cx);
     }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--remote")) {
         let root = elyterminal::remote_gui::state_dir(std::env::args_os().skip(2))?;

@@ -23,10 +23,7 @@ fn gui_lease_client_child() {
         return;
     };
     let client = RpcClient::new(root.join("state")).unwrap();
-    let Reply::GuiAttached { token, .. } = client
-        .request(Request::GuiAttach { token: None })
-        .unwrap()
-        .reply
+    let Reply::GuiAttached { token, .. } = client.request(Request::gui_attach(None)).unwrap().reply
     else {
         panic!("child acquires GUI lease");
     };
@@ -67,20 +64,19 @@ fn fresh_attach_reclaims_only_the_exited_gui_lease() {
             .ok()
             .filter(|token| token.len() == 32)
     });
-    let attach = || fixture.call(Request::GuiAttach { token: None }).reply;
-    assert!(matches!(attach(), Reply::GuiBusy { .. }));
+    assert!(matches!(
+        fixture.call(Request::gui_attach(None)).reply,
+        Reply::GuiBusy { .. }
+    ));
     fixture.children[1].kill().unwrap();
     fixture.children[1].wait().unwrap();
 
-    let Reply::GuiAttached { token, .. } = fixture.call(Request::GuiAttach { token: None }).reply
-    else {
+    let Reply::GuiAttached { token, .. } = fixture.call(Request::gui_attach(None)).reply else {
         panic!("new client acquires the lease after the child has exited");
     };
     assert_ne!(token, stale);
     assert!(matches!(
-        fixture
-            .call(Request::GuiAttach { token: Some(stale) })
-            .reply,
+        fixture.call(Request::gui_attach(Some(stale))).reply,
         Reply::Error { .. }
     ));
     assert!(matches!(
@@ -269,6 +265,97 @@ fn supervised_daemon_serves_real_terminals_and_reclaims_them() {
             .unwrap())
         .success()
     );
+}
+
+#[test]
+fn workspace_duplicate_uses_live_local_directory_without_waiting_for_save() {
+    use crate::{
+        layout::Axis,
+        workspace::{Edit, Workspace},
+    };
+
+    let instance = identity().unwrap();
+    let root = env::temp_dir().join(format!("lwf-{}", &instance.id[..12]));
+    let state = root.join("state");
+    let fixture = Fixture {
+        root,
+        endpoint: Endpoint::new(&state).unwrap(),
+        client: RpcClient::new(state).unwrap(),
+        children: Vec::new(),
+    };
+    let local = fixture.root.join("live");
+    fs::create_dir(&local).unwrap();
+    let listener = fixture.endpoint.bind().unwrap();
+    let mut registry = Registry::new(
+        instance.id,
+        listener.wake_handle(),
+        fixture.root.join("shell-integration"),
+    );
+    let desktop = Arc::new(super::desktop::Desktop::new(listener.wake_handle()));
+    let mut workspace = Workspace::load(&fixture.root);
+    #[cfg(windows)]
+    let program = vec![
+        env::var("LOOMTERM_TEST_POWERSHELL").unwrap_or_else(|_| "powershell.exe".into()),
+        "-NoProfile".into(),
+        "-NonInteractive".into(),
+        "-Command".into(),
+        r#"if ((Get-Item -LiteralPath '.').Name -ne 'live') { [Console]::Write(([char]27).ToString() + ']9;9;' + (Join-Path (Get-Location).Path 'live') + [char]7 + [char]27 + ']7;file://metadata.example/home/remote' + [char]7) }; [Console]::ReadLine() > $null"#.into(),
+    ];
+    #[cfg(unix)]
+    let program = vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        r#"if [ "${PWD##*/}" != live ]; then printf '\033]7;file://localhost%s/live\007\033]7;file://metadata.example/home/remote\007' "$PWD"; fi; IFS= read -r line"#.into(),
+    ];
+    let first = workspace
+        .create(
+            LaunchSpec {
+                cwd: fixture.root.clone(),
+                program,
+                env: Vec::new(),
+                size: GridSize::default(),
+                shell_integration: Some(false),
+                config: None,
+                palette: None,
+            },
+            &mut registry,
+            &desktop,
+        )
+        .unwrap();
+    let remote = until("local and remote directory reports", || {
+        let status = registry.inspect(&first.terminal, false).unwrap();
+        status.remote.is_some().then_some(status)
+    });
+    assert_eq!(remote.cwd, "/home/remote");
+    assert_eq!(remote.remote.as_ref().unwrap().host, "metadata.example");
+    let local = local.canonicalize().unwrap();
+    assert_eq!(
+        PathBuf::from(remote.local_cwd()).canonicalize().unwrap(),
+        local
+    );
+    let page = workspace.page(0, None).unwrap();
+    let tab = page.tab.unwrap();
+    let change = workspace
+        .edit(
+            page.revision,
+            Edit::Duplicate {
+                tab: tab.id,
+                pane: tab.focused,
+                axis: Axis::Horizontal,
+            },
+            &mut registry,
+            &desktop,
+            (None, None),
+        )
+        .unwrap();
+    let duplicate = change.created.unwrap();
+    assert_eq!(
+        PathBuf::from(duplicate.local_cwd()).canonicalize().unwrap(),
+        local
+    );
+    assert!(duplicate.remote.is_none());
+    registry.stop_all();
+    registry.wait_after_endpoint_loss(TIMEOUT).unwrap();
 }
 
 struct Fixture {

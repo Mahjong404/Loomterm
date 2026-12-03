@@ -19,7 +19,7 @@ use loomterm_runtime::term::{Pty, Shell, ShutdownOutcome, State, pty::spawn_with
 
 use crate::{
     platform::WakeHandle,
-    protocol::{AgentPhase, LaunchSpec, ShellPhase, TerminalState, TerminalStatus},
+    protocol::{AgentPhase, LaunchSpec, RemoteFolder, ShellPhase, TerminalState, TerminalStatus},
     server::desktop::Desktop,
     surface::{ImagePage, Publisher, Surface, SurfaceChunk, SurfaceUpdate},
 };
@@ -28,6 +28,9 @@ mod controls;
 pub(crate) mod search;
 
 const RECENT_EXITS: usize = 32;
+const MAX_STATUS_TITLE: usize = 256;
+const MAX_STATUS_PATH: usize = 2048;
+const MAX_STATUS_HOST: usize = 256;
 
 struct Terminal {
     pty: Pty,
@@ -35,6 +38,13 @@ struct Terminal {
     search_epoch: u64,
     stopping: bool,
     activity: Arc<Activity>,
+    metadata_revision: u64,
+}
+
+pub(crate) struct TerminalActivity {
+    pub terminal: String,
+    pub metadata_changed: bool,
+    pub folder: Option<PathBuf>,
 }
 
 struct Completion {
@@ -225,11 +235,21 @@ impl Registry {
         let palette = spec.palette.map(controls::palette).unwrap_or_default();
         let launch =
             self.prepare_launch(spec.cwd, &spec.program, spec.env, spec.shell_integration)?;
-        let terminal = self.next_terminal;
-        let next = terminal.checked_add(1).context("Terminal IDs exhausted")?;
+        let identity = self.next_identity()?;
+        let (terminal, _) = identity;
         let sink = desktop.sink(self.make_id(terminal));
         let (pty, events) = spawn_with_desktop(&launch, size, cell, config, palette, Some(sink))?;
         drop(events);
+        Ok(self.track(identity, pty))
+    }
+
+    pub(super) fn next_identity(&self) -> anyhow::Result<(u64, u64)> {
+        let terminal = self.next_terminal;
+        let next = terminal.checked_add(1).context("Terminal IDs exhausted")?;
+        Ok((terminal, next))
+    }
+
+    pub(super) fn track(&mut self, (terminal, next): (u64, u64), pty: Pty) -> TerminalStatus {
         self.next_terminal = next;
         pty.wake_on_shutdown(Waker::from(Arc::new(Completion {
             terminal,
@@ -252,10 +272,12 @@ impl Registry {
                 search: None,
                 search_epoch: 0,
                 stopping: false,
-                activity,
+                activity: activity.clone(),
+                metadata_revision: 0,
             },
         );
-        Ok(status)
+        activity.mark();
+        status
     }
 
     pub(crate) fn inspect(&self, id: &str, screen: bool) -> anyhow::Result<TerminalStatus> {
@@ -398,16 +420,28 @@ impl Registry {
         failure
     }
 
-    pub(crate) fn take_changes(&mut self) -> Vec<String> {
+    pub(crate) fn take_changes(&mut self) -> Vec<TerminalActivity> {
         // Keep markers set while draining. An emitting PTY can contribute only one
         // entry to this batch, including when output arrives faster than requests.
         let changed: Vec<_> = self.changed.try_iter().collect();
         changed
             .into_iter()
             .filter_map(|id| {
-                let terminal = self.terminals.get_mut(&id)?;
-                terminal.activity.pending.store(false, Ordering::Release);
-                Some(self.make_id(id))
+                let entry = self.terminals.get_mut(&id)?;
+                entry.activity.pending.store(false, Ordering::Release);
+                let (revision, folder) = entry.pty.with_metadata(|metadata| {
+                    let revision = metadata.revision();
+                    let folder = (revision != entry.metadata_revision && metadata.folder_reports > 0)
+                        .then(|| metadata.effective_folder().0.to_owned());
+                    (revision, folder)
+                });
+                let metadata_changed = entry.metadata_revision != revision;
+                entry.metadata_revision = revision;
+                Some(TerminalActivity {
+                    terminal: self.make_id(id),
+                    metadata_changed,
+                    folder,
+                })
             })
             .collect()
     }
@@ -426,12 +460,22 @@ impl Registry {
     }
 
     fn status(&self, id: u64, pty: &Pty, state: TerminalState, screen: bool) -> TerminalStatus {
-        let (title, cwd, shell, command_status, agent) = pty.with_metadata(|metadata| {
+        let (title, cwd, remote, shell, command_status, agent) = pty.with_metadata(|metadata| {
             let (local, remote) = metadata.effective_folder();
-            let cwd = remote.map(|(_, path)| path).unwrap_or(local);
+            let (cwd, remote) = match remote {
+                Some((host, path)) => (
+                    path,
+                    Some(RemoteFolder {
+                        host: bounded(host.to_owned(), MAX_STATUS_HOST),
+                        local_cwd: bounded(local.to_string_lossy().into_owned(), MAX_STATUS_PATH),
+                    }),
+                ),
+                None => (local, None),
+            };
             (
-                bounded(metadata.title.to_string(), 256),
-                bounded(cwd.to_string_lossy().into_owned(), 2048),
+                bounded(metadata.title.to_string(), MAX_STATUS_TITLE),
+                bounded(cwd.to_string_lossy().into_owned(), MAX_STATUS_PATH),
+                remote,
                 match metadata.shell {
                     Shell::Busy => ShellPhase::Busy,
                     Shell::Prompting(_) => ShellPhase::Prompting,
@@ -448,11 +492,16 @@ impl Registry {
             )
         });
         let screen = screen.then(|| {
+            let mut limit = controls::MAX_TEXT_BYTES;
+            // A failed remote Terminal shares the frame budget between its screen and error.
+            if let (Some(_), TerminalState::Failed { message }) = (&remote, &state) {
+                limit = limit.saturating_sub(message.len());
+            }
             let term = pty.term.lock();
             term.bounds_to_string_limited(
                 Point::new(Line(0), Column(0)),
                 Point::new(term.bottommost_line(), term.last_column()),
-                controls::MAX_TEXT_BYTES,
+                limit,
             )
         });
         TerminalStatus {
@@ -461,6 +510,7 @@ impl Registry {
             state,
             title,
             cwd,
+            remote,
             shell,
             command_status,
             agent,

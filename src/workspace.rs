@@ -35,9 +35,9 @@ mod rename;
 mod reorder;
 mod restore;
 mod session;
-mod toggles;
-mod wallpaper;
-mod widths;
+pub(crate) mod toggles;
+pub(crate) mod wallpaper;
+pub(crate) mod widths;
 
 pub use leave::Leave;
 pub use restore::Keeps;
@@ -317,7 +317,6 @@ impl Render for Workspace {
         let workspace = cx.entity();
         // It leads the first column or ends the last.
         let left = column_toggle(
-            &workspace,
             ("toggle-sessions", IconName::PanelLeft),
             (
                 settings.show_sessions,
@@ -327,7 +326,6 @@ impl Render for Workspace {
             cx,
         );
         let right = column_toggle(
-            &workspace,
             ("toggle-panel", IconName::PanelRight),
             (
                 settings.show_panel,
@@ -438,14 +436,14 @@ impl Render for Workspace {
             .size_full()
             .key_context(CONTEXT)
             .map(menus::window_actions)
-            .on_action(cx.listener(|this, _: &ToggleSessions, _, cx| {
-                this.toggle(
+            .on_action(cx.listener(|_, _: &ToggleSessions, _, cx| {
+                toggles::toggle(
                     |settings| settings.show_sessions = !settings.show_sessions,
                     cx,
                 )
             }))
-            .on_action(cx.listener(|this, _: &TogglePanel, _, cx| {
-                this.toggle(|settings| settings.show_panel = !settings.show_panel, cx)
+            .on_action(cx.listener(|_, _: &TogglePanel, _, cx| {
+                toggles::toggle(|settings| settings.show_panel = !settings.show_panel, cx)
             }))
             .on_action(cx.listener(|this, _: &NewSession, window, cx| this.new_session(window, cx)))
             .on_action(cx.listener(|this, _: &CloseSession, window, cx| {

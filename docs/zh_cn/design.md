@@ -79,6 +79,8 @@ Windows 按普通用户路径验收启动、重连、交互、停止和回收。
 
 2E 已合入。2F 候选提供 Daemon 权威布局、分组和分屏 RPC，复用共享 Split 树。持久布局 ID 与当前 Daemon 实例的 Terminal ID 分离。Windows x64 回归覆盖损坏文件保留、Daemon 重启后布局保留、旧实例的编辑请求拒绝。原生 Workspace 候选由 `--workspace` 启动，沿用终端渲染、Files、Git 和设置组件。默认入口、完整原界面交互兼容、Handoff 系统激活及集成性能仍须验收。
 
+Workspace 与既有界面共用主题、Settings 和窗口初始化。侧栏复用折叠控件及宽度保存，Tab 显示活动 Pane 的目录及 OSC Agent 状态。运行中的 Terminal 保留 OSC 颜色覆盖。外部 Herdr 状态和远程 Files 仍需接入。
+
 ## 第二阶段收尾与阶段间整备
 
 2F 和 2G 完成合并后，按以下顺序开展整备。五项完成前不进入第三阶段。

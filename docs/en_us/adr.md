@@ -68,6 +68,8 @@ Preserve optional grouping and split layout while separating work identity from 
 
 ### Deliver control events through a bounded journal
 
+Workspace Terminal metadata progresses independently of visible Surface updates. Hidden Tabs can receive status changes without fetching their viewports. Directory projection distinguishes the local path from the SSH source so that local Files and Git operations use the explicit local directory.
+
 Short-lived connections share one request protocol. Events use long polling with a separate capacity limit and a bounded journal. The PTY Worker emits coalesced state-change wakeups. An expired cursor explicitly requires recovery from current state. This bounds the cost of paused subscriptions and recovery while reserving connection capacity for regular control requests.
 
 ### Commit viewport pages at a single revision

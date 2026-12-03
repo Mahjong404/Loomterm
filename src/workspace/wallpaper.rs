@@ -39,7 +39,7 @@ fn box_of(scope: BackgroundScope, body: Bounds<Pixels>, ground: Bounds<Pixels>) 
 }
 
 /// A canvas that records the terminal body's bounds, which the terminal's picture fills.
-pub(super) fn ruler() -> impl IntoElement {
+pub(crate) fn ruler() -> impl IntoElement {
     measure(&TERMINAL)
 }
 
@@ -59,7 +59,7 @@ fn measure(slot: &'static LocalKey<Cell<Option<Bounds<Pixels>>>>) -> impl IntoEl
 }
 
 /// The window's ground, the picture over it and its gradient over both, at the background's opacity; nothing without a picture.
-pub(super) fn paint(
+pub(crate) fn paint(
     settings: &Settings,
     base: Hsla,
     window: &mut Window,
