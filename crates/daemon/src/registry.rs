@@ -431,7 +431,8 @@ impl Registry {
                 entry.activity.pending.store(false, Ordering::Release);
                 let (revision, folder) = entry.pty.with_metadata(|metadata| {
                     let revision = metadata.revision();
-                    let folder = (revision != entry.metadata_revision && metadata.folder_reports > 0)
+                    let folder = (revision != entry.metadata_revision
+                        && metadata.folder_reports > 0)
                         .then(|| metadata.effective_folder().0.to_owned());
                     (revision, folder)
                 });
