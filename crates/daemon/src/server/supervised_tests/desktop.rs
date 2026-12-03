@@ -17,7 +17,8 @@ fn osc99_replies_target_the_source_terminal_across_a_selection_change() {
         fixture.client.request(Request::Status).ok()
     });
     let selected = fixture.create().terminal;
-    let Reply::GuiAttached { token, .. } = fixture.call(Request::gui_attach(None)).reply else {
+    let Reply::GuiAttached { token, lease_ms } = fixture.call(Request::gui_attach(None)).reply
+    else {
         panic!("attach GUI lease");
     };
     let focus = |terminal: &str| {
@@ -36,13 +37,13 @@ fn osc99_replies_target_the_source_terminal_across_a_selection_change() {
     let program = vec![
         env::var("LOOMTERM_TEST_POWERSHELL").unwrap_or_else(|_| "powershell.exe".into()),
         "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(),
-        r#"$e=[char]27; [Console]::Write(('{0}]99;i=test:p=alive;{0}\' -f $e)); [void][Console]::ReadLine()"#.into(),
+        r#"[Console]::WriteLine('notification-ready'); [void][Console]::ReadLine(); $e=[char]27; [Console]::Write(('{0}]99;i=test:p=alive;{0}\' -f $e)); [void][Console]::ReadLine()"#.into(),
     ];
     #[cfg(unix)]
     let program = vec![
         "/bin/sh".into(),
         "-c".into(),
-        r#"printf '\033]99;i=test:p=alive;\033\\'; read -r line"#.into(),
+        r#"printf 'notification-ready\n'; read -r line; printf '\033]99;i=test:p=alive;\033\\'; read -r line"#.into(),
     ];
     let Reply::Terminal { status } = fixture
         .call(Request::Create(LaunchSpec {
@@ -59,7 +60,44 @@ fn osc99_replies_target_the_source_terminal_across_a_selection_change() {
         panic!("create notification source");
     };
     let source = status.terminal;
+    let renewal = Duration::from_millis(u64::from(lease_ms / 3));
+    let mut next_renewal = Instant::now() + renewal;
+    let mut renew = || {
+        if Instant::now() >= next_renewal {
+            let Reply::GuiAttached { token: renewed, .. } =
+                fixture.call(Request::gui_attach(Some(token.clone()))).reply
+            else {
+                panic!("renew notification test GUI lease");
+            };
+            assert_eq!(renewed, token);
+            next_renewal = Instant::now() + renewal;
+        }
+    };
+    until("notification producer readiness", || {
+        renew();
+        let Reply::Terminal { status } = fixture
+            .call(Request::Inspect {
+                terminal: source.clone(),
+            })
+            .reply
+        else {
+            panic!("inspect notification source");
+        };
+        assert!(matches!(status.state, TerminalState::Running), "{status:?}");
+        status.screen?.contains("notification-ready").then_some(())
+    });
+    assert!(matches!(
+        fixture
+            .call(Request::Input {
+                terminal: source.clone(),
+                bytes: b"send\r".to_vec(),
+                gui: None,
+            })
+            .reply,
+        Reply::Ok
+    ));
     let event = until("OSC 99 from a background Terminal", || {
+        renew();
         match fixture
             .call(Request::DesktopEvent {
                 lease: token.clone(),
