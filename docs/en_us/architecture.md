@@ -177,7 +177,7 @@ On Windows the Daemon tries to retain a handle to the Named Pipe peer when grant
 
 Detach preserves running work. Across Daemon restarts, persist Tabs, Groups, Split Layout, configuration, and launch data such as program and directory. Process and terminal history recovery are outside this contract. Restore only configured launch information and keep one writer. Choose the storage format and atomic write and restore strategies after evaluating existing ELY save and settings code.
 
-Retain Windows default-terminal capability. Design COM reception, ConPTY ownership, and GUI activation so the Daemon owns adopted work. Use an isolated Windows user session or VM for system default changes and real Handoff testing. Preserve macOS and Linux platform paths and verify them natively.
+Windows users can explicitly select Loomterm as the default Terminal. The COM activation entry point can start the user Daemon, and a running Daemon receives subsequent requests directly. The Daemon owns the adopted ConPTY and Terminal Runtime, adds the session to the Workspace, and returns its pipes to the caller. The active GUI receives an activation event. When no GUI is running, the Daemon starts the paired Client. Verify the default selection and cross-process activation in an isolated Windows user session.
 
 ## 11. Extensions and migration
 

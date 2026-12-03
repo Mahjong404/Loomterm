@@ -4,6 +4,8 @@
 
 The Git baseline inherits ELYTerminal 0.2.7 at `f62f081f3f2cad6b779a9a9678be513739206933`. The local `upstream` remote points to the public ELYTerminal repository, and the initial Loomterm commit directly descends from the pinned commit. [Pinned ELYTerminal source](https://github.com/ELY-Open-Source/ELYTerminal/tree/f62f081f3f2cad6b779a9a9678be513739206933)
 
+Loomterm's internal product version is 0.0.1, declared once in the Cargo workspace and shared by the Client, Daemon, and Runtime packages.
+
 | Dependency | Pin or source |
 | --- | --- |
 | Ely-GPUI-Components | 0.1.1, `54d80b58ab78619cac552e7f88fa4f3172e39bcd`, primary UI components |

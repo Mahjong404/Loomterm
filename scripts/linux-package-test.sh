@@ -29,9 +29,29 @@ gui_test() {
         python3 "$(dirname "$0")/linux-gui-test.py" "$@"
 }
 
+daemon_test() (
+    state=$(runuser -u ci -- mktemp -d)
+    daemon=$1
+    run_daemon() {
+        runuser -u ci -- timeout 20s "$daemon" --state-dir "$state" "$@"
+    }
+    trap 'run_daemon stop >/dev/null 2>&1 || :; rm -rf "$state"' EXIT
+    run_daemon start > "$work/daemon-ready.json"
+    run_daemon new --cwd "$state" -- /bin/sh -i > "$work/daemon-terminal.json"
+    run_daemon list > "$work/daemon-list.json"
+    run_daemon stop > "$work/daemon-stop.json"
+    echo "PASSED: packaged Daemon starts, owns a shell, serves IPC and stops"
+)
+
 payload() {
     root=$1
-    [ -x "$root/usr/bin/loomterm" ] || fail "missing executable"
+    for command in loomterm loomterm-daemon; do
+        executable="$root/usr/bin/$command"
+        [ -x "$executable" ] || fail "missing executable: $executable"
+        ldd "$executable" > "$work/ldd"
+        cat "$work/ldd"
+        if grep -q 'not found' "$work/ldd"; then fail "unresolved ELF dependency: $executable"; fi
+    done
     desktop="$root/usr/share/applications/$app_id.desktop"
     [ -f "$desktop" ] || fail "missing desktop entry"
     desktop-file-validate "$desktop"
@@ -43,9 +63,6 @@ payload() {
     freetype_license="$root/usr/share/doc/loomterm/FreeType-LICENSE.txt"
     [ -s "$freetype_license" ] || fail "missing FreeType license"
     grep -q 'The FreeType Project LICENSE' "$freetype_license" || fail "missing FreeType license text"
-    ldd "$root/usr/bin/loomterm" > "$work/ldd"
-    cat "$work/ldd"
-    if grep -q 'not found' "$work/ldd"; then fail "unresolved ELF dependency"; fi
 }
 
 case $package in
@@ -60,8 +77,9 @@ case $package in
         [ -f "squashfs-root/$app_id.desktop" ] || fail "missing root desktop entry"
         [ -s "squashfs-root/$app_id.svg" ] || fail "missing root icon"
         payload "$work/squashfs-root"
-        seed_config
         chmod 755 "$work"
+        daemon_test "$work/squashfs-root/usr/bin/loomterm-daemon"
+        seed_config
         install -m755 "$package" "$work/portable.AppImage"
         gui_test "$work/portable.AppImage" --appimage-extract-and-run
         sha256sum -c "$work/settings.sha256"
@@ -123,6 +141,7 @@ case $package in
     *.rpm) dnf install -y --setopt=install_weak_deps=False --setopt=tsflags='' "$package" ;;
 esac
 payload ""
+daemon_test /usr/bin/loomterm-daemon
 gui_test /usr/bin/loomterm
 case $package in
     *.deb)
@@ -145,6 +164,7 @@ case $package in
     *.rpm) dnf remove -y loomterm ;;
 esac
 [ ! -e /usr/bin/loomterm ] || fail "executable remains after removal"
+[ ! -e /usr/bin/loomterm-daemon ] || fail "daemon executable remains after removal"
 [ ! -e "/usr/share/applications/$app_id.desktop" ] || fail "desktop entry remains after removal"
 [ ! -e "/usr/share/icons/hicolor/scalable/apps/$app_id.svg" ] || fail "icon remains after removal"
 sha256sum -c "$work/settings.sha256"

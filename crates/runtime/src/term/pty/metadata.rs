@@ -48,6 +48,7 @@ pub struct Metadata {
     pub ended: Option<i32>,
     pub command_duration: Option<Duration>,
     pub records: Records,
+    pub win32_input: bool,
 }
 
 #[derive(Debug, Default)]
@@ -362,25 +363,89 @@ impl Pty {
         folder: Option<PathBuf>,
         agents: &[(String, Record)],
     ) -> Option<MetadataChange> {
-        let mut metadata = self.metadata.lock().expect("pty: metadata");
-        self.worker
-            .while_running(|_| {
-                if observed_at.is_some_and(|count| count != metadata.folder_reports) {
-                    return None;
-                }
-                let mut changed = metadata.records.herdr(agents);
-                if let Some(folder) = folder {
-                    if metadata.external.as_ref() != Some(&folder) {
-                        metadata.external = Some(folder);
-                        changed = true;
-                    }
-                } else if observed_at.is_none() {
-                    changed |= metadata.external.take().is_some();
-                }
-                changed.then(|| metadata.restate(true))
-            })
-            .flatten()
+        publish_herdr(&self.metadata, &self.worker, observed_at, folder, agents)
     }
+
+    pub fn herdr_target(&self) -> HerdrTarget {
+        HerdrTarget {
+            pid: self.pid,
+            metadata: Arc::downgrade(&self.metadata),
+            worker: Arc::downgrade(&self.worker),
+            #[cfg(unix)]
+            master: Arc::downgrade(&self.master),
+        }
+    }
+}
+
+/// The information a Herdr monitor needs, without extending the Terminal's lifetime.
+pub struct HerdrTarget {
+    pid: u32,
+    metadata: std::sync::Weak<Mutex<Metadata>>,
+    worker: std::sync::Weak<super::Worker>,
+    #[cfg(unix)]
+    master: std::sync::Weak<Mutex<Option<std::fs::File>>>,
+}
+
+impl HerdrTarget {
+    pub(crate) fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    pub(crate) fn folder_reports(&self) -> Option<u64> {
+        let metadata = self.metadata.upgrade()?;
+        let worker = self.worker.upgrade()?;
+        let metadata = metadata.lock().expect("pty: metadata");
+        worker.while_running(|_| metadata.folder_reports)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn foreground(&self) -> std::io::Result<Option<i32>> {
+        let Some(master) = self.master.upgrade() else {
+            return Ok(None);
+        };
+        match master.lock().unwrap().as_ref() {
+            Some(master) => crate::term::unix::foreground(master),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn update(
+        &self,
+        observed_at: Option<u64>,
+        folder: Option<PathBuf>,
+        agents: &[(String, Record)],
+    ) -> Option<MetadataChange> {
+        let metadata = self.metadata.upgrade()?;
+        let worker = self.worker.upgrade()?;
+        publish_herdr(&metadata, &worker, observed_at, folder, agents)
+    }
+}
+
+fn publish_herdr(
+    metadata: &Mutex<Metadata>,
+    worker: &super::Worker,
+    observed_at: Option<u64>,
+    folder: Option<PathBuf>,
+    agents: &[(String, Record)],
+) -> Option<MetadataChange> {
+    let mut metadata = metadata.lock().expect("pty: metadata");
+    worker
+        .while_running(|_| {
+            if observed_at.is_some_and(|count| count != metadata.folder_reports) {
+                return None;
+            }
+            let mut changed = metadata.records.herdr(agents);
+            if let Some(folder) = folder {
+                if metadata.external.as_ref() != Some(&folder) {
+                    metadata.external = Some(folder);
+                    changed = true;
+                }
+            } else if observed_at.is_none() {
+                changed |= metadata.external.take().is_some();
+            }
+            changed.then(|| metadata.restate(true))
+        })
+        .flatten()
 }
 
 #[cfg(test)]

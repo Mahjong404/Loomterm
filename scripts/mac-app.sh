@@ -13,7 +13,7 @@ if [ -n "$sign" ]; then
     exit 1
   }
 fi
-cargo build --release --locked
+cargo build --release --locked -p loomterm -p loomterm-daemon
 version=$(cargo pkgid)
 version=${version##*[#@]}
 case $version in [0-9]*) ;; *) echo "mac-app: cargo pkgid names no version" >&2; exit 1 ;; esac
@@ -25,7 +25,7 @@ cargo run --release --locked --quiet --example icons -- \
   iconset assets/icons/elyterminal-macos.svg "$work/Loomterm.iconset"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$out/loomterm" "$app/Contents/MacOS/"
+cp "$out/loomterm" "$out/loomterm-daemon" "$app/Contents/MacOS/"
 iconutil -c icns "$work/Loomterm.iconset" -o "$app/Contents/Resources/Loomterm.icns"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -59,10 +59,13 @@ cat > "$app/Contents/Info.plist" <<EOF
 EOF
 plutil -lint -s "$app/Contents/Info.plist"
 if [ -n "$sign" ]; then
+  codesign --force --options runtime --timestamp --sign "$sign" "$app/Contents/MacOS/loomterm-daemon"
   codesign --force --options runtime --timestamp --sign "$sign" "$app"
 else
+  codesign --force --sign - "$app/Contents/MacOS/loomterm-daemon"
   codesign --force --sign - "$app"
 fi
+codesign --verify --deep --strict "$app"
 mkdir "$work/disk"
 ditto "$app" "$work/disk/Loomterm.app"
 ln -s /Applications "$work/disk/Applications"

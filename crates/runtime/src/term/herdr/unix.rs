@@ -1,16 +1,17 @@
 use std::{
     collections::HashMap,
     ffi::OsString,
-    io,
-    os::unix::net::UnixStream,
+    io::{self, Read, Write},
+    os::{fd::OwnedFd, unix::net::UnixStream},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use anyhow::Context as _;
 
-use super::{WAIT, follows};
+use super::{SNAPSHOT, WAIT, follows, read_reply};
 use crate::term::{
-    Pty,
+    pty::HerdrTarget,
     unix::{launch, path},
 };
 
@@ -23,9 +24,8 @@ pub(super) type Program = (Pid, Option<PathBuf>);
 const HERDR: &str = "herdr";
 
 /// The process group leading the session's foreground.
-pub(super) fn leader(pty: &Pty) -> io::Result<Pid> {
-    pty.foreground()?
-        .ok_or_else(|| io::Error::other("no process group holds the terminal"))
+pub(super) fn leader(target: &HerdrTarget) -> io::Result<Option<Pid>> {
+    target.foreground()
 }
 
 pub(super) fn running(group: Pid) -> io::Result<Program> {
@@ -65,11 +65,33 @@ pub(super) fn home(env: &HashMap<String, OsString>) -> anyhow::Result<PathBuf> {
 }
 
 /// herdr's socket, which must answer within `WAIT`.
-pub(super) fn connect(socket: &Path) -> io::Result<UnixStream> {
-    let stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(WAIT))?;
-    stream.set_write_timeout(Some(WAIT))?;
-    Ok(stream)
+pub(super) fn exchange(socket: &Path) -> io::Result<String> {
+    use socket2::{Domain, SockAddr, Socket, Type};
+    let deadline = Instant::now() + WAIT;
+    let stream = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+    stream.connect_timeout(&SockAddr::unix(socket)?, WAIT)?;
+    let mut stream = UnixStream::from(OwnedFd::from(stream));
+    let remaining = || {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left == Duration::ZERO {
+            Err(io::ErrorKind::TimedOut.into())
+        } else {
+            Ok(left)
+        }
+    };
+    let mut request = SNAPSHOT;
+    while !request.is_empty() {
+        stream.set_write_timeout(Some(remaining()?))?;
+        let written = stream.write(request)?;
+        if written == 0 {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        request = &request[written..];
+    }
+    read_reply(|buffer| {
+        stream.set_read_timeout(Some(remaining()?))?;
+        stream.read(buffer)
+    })
 }
 
 #[cfg(target_os = "linux")]

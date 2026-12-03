@@ -170,6 +170,7 @@ impl<P: EventedReadWrite> Tapped<P> {
         }
         #[cfg(windows)]
         if self.modes.win32 != win32 {
+            self.metadata.lock().expect("pty: metadata").win32_input = self.modes.win32;
             log::info!("pty {pid}: win32-input-mode {}", self.modes.win32);
             if events
                 .unbounded_send(PtyEvent::Win32(self.modes.win32))

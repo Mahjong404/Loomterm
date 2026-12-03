@@ -23,7 +23,7 @@ use gpui::{
 };
 use loomterm_daemon::{
     layout::{Axis, Layout},
-    protocol::{AgentPhase, TerminalStatus},
+    protocol::{AgentPhase, TerminalState, TerminalStatus},
     workspace::{Edit, Group, Launch, PaneId, Tab, TabId, WorkspacePage},
 };
 
@@ -49,6 +49,8 @@ use super::{Command, Connection, RemoteTerminal, Update, Updates, network::Launc
 
 #[path = "workspace_menu.rs"]
 mod menu;
+#[path = "ssh.rs"]
+mod ssh;
 
 pub fn open_workspace(
     root: PathBuf,
@@ -178,6 +180,7 @@ struct RemoteWorkspace {
     orbs: BTreeMap<String, (Look, Instant)>,
     orb_tick: Option<Task<()>>,
     files: Entity<Files>,
+    ssh_files: ssh::Follow,
     git: Entity<GitPanel>,
     found_shells: Vec<crate::profiles::Found>,
     choosing_folder: bool,
@@ -258,6 +261,7 @@ impl RemoteWorkspace {
             orbs: BTreeMap::new(),
             orb_tick: None,
             files,
+            ssh_files: ssh::Follow::default(),
             git,
             found_shells: crate::profiles::detected(),
             choosing_folder: false,
@@ -274,6 +278,7 @@ impl RemoteWorkspace {
     }
 
     fn apply_settings(&mut self, settings: crate::settings::Settings, cx: &mut Context<Self>) {
+        self.update_folder(cx);
         self.theme = themes::active(&settings, cx.window_appearance(), cx);
         let defaults = LaunchDefaults::new(&settings, &self.theme);
         for pane in self.panes.values() {
@@ -311,6 +316,13 @@ impl RemoteWorkspace {
             _ => {
                 match update {
                     Update::Workspace(pages) => self.synchronize(pages, window, cx),
+                    Update::Handoff => {
+                        window.activate_window();
+                        cx.activate(true);
+                        if !window.is_window_active() {
+                            window.request_attention();
+                        }
+                    }
                     Update::Tabs(statuses) => {
                         self.statuses = statuses;
                         self.update_folder(cx);
@@ -327,6 +339,8 @@ impl RemoteWorkspace {
                                 && previous.remote == status.remote
                                 && previous.agent == status.agent
                                 && previous.command_status == status.command_status
+                                && matches!(previous.state, TerminalState::Running)
+                                    == matches!(status.state, TerminalState::Running)
                             {
                                 *previous = status;
                                 return;
@@ -344,6 +358,7 @@ impl RemoteWorkspace {
                     }
                     Update::Disconnected => {
                         self.revision = None;
+                        self.update_folder(cx);
                         for pane in self.panes.values() {
                             pane.view.update(cx, |view, cx| {
                                 view.update_surface(Update::Disconnected, window, cx)
@@ -487,24 +502,45 @@ impl RemoteWorkspace {
     }
 
     fn update_folder(&mut self, cx: &mut Context<Self>) {
-        let Some(folder) = self
+        let status = self
             .active()
             .and_then(|tab| self.panes.get(&tab.focused))
             .and_then(|pane| {
                 self.statuses
                     .iter()
                     .find(|status| status.terminal == pane.terminal)
+            });
+        let folder = status.map(|status| PathBuf::from(status.local_cwd()));
+        let settings = SettingsStore::get(cx);
+        let source = status.and_then(|status| {
+            let remote = status.remote.as_ref()?;
+            (self.revision.is_some()
+                && settings.show_panel
+                && settings.panel == PanelTab::Files
+                && matches!(status.state, TerminalState::Running)
+                && status.cwd.starts_with('/'))
+            .then(|| ssh::Source {
+                terminal: status.terminal.clone(),
+                host: remote.host.clone(),
+                cwd: status.cwd.clone(),
             })
-            .map(|status| PathBuf::from(status.local_cwd()))
-            .filter(|path| path.is_absolute())
-        else {
-            return;
-        };
-        if self.folder != folder {
-            self.files
-                .update(cx, |files, cx| files.show(&folder, None, cx));
+        });
+        let source_changed = self.ssh_files.source != source;
+        let local_changed = folder
+            .as_ref()
+            .is_some_and(|path| path.is_absolute() && *path != self.folder);
+        if let Some(folder) = folder.filter(|_| local_changed) {
             self.git.update(cx, |git, cx| git.show(&folder, cx));
             self.folder = folder;
+        }
+        if source_changed || (local_changed && source.is_none()) {
+            self.files
+                .update(cx, |files, cx| files.show(&self.folder, None, cx));
+        }
+        if source_changed {
+            self.ssh_files.source = source.clone();
+            self.ssh_files.task =
+                source.map(|source| ssh::follow(self.connection.clone(), source, cx));
         }
     }
 

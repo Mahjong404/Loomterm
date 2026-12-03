@@ -2,6 +2,7 @@ pub mod clipboard;
 #[cfg(windows)]
 pub mod env;
 pub mod graphics;
+pub mod herdr;
 pub mod marks;
 pub mod mouse;
 pub mod notify;
@@ -13,7 +14,9 @@ pub mod prompts;
 pub mod pty;
 mod quote;
 pub mod shell;
+pub mod ssh;
 pub mod status;
+mod tail;
 mod tap;
 mod titles;
 #[cfg(unix)]
@@ -30,4 +33,5 @@ pub use pty::{
 pub use pty::{Raw, adopt};
 pub use quote::{Quote, typed};
 pub use status::{Kind, Record, Records, State};
+pub use tail::tail;
 pub use tap::folder::file_uri;

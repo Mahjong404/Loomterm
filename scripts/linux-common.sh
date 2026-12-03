@@ -47,7 +47,13 @@ linux_init() {
     binary=${LINUX_BINARY:-"$PWD/target/release/loomterm"}
     [ -x "$binary" ] || { echo "linux-packaging: no executable at $binary" >&2; exit 1; }
     binary=$(cd "$(dirname "$binary")" && pwd)/$(basename "$binary")
-    machine=$(readelf -h "$binary" | sed -n 's/.*Machine: *//p')
+    daemon="$(dirname "$binary")/loomterm-daemon"
+    [ -x "$daemon" ] || { echo "linux-packaging: no executable at $daemon" >&2; exit 1; }
+    machine=$(linux_machine "$binary")
+    daemon_machine=$(linux_machine "$daemon")
+    [ "$machine" = "$daemon_machine" ] || {
+        echo "linux-packaging: $binary uses $machine while $daemon uses $daemon_machine" >&2; exit 1
+    }
     case $machine in
         *X86-64*) arch=x86_64 ;;
         AArch64) arch=aarch64 ;;
@@ -57,8 +63,9 @@ linux_init() {
         echo "linux-packaging: this format requires $1, found $arch" >&2
         exit 1
     fi
-    glibc=$(objdump -T "$binary" | sed -n 's/.*GLIBC_\([0-9][0-9.]*\).*/\1/p' | sort -Vu | tail -n 1)
-    [ -n "$glibc" ] || { echo "linux-packaging: ELF has no glibc requirements" >&2; exit 1; }
+    client_glibc=$(linux_glibc "$binary")
+    daemon_glibc=$(linux_glibc "$daemon")
+    glibc=$(printf '%s\n' "$client_glibc" "$daemon_glibc" | sort -V | tail -n 1)
     newest=$(printf '%s\n' 2.35 "$glibc" | sort -V | tail -n 1)
     [ "$newest" = 2.35 ] || {
         echo "linux-packaging: binary requires glibc $glibc, above the 2.35 baseline" >&2; exit 1
@@ -70,9 +77,20 @@ linux_init() {
     echo "linux-packaging: $version $arch, glibc $glibc or later"
 }
 
+linux_machine() {
+    readelf -h "$1" | sed -n 's/.*Machine: *//p'
+}
+
+linux_glibc() {
+    requirements=$(objdump -T "$1" | sed -n 's/.*GLIBC_\([0-9][0-9.]*\).*/\1/p' | sort -Vu | tail -n 1)
+    [ -n "$requirements" ] || { echo "linux-packaging: $1 has no ELF glibc requirements" >&2; return 1; }
+    printf '%s\n' "$requirements"
+}
+
 linux_stage() {
     dest=$1
     install -Dm755 "$binary" "$dest/usr/bin/loomterm"
+    install -Dm755 "$daemon" "$dest/usr/bin/loomterm-daemon"
     install -Dm644 "packaging/linux/$id.desktop" "$dest/usr/share/applications/$id.desktop"
     install -Dm644 assets/icons/elyterminal.svg "$dest/usr/share/icons/hicolor/scalable/apps/$id.svg"
     docs=$dest/usr/share/doc/loomterm

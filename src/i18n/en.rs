@@ -269,6 +269,14 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ),
     ("et.defterm.other", "Another copy opens them: {command}"),
     ("et.defterm.make", "Make default"),
+    (
+        "et.defterm.isolated",
+        "The isolated profile cannot change your default terminal.",
+    ),
+    (
+        "et.defterm.unavailable",
+        "The Windows default terminal components are missing from this build.",
+    ),
     ("et.defterm.restore", "Restore"),
     ("et.updates.title", "Updates"),
     ("et.updates.unchecked", "ELYTerminal {version}"),

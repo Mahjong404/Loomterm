@@ -7,7 +7,7 @@ linux_init x86_64
 linux_require dpkg-deb dpkg-shlibdeps desktop-file-validate strip
 package=$work/debian/loomterm
 linux_stage "$package"
-strip --strip-unneeded "$package/usr/bin/loomterm"
+strip --strip-unneeded "$package/usr/bin/loomterm" "$package/usr/bin/loomterm-daemon"
 desktop-file-validate "$package/usr/share/applications/$id.desktop"
 install -Dm644 packaging/linux/loomterm.lintian-overrides \
     "$package/usr/share/lintian/overrides/loomterm"
@@ -23,7 +23,7 @@ Package: loomterm
 Architecture: amd64
 Description: Terminal on GPUI and Ely
 EOF
-depends=$(cd "$work" && dpkg-shlibdeps -O -edebian/loomterm/usr/bin/loomterm)
+depends=$(cd "$work" && dpkg-shlibdeps -O -edebian/loomterm/usr/bin/loomterm -edebian/loomterm/usr/bin/loomterm-daemon)
 depends=${depends#shlibs:Depends=}
 [ -n "$depends" ] || { echo "linux-deb: dpkg-shlibdeps returned no dependencies" >&2; exit 1; }
 cat > "$work/changelog" <<EOF

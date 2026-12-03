@@ -155,6 +155,33 @@ impl Registry {
         self.enqueue(id, bytes)
     }
 
+    pub(crate) fn tail(&self, id: &str, lines: Option<usize>) -> anyhow::Result<String> {
+        let terminal = self.running(id)?;
+        let max_json = MAX_FRAME - 1024;
+        let text = {
+            let term = terminal.pty.term.lock();
+            let lines = lines.unwrap_or(term.screen_lines());
+            let text = loomterm_runtime::term::tail(&term, lines, max_json);
+            if lines > term.screen_lines() {
+                term.note_history_access();
+            }
+            text
+        };
+        let too_long = "Terminal tail exceeds the IPC reply limit; request fewer lines";
+        let text = text.context(too_long)?;
+        ensure!(serde_json::to_vec(&text)?.len() <= max_json, "{too_long}");
+        Ok(text)
+    }
+
+    pub(crate) fn input_modes(&self, id: &str) -> anyhow::Result<(u32, bool)> {
+        let terminal = self.running(id)?;
+        let term = terminal.pty.term.lock();
+        Ok((
+            term.mode().bits(),
+            terminal.pty.with_metadata(|metadata| metadata.win32_input),
+        ))
+    }
+
     pub(crate) fn paste(&self, id: &str, text: String, bracketed: bool) -> anyhow::Result<()> {
         ensure!(
             !text.is_empty() && text.len() <= MAX_PENDING_INPUT_BYTES,

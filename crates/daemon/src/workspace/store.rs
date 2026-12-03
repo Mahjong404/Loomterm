@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -33,6 +33,14 @@ pub(crate) struct Workspace {
     live: BTreeMap<PaneId, String>,
     load_error: Option<String>,
     pending_folders: BTreeMap<PaneId, PathBuf>,
+    handoff_panes: BTreeSet<PaneId>,
+}
+
+#[cfg(windows)]
+pub(crate) struct PreparedHandoff {
+    layout: LayoutState,
+    pane: PaneId,
+    terminal: String,
 }
 
 #[derive(Default)]
@@ -51,6 +59,7 @@ impl Workspace {
             live: BTreeMap::new(),
             load_error: Some(format!("{error:#}")),
             pending_folders: BTreeMap::new(),
+            handoff_panes: BTreeSet::new(),
         })
     }
 
@@ -106,6 +115,7 @@ impl Workspace {
             live: BTreeMap::new(),
             load_error: None,
             pending_folders: BTreeMap::new(),
+            handoff_panes: BTreeSet::new(),
         };
         if imported {
             workspace.commit(workspace.layout.clone(), false)?;
@@ -160,6 +170,40 @@ impl Workspace {
         let mut next = self.layout.clone();
         let pane = next.add_tab(String::new(), Launch::from_spec(&launch), None)?;
         self.create_bound(next, pane, launch, registry, desktop)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn prepare_handoff(
+        &self,
+        terminal: String,
+        cwd: PathBuf,
+    ) -> anyhow::Result<PreparedHandoff> {
+        self.check_loaded()?;
+        let launch = Launch {
+            cwd,
+            program: Vec::new(),
+            shell_integration: None,
+        };
+        let mut layout = self.layout.clone();
+        let pane = layout.add_tab(String::new(), launch, None)?;
+        Ok(PreparedHandoff {
+            layout,
+            pane,
+            terminal,
+        })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn commit_handoff(&mut self, handoff: PreparedHandoff) {
+        let PreparedHandoff {
+            layout,
+            pane,
+            terminal,
+        } = handoff;
+        self.layout = layout;
+        self.revision = self.revision.wrapping_add(1);
+        self.live.insert(pane, terminal);
+        self.handoff_panes.insert(pane);
     }
 
     fn create_bound(
@@ -260,7 +304,10 @@ impl Workspace {
                 self.commit(next, true)?;
                 let stopping = removed
                     .into_iter()
-                    .filter_map(|pane| self.live.remove(&pane))
+                    .filter_map(|pane| {
+                        self.handoff_panes.remove(&pane);
+                        self.live.remove(&pane)
+                    })
                     .filter_map(|id| registry.close(&id).ok())
                     .filter_map(|(status, first)| first.then_some(status))
                     .collect();
@@ -323,6 +370,10 @@ impl Workspace {
     pub(crate) fn forget_terminal(&mut self, terminal: &str) -> bool {
         if let Some(pane) = self.pane_for_terminal(terminal) {
             self.live.remove(&pane);
+            if self.handoff_panes.remove(&pane) {
+                let _ = self.layout.apply(Edit::ClosePane { pane });
+                self.pending_folders.remove(&pane);
+            }
             self.revision = self.revision.wrapping_add(1);
             return true;
         }
@@ -335,9 +386,15 @@ impl Workspace {
                 launch.cwd.clone_from(folder);
             }
         }
+        let mut saved = next.clone();
+        for &pane in &self.handoff_panes {
+            if saved.launches.contains_key(&pane) {
+                saved.apply(Edit::ClosePane { pane })?;
+            }
+        }
         let document = Document {
             version: VERSION,
-            layout: next,
+            layout: saved,
         };
         let bytes = serde_json::to_vec(&document)?;
         ensure!(
@@ -362,7 +419,7 @@ impl Workspace {
             let _ = fs::remove_file(&temp);
         }
         result.with_context(|| format!("Save {}", self.path.display()))?;
-        self.layout = document.layout;
+        self.layout = next;
         self.pending_folders.clear();
         if layout_changed {
             self.revision = self.revision.wrapping_add(1);
