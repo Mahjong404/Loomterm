@@ -47,6 +47,8 @@ use crate::{
 
 use super::{Command, Connection, RemoteTerminal, Update, Updates, network::LaunchDefaults};
 
+#[path = "workspace_commands.rs"]
+mod commands;
 #[path = "workspace_menu.rs"]
 mod menu;
 #[path = "ssh.rs"]
@@ -70,8 +72,18 @@ pub fn open_workspace(
             shell_integration: Some(false),
         }),
         (Some(folder), None) => Some(shell_at(folder, settings)),
-        (None, None) => None,
-    };
+        (None, None) => asked.title.as_ref().map(|_| {
+            let home = || dirs::home_dir().unwrap_or_else(|| root.clone());
+            let folder = match settings.start_in {
+                StartIn::Folder => {
+                    crate::settings::start_folder(&settings.start_folder).unwrap_or_else(|_| home())
+                }
+                StartIn::Home | StartIn::Session => home(),
+            };
+            shell_at(folder, settings)
+        }),
+    }
+    .map(|launch| (launch, asked.title.unwrap_or_default()));
     let (connection, updates, completed) =
         Connection::open_workspace(root, LaunchDefaults::new(settings, &theme))?;
     let quit = connection.clone();
@@ -139,7 +151,7 @@ pub fn open_dropped_folder(url: &str, cx: &mut App) -> Option<anyhow::Result<()>
                     workspace.initial.is_none(),
                     "Workspace already has a pending launch"
                 );
-                workspace.initial = Some(launch);
+                workspace.initial = Some((launch, String::new()));
             } else {
                 workspace.launch_tab(launch, cx);
             }
@@ -171,7 +183,7 @@ struct RemoteWorkspace {
     background: Blur,
     dragged: Dragged,
     revision: Option<u64>,
-    initial: Option<Launch>,
+    initial: Option<(Launch, String)>,
     tabs: Vec<Tab>,
     groups: Vec<Group>,
     selected: Option<TabId>,
@@ -188,6 +200,7 @@ struct RemoteWorkspace {
     notice: Option<String>,
     resize: Option<Task<()>>,
     editing: Option<menu::Editing>,
+    commands_open: bool,
     _updates: Task<()>,
     _settings: Subscription,
     _palette: Subscription,
@@ -200,7 +213,7 @@ impl RemoteWorkspace {
         connection: Connection,
         mut updates: Updates,
         theme: themes::TerminalTheme,
-        initial: Option<Launch>,
+        initial: Option<(Launch, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -269,6 +282,7 @@ impl RemoteWorkspace {
             notice: None,
             resize: None,
             editing: None,
+            commands_open: false,
             _updates: updates,
             _settings: settings,
             _palette: palette,
@@ -470,8 +484,8 @@ impl RemoteWorkspace {
             self.viewports(None);
             window.set_window_title(actions::TITLE);
         }
-        if let Some(launch) = self.initial.take() {
-            self.launch_tab(launch, cx);
+        if let Some((launch, name)) = self.initial.take() {
+            self.edit(Edit::NewTab { launch, name }, cx);
         } else if first_view && self.tabs.is_empty() {
             self.new_tab(cx);
         }
@@ -897,7 +911,8 @@ impl Render for RemoteWorkspace {
             };
             let mut list = div()
                 .id("workspace-tabs")
-                .size_full()
+                .flex_1()
+                .min_h_0()
                 .overflow_y_scroll()
                 .p_2()
                 .children(
@@ -921,7 +936,15 @@ impl Render for RemoteWorkspace {
                     .leading(left.take().expect("sessions toggle"))
                     .action(new)
                     .action(self.profiles(cx))
-                    .child(list),
+                    .action(self.commands_button(cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .size_full()
+                            .child(list)
+                            .children(self.pinned_commands(cx)),
+                    ),
             );
         }
         let active = self.active();
@@ -966,7 +989,7 @@ impl Render for RemoteWorkspace {
         } else {
             shell = shell.column(terminal.action(end));
         }
-        crate::interface::dress(div(), cx)
+        let root = div()
             .size_full()
             .key_context(actions::CONTEXT)
             .map(crate::menus::window_actions)
@@ -1034,7 +1057,12 @@ impl Render for RemoteWorkspace {
                             ))
                             .child(shell),
                     ),
-            )
+            );
+        crate::interface::dress(div(), cx)
+            .relative()
+            .size_full()
+            .child(root)
+            .children(self.commands_palette(cx))
     }
 }
 

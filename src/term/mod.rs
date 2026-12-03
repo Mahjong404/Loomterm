@@ -21,7 +21,7 @@ pub(crate) use paint::drop_pictures;
 mod pointer;
 mod prompts;
 pub(crate) mod reports;
-mod scrollbar;
+pub(crate) mod scrollbar;
 pub mod ssh;
 mod view;
 mod wheel;

@@ -14,11 +14,11 @@ The product supports one active GUI Client, one main window with auxiliary windo
 
 ## 2. Technology and upstream boundaries
 
-Use GPUI and GPUI Platform 0.3.8 with ELY's Windows, macOS, and Linux forks. Ely-GPUI-Components 0.1.1 is the primary component library. Use gpui-kit 0.7.2 as a supplement, with `component` and `assets` enabled and default features off. The two libraries use the same GPUI type system. The current baseline locks Kit as a dependency. Initialize its assets and theme when a component uses them, with Ely's behavior taking precedence for shared asset paths. Keep the upstream source and licenses traceable. Evaluate later GPUI versions separately.
+Use GPUI and GPUI Platform 0.3.14 with ELY's Windows, macOS, and Linux forks. Ely-GPUI-Components 0.2.0 is the primary component library. Use gpui-kit 0.11.0 as a supplement, with `component` and `assets` enabled and default features off. Both libraries share the same GPUI type system. Initialize Kit assets and theme where used, with Ely taking precedence for shared asset paths.
 
-The baseline is ELYTerminal 0.2.7 at `f62f081f3f2cad6b779a9a9678be513739206933`. Use the pinned Alacritty Terminal 0.26.0 and VTE 0.15.0 forks, ELY's Unix PTY, Microsoft ConPTY 1.24.261001001, and existing shell integration. Adapt ELY's Frame, Paint, Glyph, fonts, and graphics renderer to the Client data source. Loomterm owns its process lifecycle, local IPC, and data contracts. [Pins, platform patches, and licensing](upstream.md)
+Adopt the features and dependency pins from ELYTerminal 0.2.8. Use the pinned Alacritty Terminal 0.26.0 and VTE 0.15.0 forks, ELY's Unix PTY, Microsoft ConPTY 1.24.261001001, and existing shell integration. Adapt ELY's Frame, Paint, Glyph, fonts, and graphics renderer to the Client data source. Loomterm owns its process lifecycle, local IPC, and data contracts. [Pins, platform patches, and licensing](upstream.md)
 
-The product name and the per-platform config, data, and cache directories use `Loomterm`. The directories carry Loomterm's data format. Windows development uses Rust 1.95.0 `x86_64-pc-windows-msvc`, with GNU/MinGW retained as a fallback. [Build validation](upstream.md#validation)
+The product name and the per-platform config, data, and cache directories use `Loomterm`. The directories carry Loomterm's data format. Windows development uses Rust 1.98.1 `x86_64-pc-windows-msvc`, with GNU/MinGW retained as a fallback. [Build validation](upstream.md#validation)
 
 ## 3. System structure
 
@@ -152,6 +152,8 @@ The remote GUI detaches on normal exit. Explicit Daemon stop reclaims work resou
 - **Task recovery** is follow-up work for native Agent resume, recoverable sessions, context, and progress, along with Terminal History recovery. Restoring content and history cannot restore the prior OS process. Tasks with side effects require a user action or an explicitly authorized recovery flow.
 
 ## 8. Client, windows, and input
+
+The Commands palette and pinned buttons dispatch the focused Pane's keyboard actions. The Daemon's Runtime clears history, scrolls, and resets input modes. Shell integration resets input modes at command completion for supported interactive shells, including while the GUI is detached.
 
 One GUI Client is active with one main window and optional Settings, Reader, or Diff windows. Route duplicate launches through a defined single-instance path, with activation of the existing window as the preferred behavior. CLI calls and event subscribers leave the GUI slot available. The Daemon orders input and mutations per Terminal to avoid byte interleaving. Callers must specify the intended target and have authorization for semantic actions. The active GUI supplies dimensions. CLI control retains the current size.
 

@@ -126,6 +126,8 @@ pub struct Settings {
     pub profiles: Vec<Profile>,
     /// The keys the user chose, by command; a command left out keeps its own.
     pub shortcuts: crate::keymap::Shortcuts,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pinned: Vec<String>,
     pub theme: String,
     /// The theme while the system is dark; none keeps `theme`.
     pub dark_theme: Option<String>,
@@ -245,6 +247,7 @@ impl Default for Settings {
             start_folder: String::new(),
             profiles: Vec::new(),
             shortcuts: crate::keymap::Shortcuts::new(),
+            pinned: Vec::new(),
             theme: themes::default_id().into(),
             dark_theme: None,
             custom_themes: Vec::new(),

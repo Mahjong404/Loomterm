@@ -333,7 +333,7 @@ pub fn default_shell() -> anyhow::Result<String> {
     first_shell(&super::env::path()?)
 }
 
-/// The first of `pwsh`, `powershell` and `cmd` that `folders` hold outside `WindowsApps`.
+/// The first of `pwsh`, `powershell` and `cmd` that `folders` hold.
 #[cfg(windows)]
 fn first_shell(folders: &str) -> anyhow::Result<String> {
     ["pwsh", "powershell", "cmd"]
@@ -342,25 +342,26 @@ fn first_shell(folders: &str) -> anyhow::Result<String> {
         .context("shell integration: neither pwsh, powershell nor cmd lies on PATH")
 }
 
-/// Program `name` in the first of `folders` that holds it outside `WindowsApps`.
+/// Prefer a program on PATH. A Store installation may only have an App Execution Alias.
 #[cfg(windows)]
 pub fn found(name: &str, folders: &str) -> Option<String> {
+    let mut alias = None;
     for folder in env::split_paths(folders) {
         // One folder as a PATH of its own, so a `;` inside its name stays.
         let Ok(one) = env::join_paths([&folder]) else {
             continue;
         };
-        match super::program::program_path_in(name, &one) {
-            // An App Execution Alias is a stub that starts only while its package is installed.
-            Ok(found) if alias(&found) => {
-                log::info!("shell integration: {found} is an alias, so passed by")
+        if let Ok(found) = super::program::program_path_in(name, &one) {
+            match super::program::alias(Path::new(&found)) {
+                Ok(true) => {
+                    alias.get_or_insert(found);
+                }
+                Ok(false) => return Some(found),
+                Err(error) => log::warn!("shell integration: {error:#}"),
             }
-            Ok(found) => return Some(found),
-            Err(_) => {}
         }
     }
-    log::info!("shell integration: no {name} on PATH");
-    None
+    alias
 }
 
 /// Whether `sh` is Git for Windows' `bin\sh.exe`, a bash launcher.
@@ -407,15 +408,6 @@ fn posix(fish: &Path, dir: &Path) -> anyhow::Result<(String, String)> {
     };
     log::info!("shell integration: fish reads {ours}, and {cygpath} names its folders");
     Ok((ours.to_string(), cygpath.to_string()))
-}
-
-/// Whether `path` lies in the folder Windows puts its App Execution Aliases in.
-#[cfg(windows)]
-fn alias(path: &str) -> bool {
-    Path::new(path)
-        .parent()
-        .and_then(Path::file_name)
-        .is_some_and(|name| name.eq_ignore_ascii_case("WindowsApps"))
 }
 
 mod options;

@@ -116,7 +116,7 @@ fn texture(image: Picture<'_>) -> RenderImage {
 }
 
 pub(crate) fn render_image(width: u32, height: u32, mut pixels: Vec<u8>) -> RenderImage {
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     let buffer =

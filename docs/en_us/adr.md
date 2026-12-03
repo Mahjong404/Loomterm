@@ -12,6 +12,8 @@ Loomterm needs mature terminal interaction, GPU drawing, and Windows system inte
 
 Use Ely-GPUI-Components first and gpui-kit where needed. In preflight, both component libraries and a real terminal drew in one GPUI 0.3.8 window, including overlays and focus restoration. Kit 0.7.2 is compatible with the pin. Retaining the platform forks preserves DirectWrite, mixed clipboard, and window fixes. Initialize Kit assets and themes when a Kit component is adopted. [Dependency boundaries](upstream.md)
 
+The 0.2.8 port aligns Ely and Kit on GPUI 0.3.14. The Commands palette reuses keyboard actions. Terminal commands and shell input-mode resets run in the Daemon Runtime. Record the upstream release SHA separately so future ports can compare against the last imported version. [Upstream and versions](upstream.md)
+
 ### Prefer MSVC on Windows
 
 Use Rust 1.95.0 MSVC and Visual Studio Build Tools for native Windows development. Locked dependencies, native build, and launch validate this path. Retain GNU/MinGW as a fallback. [Build and validation](upstream.md#validation)

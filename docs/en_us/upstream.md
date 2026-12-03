@@ -2,18 +2,18 @@
 
 [简体中文](../zh_cn/upstream.md) · English
 
-The Git baseline inherits ELYTerminal 0.2.7 at `f62f081f3f2cad6b779a9a9678be513739206933`. The local `upstream` remote points to the public ELYTerminal repository, and the initial Loomterm commit directly descends from the pinned commit. [Pinned ELYTerminal source](https://github.com/ELY-Open-Source/ELYTerminal/tree/f62f081f3f2cad6b779a9a9678be513739206933)
+The feature and dependency baseline is [ELYTerminal 0.2.8](https://github.com/ELY-Open-Source/ELYTerminal/releases/tag/v0.2.8) at `e088a7b8d52a07018373a7f3eecfb7f0f949b718`. The initial Loomterm commit descends from ELYTerminal 0.2.7 at `f62f081f3f2cad6b779a9a9678be513739206933`. The 0.2.8 changes were ported to the Client, Daemon, and Runtime layers without adding the release commit to Loomterm's Git ancestry. Loomterm retains its own release workflow, data directories, and Alacritty changes. The upstream website, update service, and pet feature are outside this integration.
 
 Loomterm's internal product version is 0.0.1, declared once in the Cargo workspace and shared by the Client, Daemon, and Runtime packages.
 
 | Dependency | Pin or source |
 | --- | --- |
-| Ely-GPUI-Components | 0.1.1, `54d80b58ab78619cac552e7f88fa4f3172e39bcd`, primary UI components |
-| gpui-kit | 0.7.2, `c61937007769b0d09158b4c175368a392489e637`, supplemental UI components |
-| GPUI and GPUI Platform | `=0.3.8`, retaining ELY's platform features and patches |
-| Windows GPUI fork | `0b74ab730f360e83b0aa914c25d95a088e24da4f` |
-| macOS GPUI fork | `b3e25d5c00b0e97c5c8f2e3fe0c22da16aa293bb` |
-| Linux GPUI fork | `785b93aef6cf9e71a56dc4212a57315953f0d21a` |
+| Ely-GPUI-Components | 0.2.0, `b1c64203be48be77df70c26ee89efeb66fbca043`, primary UI components |
+| gpui-kit | 0.11.0, `e97fe438129c5e4ccab504f2e6fafd9a4e396bba`, supplemental UI components |
+| GPUI and GPUI Platform | `=0.3.14`, retaining ELY's platform features and patches |
+| Windows GPUI fork | `6bf3f0f6df98194042cc63ca1f15c23fbc08f8bb` |
+| macOS GPUI fork | `e43b723425b0f9574cd64ba9428da3e80d2dcbdc` |
+| Linux GPUI fork | `f2b1f3c3bb843750d585bddf611ff587dc4f55e3` |
 | Alacritty Terminal | 0.26.0 from `a322b1b279168222bcad4b211dcdb04315524bcf`, in `vendor/alacritty_terminal` |
 | VTE | 0.15.0, `8fa83a9b51cadcad3269e1ef3ab059672d875983` |
 | ConPTY and OpenConsole | Microsoft.Windows.Console.ConPTY 1.24.261001001 |

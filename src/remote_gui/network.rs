@@ -40,6 +40,12 @@ pub(super) enum Command {
     Defaults(LaunchDefaults),
     HandoffDefaults(String),
     Scroll(i32),
+    ScrollTo(usize),
+    Clear,
+    JumpPrompt {
+        up: bool,
+    },
+    ResetInputModes,
     Search {
         query: String,
         backwards: bool,
@@ -738,6 +744,24 @@ fn run(
                 Command::Scroll(lines) => Request::Scroll {
                     terminal: id,
                     lines,
+                    gui: Some(session.token.clone()),
+                },
+                Command::ScrollTo(offset) => Request::ScrollTo {
+                    terminal: id,
+                    offset,
+                    gui: Some(session.token.clone()),
+                },
+                Command::ResetInputModes => Request::ResetInputModes {
+                    terminal: id,
+                    gui: Some(session.token.clone()),
+                },
+                Command::Clear => Request::Clear {
+                    terminal: id,
+                    gui: Some(session.token.clone()),
+                },
+                Command::JumpPrompt { up } => Request::JumpPrompt {
+                    terminal: id,
+                    up,
                     gui: Some(session.token.clone()),
                 },
             };

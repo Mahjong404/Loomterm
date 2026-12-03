@@ -2,7 +2,7 @@
 name = "loomterm"
 version.workspace = true
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.98"
 license = "MIT"
 description = "Loomterm terminal workspace based on ELYTerminal."
 repository = "https://github.com/Mahjong404/Loomterm"
@@ -18,18 +18,18 @@ members = ["crates/daemon", "crates/runtime"]
 version = "0.0.1"
 
 [dependencies]
-gpui-kit = { git = "https://github.com/longbridge/gpui-kit.git", rev = "c61937007769b0d09158b4c175368a392489e637", default-features = false, features = ["component", "assets"] }
+gpui-kit = { git = "https://github.com/longbridge/gpui-kit.git", rev = "e97fe438129c5e4ccab504f2e6fafd9a4e396bba", default-features = false, features = ["component", "assets"] }
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 anyhow = "1"
 base64 = "0.22"
 base64-simd = "0.8"
 dirs = "7"
-ely-gpui-component = { git = "https://github.com/ELY-Open-Source/Ely-GPUI-Components.git", rev = "54d80b58ab78619cac552e7f88fa4f3172e39bcd" }
+ely-gpui-component = { git = "https://github.com/ELY-Open-Source/Ely-GPUI-Components.git", rev = "b1c64203be48be77df70c26ee89efeb66fbca043" }
 env_logger = "0.11"
 futures = "0.3"
 getrandom = "0.3"
-gpui = { package = "gpui-pre", version = "=0.3.8", default-features = false }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.8", features = ["font-kit", "wayland", "x11"] }
+gpui = { package = "gpui-pre", version = "=0.3.14", default-features = false }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
 loomterm-daemon = { path = "crates/daemon" }
@@ -83,9 +83,9 @@ windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_IO
 alacritty_terminal = { path = "vendor/alacritty_terminal" }
 vte = { git = "https://github.com/ELY-Open-Source/vte.git", rev = "8fa83a9b51cadcad3269e1ef3ab059672d875983" }
 xim-ctext = { path = "vendor/xim-ctext" }
-gpui-pre-windows = { git = "https://github.com/ELY-Open-Source/gpui-pre-windows.git", rev = "0b74ab730f360e83b0aa914c25d95a088e24da4f" }
-gpui-pre-macos = { git = "https://github.com/ELY-Open-Source/gpui-pre-macos.git", rev = "b3e25d5c00b0e97c5c8f2e3fe0c22da16aa293bb" }
-gpui-pre-linux = { git = "https://github.com/ELY-Open-Source/gpui-pre-linux.git", rev = "785b93aef6cf9e71a56dc4212a57315953f0d21a" }
+gpui-pre-windows = { git = "https://github.com/ELY-Open-Source/gpui-pre-windows.git", rev = "6bf3f0f6df98194042cc63ca1f15c23fbc08f8bb" }
+gpui-pre-macos = { git = "https://github.com/ELY-Open-Source/gpui-pre-macos.git", rev = "e43b723425b0f9574cd64ba9428da3e80d2dcbdc" }
+gpui-pre-linux = { git = "https://github.com/ELY-Open-Source/gpui-pre-linux.git", rev = "f2b1f3c3bb843750d585bddf611ff587dc4f55e3" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))'] }

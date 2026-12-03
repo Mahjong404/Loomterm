@@ -26,10 +26,10 @@ Loomterm 是面向开发者、终端重度用户及 AI Coding Agent 工作流的
 
 ## 3. 技术栈
 
-- Rust 1.95.0，Edition 2024。
-- ELYTerminal 0.2.7 为固定上游基线。
-- GPUI 0.3.8 为统一 GUI Framework，保留 ELY 平台 Fork。
-- Ely-GPUI-Components 0.1.1 为主要组件库，gpui-kit 0.7.2 按需补充。
+- Rust 1.98.1，Edition 2024。
+- ELYTerminal 0.2.8 为功能和依赖基线。
+- GPUI 0.3.14 为统一 GUI Framework，保留 ELY 平台 Fork。
+- Ely-GPUI-Components 为主要组件库，gpui-kit 0.11.0 按需补充。
 - Alacritty Terminal 0.26.0 提供终端状态及 EventLoop，VTE 0.15.0 解析终端协议。
 - 保留 ELY 的 Terminal Engine 和 VTE Fork。
 - Windows 使用固定的 bundled ConPTY。
@@ -79,7 +79,7 @@ Domain
 - `src/term/clipboard.rs`、`src/term/clipboard/` 实现终端剪贴板协议。
 - `assets/shell-integration/` 存放 Shell Integration 脚本。
 - `src/control.rs` 是现有程序化控制入口。
-- `src/defterm.rs`、`src/defterm/com.rs` 处理 Windows 默认 Terminal 与 Handoff。
+- `crates/daemon/src/handoff.rs`、`crates/daemon/src/server/windows_handoff.rs` 处理 Windows 系统 COM Handoff 和 Daemon 接管。
 - `src/files.rs`、`src/git.rs` 及其子模块提供 Files 与 Git Panel。
 - `src/settings/`、`src/themes/` 管理配置及主题。
 - `src/i18n/`、`src/keymap.rs` 管理本地化及快捷键。

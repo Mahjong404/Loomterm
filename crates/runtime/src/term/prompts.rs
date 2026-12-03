@@ -1,4 +1,6 @@
-use super::tap::MOST;
+use std::collections::VecDeque;
+
+use super::tap::{MOST, RESET};
 use alacritty_terminal::{
     grid::{Dimensions, Row},
     index::Line,
@@ -40,7 +42,7 @@ enum Edge {
 const CLOSE: &[u8] = b"\x1b]8;;\x07";
 
 /// What a held sequence's rewrite comes to at most: a link with the longest target the scanner keeps.
-pub(super) const SLACK: usize = MOST + 32;
+pub(super) const SLACK: usize = MOST + 32 + RESET.len();
 
 /// How many times its size a rewrite makes a sequence at most: a mark of 8 bytes inside a program's link becomes that link again.
 pub(super) const GROWTH: usize = SLACK / 8 + 1;
@@ -76,6 +78,8 @@ pub struct Prompts {
     body: Vec<u8>,
     /// The body passed the scanner's bound, so it counts for nothing.
     overflow: bool,
+    /// The body itself passed it, past which the scanner reports no mark.
+    cut: bool,
     /// The held OSC's ESC has gone on: it ended the OSC before.
     sent: bool,
     /// The prompt or input open now, from its mark to the next.
@@ -92,12 +96,26 @@ pub struct Prompts {
     ended: u32,
     /// What goes to the parser from the last read.
     out: Vec<u8>,
+    /// Whether each command end of this read is the session's shell's, as the scanner found them.
+    shells: VecDeque<bool>,
+    /// Resets written at the shell's prompts, for the tap to log.
+    pub(crate) resets: usize,
 }
 
 impl Prompts {
+    /// Whether no sequence is under way.
+    pub(crate) fn ground(&self) -> bool {
+        self.state == State::Ground
+    }
+
     /// The bytes held from earlier reads.
     pub fn held(&self) -> usize {
         self.held.len()
+    }
+
+    /// Notes whether the next command end the rewrite meets is the session's shell's.
+    pub(crate) fn heard(&mut self, shell: bool) {
+        self.shells.push_back(shell);
     }
 
     /// What goes to the parser for `read`: marks become links, and a held start waits for its end.
@@ -117,6 +135,8 @@ impl Prompts {
             self.step(rest[0]);
             rest = &rest[1..];
         }
+        // A start the scanner saw that this read did not end stays with its read.
+        self.shells.clear();
         &self.out
     }
 
@@ -134,7 +154,7 @@ impl Prompts {
                 self.held.push(byte);
                 self.sent = sent;
                 self.body.clear();
-                self.overflow = false;
+                (self.overflow, self.cut) = (false, false);
                 State::Held
             }
             (State::Escape { .. }, ESC) => {
@@ -226,7 +246,7 @@ impl Prompts {
         if self.body.len() < MOST {
             self.body.push(byte);
         } else {
-            self.overflow = true;
+            (self.overflow, self.cut) = (true, true);
         }
     }
 
@@ -245,6 +265,11 @@ impl Prompts {
 
     /// The OSC ends at `end`, BEL, CAN or SUB, or at an ESC when none; true when it was rewritten.
     fn end(&mut self, end: Option<u8>) -> bool {
+        // The shell's command end: what a program that died there left on goes, before the shell's own setup; the scanner kept every D whose body fits.
+        let reset = !self.cut
+            && mark(self.body.strip_prefix(b"133;").unwrap_or_default()) == Some(Edge::End)
+            && self.body.starts_with(b"133;D")
+            && self.shells.pop_front().unwrap_or(false);
         let rewrite = if self.overflow {
             None
         } else if let Some(edge) = self.body.strip_prefix(b"133;").and_then(mark) {
@@ -283,7 +308,7 @@ impl Prompts {
         } else {
             None
         };
-        match (rewrite, self.state) {
+        let rewritten = match (rewrite, self.state) {
             (Some(bytes), State::Held) => {
                 self.held.clear();
                 // An ESC that went on already starts the link.
@@ -301,7 +326,12 @@ impl Prompts {
                 self.out.extend(end);
                 false
             }
+        };
+        if reset {
+            self.out.extend_from_slice(RESET);
+            self.resets += 1;
         }
+        rewritten
     }
 }
 

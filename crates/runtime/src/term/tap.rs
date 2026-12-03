@@ -12,8 +12,7 @@ use futures::channel::mpsc::UnboundedSender;
 use polling::{Event, PollMode, Poller};
 
 use super::{
-    clipboard,
-    marks::{self, Mark},
+    clipboard, marks,
     notify::{self, Kitty},
     prompts::{self, Prompts},
     pty::{Listener, Metadata, PtyEvent},
@@ -23,6 +22,15 @@ use super::{
 
 /// The longest OSC body kept; longer ones are dropped whole.
 pub(super) const MOST: usize = 4096;
+
+/// Turn off mouse tracking and formats and clear the active kitty keyboard stack.
+/// ConPTY uses focus reports internally, so preserve focus reporting on Windows.
+#[cfg(not(windows))]
+pub(crate) const RESET: &[u8] =
+    b"\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1004l\x1b[<65535u\x1b[?25h";
+#[cfg(windows)]
+pub(crate) const RESET: &[u8] =
+    b"\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[<65535u\x1b[?25h";
 
 /// alacritty's `MAX_LOCKED_READ`: the bytes one turn of its loop reads.
 #[cfg(windows)]
@@ -44,8 +52,9 @@ pub(crate) struct Tapped<P> {
     listener: Option<Listener>,
     pid: u32,
     last: Option<PathBuf>,
-    /// The session's own shell names its prompts.
-    named: bool,
+    shell: holder::Shell,
+    wake: Option<Arc<wake::Wake>>,
+    edge: wake::Edge,
     /// The poller alacritty's event loop waits on.
     #[cfg(windows)]
     poller: Option<Arc<Poller>>,
@@ -74,7 +83,9 @@ impl<P> Tapped<P> {
             listener,
             pid,
             last: None,
-            named: false,
+            shell: holder::Shell::default(),
+            wake: None,
+            edge: wake::Edge::default(),
             #[cfg(windows)]
             poller: None,
             #[cfg(windows)]
@@ -90,6 +101,17 @@ impl<P> Tapped<P> {
         self.master = Some(master);
         self
     }
+
+    pub(super) fn started(mut self, interactive_shell: bool, login: bool) -> Self {
+        self.shell.started = interactive_shell;
+        self.shell.login = login;
+        self
+    }
+
+    pub(super) fn with_wake(mut self, wake: Arc<wake::Wake>) -> Self {
+        self.wake = Some(wake);
+        self
+    }
 }
 
 impl<P: EventedReadWrite> io::Read for Tapped<P> {
@@ -103,8 +125,9 @@ impl<P: EventedReadWrite> io::Read for Tapped<P> {
             if take == 0 {
                 return Ok(0);
             }
-            let (count, dry) = self.fill(&mut buf[..take])?;
+            let (count, dry) = self.fill_resetting(&mut buf[..take])?;
             let passed = self.pass(buf, count);
+            self.settle_reset(&buf[..passed]);
             #[cfg(windows)]
             self.keep_waking(passed, dry);
             // Zero would end alacritty's turn while bytes wait.
@@ -135,7 +158,8 @@ impl<P: EventedReadWrite> Tapped<P> {
     fn pass(&mut self, buf: &mut [u8], count: usize) -> usize {
         let read = &buf[..count];
         let (events, pid, last) = (&self.events, self.pid, &mut self.last);
-        let (kitty, titles, named) = (&mut self.kitty, &mut self.titles, &mut self.named);
+        let (kitty, titles, shell) = (&mut self.kitty, &mut self.titles, &mut self.shell);
+        let rewriter = &mut self.prompts;
         #[cfg(unix)]
         let (holder, prompts) = (
             || {
@@ -155,14 +179,17 @@ impl<P: EventedReadWrite> Tapped<P> {
                 |event| Metadata::publish(&self.metadata, self.listener.as_ref(), events, event),
                 pid,
                 last,
-                (kitty, titles, named),
+                (kitty, titles, shell, rewriter),
                 &holder,
                 &prompts,
             )
         });
+        let out = self.prompts.pass(&buf[..count]);
+        let passed = out.len();
+        buf[..passed].copy_from_slice(out);
         #[cfg(windows)]
         let win32 = self.modes.win32;
-        if let Some(mode) = self.modes.feed(read) {
+        if let Some(mode) = self.modes.feed(&buf[..passed]) {
             log::info!("pty {pid}: mouse {mode:?}");
             if events.unbounded_send(PtyEvent::Mouse(mode)).is_err() {
                 log::debug!("pty {pid}: a mouse mode after its session closed");
@@ -179,9 +206,10 @@ impl<P: EventedReadWrite> Tapped<P> {
                 log::debug!("pty {pid}: win32-input-mode after its session closed");
             }
         }
-        let out = self.prompts.pass(&buf[..count]);
-        buf[..out.len()].copy_from_slice(out);
-        out.len()
+        if std::mem::take(&mut self.prompts.resets) > 0 {
+            log::debug!("pty {pid}: restored input modes at the shell's command end");
+        }
+        passed
     }
 
     /// Wakes alacritty's loop when bytes wait unread (alacritty#8147).
@@ -215,12 +243,13 @@ impl<P: EventedReadWrite> Tapped<P> {
 }
 
 /// Sends the session what the scanner found, with `holder`'s group.
+#[allow(clippy::type_complexity)]
 fn report(
     found: Found,
     emit: impl FnOnce(PtyEvent),
     pid: u32,
     last: &mut Option<PathBuf>,
-    (kitty, titles, named): (&mut Kitty, &mut Titles, &mut bool),
+    (kitty, titles, shell, rewriter): (&mut Kitty, &mut Titles, &mut holder::Shell, &mut Prompts),
     holder: &dyn Fn() -> Option<i32>,
     prompts: &dyn Fn(Option<i32>, marks::Click) -> bool,
 ) {
@@ -243,16 +272,14 @@ fn report(
             None => return,
         },
         Found::Osc(body, length) => {
-            if let Some(mark) = body.strip_prefix(b"133;").and_then(marks::read) {
-                let holder = match mark {
-                    Mark::Prompt(_) if body.strip_prefix(b"133;").is_some_and(marks::named) => {
-                        // A nested shell's name stays its own.
-                        *named |= holder().is_some_and(|group| u32::try_from(group) == Ok(pid));
-                        Holder::Shell
-                    }
-                    Mark::Prompt(click) => prompter(click, holder(), pid, *named, prompts),
-                    _ => Holder::Unknown,
-                };
+            if let Some((mark, body)) = body
+                .strip_prefix(b"133;")
+                .and_then(|body| Some((marks::read(body)?, body)))
+            {
+                let (holder, ends) = shell.mark(mark, body, pid, holder, prompts);
+                if let Some(ends) = ends {
+                    rewriter.heard(ends);
+                }
                 log::debug!("pty {pid}: {mark:?} held by {holder:?}");
                 PtyEvent::Mark(mark, holder)
             } else if let Some(status) = body
@@ -296,9 +323,19 @@ impl<P: EventedReadWrite> EventedReadWrite for Tapped<P> {
         event: Event,
         mode: PollMode,
     ) -> io::Result<()> {
+        #[cfg(unix)]
+        if let Some(wake) = &self.wake {
+            // SAFETY: the reader owns the socket and deregisters it with the PTY.
+            unsafe {
+                poll.add_with_mode(&wake.pipe.0, Event::readable(event.key), PollMode::Level)?
+            };
+        }
         #[cfg(windows)]
         {
             self.poller = Some(poll.clone());
+            if let Some(wake) = &self.wake {
+                *wake.poller.lock().expect("pty: reset poller") = Some(poll.clone());
+            }
         }
         unsafe { self.inner.register(poll, event, mode) }
     }
@@ -312,6 +349,14 @@ impl<P: EventedReadWrite> EventedReadWrite for Tapped<P> {
     }
 
     fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
+        #[cfg(unix)]
+        if let Some(wake) = &self.wake {
+            poll.delete(&wake.pipe.0)?;
+        }
+        #[cfg(windows)]
+        if let Some(wake) = &self.wake {
+            wake.poller.lock().expect("pty: reset poller").take();
+        }
         #[cfg(windows)]
         {
             self.poller = None;
@@ -373,6 +418,10 @@ pub(crate) struct Osc {
 }
 
 impl Osc {
+    fn ground(&self) -> bool {
+        self.state == State::Ground
+    }
+
     pub fn feed(&mut self, bytes: &[u8], found: &mut impl FnMut(Found)) {
         let mut rest = bytes;
         while !rest.is_empty() {
@@ -500,10 +549,10 @@ mod holder;
 mod modes;
 #[cfg(test)]
 mod tests;
+pub(super) mod wake;
 
 #[cfg(windows)]
 use holder::nested;
-use holder::prompter;
 #[cfg(unix)]
 use holder::{holder, prompts};
 pub(crate) use modes::Modes;

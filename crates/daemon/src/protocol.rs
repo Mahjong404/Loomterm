@@ -10,7 +10,7 @@ use serde_json::Value;
 
 pub const MAX_FRAME: usize = 64 * 1024;
 pub const WORKSPACE_CHANGED: i32 = -32013;
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const SURFACE_EXPIRED: i32 = -32010;
 pub const DESKTOP_BUSY: i32 = -32011;
 pub const NOTIFICATION_LIMIT: usize = 32;
@@ -52,6 +52,10 @@ const METHODS: &[&str] = &[
     "desktop_reply",
     "notification_reply",
     "scroll",
+    "scroll_to",
+    "reset_input_modes",
+    "clear",
+    "jump_prompt",
     "search",
     "gui_attach",
     "gui_detach",
@@ -174,6 +178,28 @@ pub enum Request {
     Scroll {
         terminal: String,
         lines: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui: Option<String>,
+    },
+    ScrollTo {
+        terminal: String,
+        offset: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui: Option<String>,
+    },
+    ResetInputModes {
+        terminal: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui: Option<String>,
+    },
+    Clear {
+        terminal: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui: Option<String>,
+    },
+    JumpPrompt {
+        terminal: String,
+        up: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gui: Option<String>,
     },
@@ -564,6 +590,34 @@ impl Write for BoundedFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_actions_round_trip_through_rpc_dispatch() {
+        for (method, params) in [
+            (
+                "reset_input_modes",
+                serde_json::json!({"terminal": "sample"}),
+            ),
+            ("clear", serde_json::json!({"terminal": "sample"})),
+            (
+                "jump_prompt",
+                serde_json::json!({"terminal": "sample", "up": true}),
+            ),
+            (
+                "scroll_to",
+                serde_json::json!({"terminal": "sample", "offset": 12}),
+            ),
+        ] {
+            let incoming = IncomingCall {
+                jsonrpc: "2.0".into(),
+                id: 1,
+                method: method.into(),
+                params: Some(params),
+            };
+            let request = incoming.request().expect(method);
+            assert_eq!(serde_json::to_value(request).unwrap()["method"], method);
+        }
+    }
 
     #[test]
     fn frame_stops_at_the_payload_boundary() {

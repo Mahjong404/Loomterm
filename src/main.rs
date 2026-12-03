@@ -74,8 +74,8 @@ fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
     {
         log::error!("{error:#}");
     }
-    // A run given a folder or a program neither opens the sessions left nor keeps its own.
-    let keeps = asked.folder.is_none() && asked.command.is_none();
+    // Explicit startup arguments request a fresh session.
+    let keeps = asked.folder.is_none() && asked.command.is_none() && asked.title.is_none();
     let left = match keeps.then(|| left(cx)).transpose() {
         Ok(left) => left.flatten(),
         Err(error) => {
@@ -137,7 +137,12 @@ fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
         };
         (launch, program)
     };
-    app::open(launch, program, cx)?;
+    let main = app::open(launch, program, cx)?;
+    if let Some(title) = asked.title {
+        main.update(cx, |workspace, window, cx| {
+            workspace.name_shown(title, window, cx)
+        })?;
+    }
     cx.activate(true);
     Ok(())
 }

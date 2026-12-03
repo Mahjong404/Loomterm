@@ -240,7 +240,8 @@ fn encode_keys(
     };
     let app_cursor = mode.contains(TermMode::APP_CURSOR);
     for word in words {
-        let stroke = Keystroke::parse(word).map_err(|_| anyhow::anyhow!("{word} is no key"))?;
+        let stroke = Keystroke::parse_with_os(word, crate::menus::OS)
+            .map_err(|_| anyhow::anyhow!("{word} is no key"))?;
         let mods = stroke.modifiers;
         ensure!(
             mods.control || mods.alt || mods.platform || stroke.key.chars().count() != 1,

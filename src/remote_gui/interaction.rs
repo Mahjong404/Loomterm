@@ -256,7 +256,7 @@ impl RemoteTerminal {
                 cx.notify();
             }
         }))
-        .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
+        .on_scroll(cx.listener(|view, event: &ScrollEvent, _, cx| {
             let height = px(view.settings.font_size * view.settings.line_height);
             view.scroll += event.delta.pixel_delta(height).y / height;
             let lines = view.scroll.trunc() as i32;
@@ -303,7 +303,7 @@ impl RemoteTerminal {
         }
     }
 
-    fn copy(&self, cx: &mut Context<Self>) {
+    pub(super) fn copy(&self, cx: &mut Context<Self>) {
         if let (Some(range), Some((header, cells))) = (self.pointer.range(), self.viewport.as_ref())
         {
             cx.write_to_clipboard(ClipboardItem::new_string(copy_text(
@@ -314,7 +314,18 @@ impl RemoteTerminal {
         }
     }
 
-    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn select_visible(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, cells)) = &self.viewport
+            && let Some(last) = cells.len().checked_sub(1)
+        {
+            self.pointer.anchor = Some(0);
+            self.pointer.end = Some(last);
+            self.reproject();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.query.is_none() {
             let query = cx.new(|cx| TextInput::new(window, cx));
             let input = cx.subscribe_in(&query, window, |view, _, event, _, cx| match event {
@@ -370,6 +381,25 @@ impl RemoteTerminal {
         cx.notify();
     }
 
+    pub(super) fn paste(&mut self, cx: &mut Context<Self>) {
+        if self.modes.contains(TermMode::PASTE_EVENTS) {
+            self.clipboard_paste_event(cx);
+            return;
+        }
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            let bracketed = self.modes.contains(TermMode::BRACKETED_PASTE);
+            if text.len() > loomterm_daemon::protocol::MAX_FRAME {
+                self.notice = Some("Paste exceeds the Terminal input limit".into());
+                cx.notify();
+            } else if self.settings.paste_protection && !bracketed && text.contains(['\n', '\r']) {
+                self.paste = Some(text);
+                cx.notify();
+            } else {
+                self.send_paste(&text, cx);
+            }
+        }
+    }
+
     pub(super) fn shortcuts(
         &mut self,
         event: &KeyDownEvent,
@@ -393,41 +423,12 @@ impl RemoteTerminal {
                 return true;
             }
             cx.notify();
-        } else if command && !mods.alt && key == "f" {
-            self.open_find(window, cx);
         } else if key == "escape" && self.query.is_some() {
             self.close_find(window, cx);
         } else if !self.focus.is_focused(window) {
             return false;
-        } else if command && !mods.alt {
-            match key {
-                "c" => self.copy(cx),
-                "v" => {
-                    if self.modes.contains(TermMode::PASTE_EVENTS) {
-                        self.clipboard_paste_event(cx);
-                        return true;
-                    }
-                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        let bracketed = self.modes.contains(TermMode::BRACKETED_PASTE);
-                        if text.len() > loomterm_daemon::protocol::MAX_FRAME {
-                            self.notice = Some("Paste exceeds the Terminal input limit".into());
-                            cx.notify();
-                        } else if self.settings.paste_protection
-                            && !bracketed
-                            && text.contains(['\n', '\r'])
-                        {
-                            self.paste = Some(text);
-                            cx.notify();
-                        } else {
-                            self.send_paste(&text, cx);
-                        }
-                    }
-                }
-                "t" if self.standalone => {
-                    self.send(Command::New, cx);
-                }
-                _ => return false,
-            }
+        } else if command && !mods.alt && key == "t" && self.standalone {
+            self.send(Command::New, cx);
         } else if mods.shift && matches!(key, "pageup" | "pagedown") {
             let rows = self.size.map_or(24, |(_, rows, _, _)| i32::from(rows));
             self.send(

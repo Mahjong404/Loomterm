@@ -81,6 +81,39 @@ fn a_program_s_mouse_mode_reaches_the_tap_through_conpty() {
 }
 
 #[test]
+fn manual_reset_wakes_a_quiet_conpty() {
+    use alacritty_terminal::term::TermMode;
+    let (pty, _events) = start_powershell(
+        "$e = [char]27; [Console]::Out.Write(\"$e[?1002h$e[?2004h$e[?25l\"); Start-Sleep 12",
+        (80, 24),
+        (8, 16),
+    );
+    let wait = |predicate: fn(TermMode) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            if predicate(*pty.term.lock().mode()) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "terminal modes: {:?}",
+                pty.term.lock().mode()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait(|modes| {
+        modes.contains(TermMode::MOUSE_DRAG | TermMode::BRACKETED_PASTE)
+            && !modes.contains(TermMode::SHOW_CURSOR)
+    });
+    pty.reset_input_modes().expect("request reset");
+    wait(|modes| {
+        modes.contains(TermMode::SHOW_CURSOR | TermMode::BRACKETED_PASTE)
+            && !modes.contains(TermMode::MOUSE_DRAG)
+    });
+}
+
+#[test]
 fn a_kitty_graphics_command_passes_conpty_to_its_handler() {
     let (pid, _) = powershell(
         "$e = [char]27; [Console]::Out.Write(\"ab${e}_Gi=31,a=q,q=2;AAAA${e}\\cd\"); \

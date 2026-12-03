@@ -9,18 +9,18 @@ $repoRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 if (!$RustBin) {
     $rustup = Get-Command rustup.exe -ErrorAction SilentlyContinue
     if ($rustup) {
-        $cargoPath = & $rustup.Source which cargo --toolchain 1.95.0-x86_64-pc-windows-msvc
+        $cargoPath = & $rustup.Source which cargo --toolchain 1.98.1-x86_64-pc-windows-msvc
         if ($LASTEXITCODE -eq 0 -and $cargoPath) { $RustBin = Split-Path -Parent $cargoPath }
     }
     if (!$RustBin) {
-        $RustBin = Join-Path $env:USERPROFILE '.rustup\toolchains\1.95.0-x86_64-pc-windows-msvc\bin'
+        $RustBin = Join-Path $env:USERPROFILE '.rustup\toolchains\1.98.1-x86_64-pc-windows-msvc\bin'
     }
 }
 $rustRoot = (Resolve-Path -LiteralPath $RustBin).Path
 $cargo = Join-Path $rustRoot 'cargo.exe'
 $rustc = Join-Path $rustRoot 'rustc.exe'
 if (!(Test-Path -LiteralPath $cargo) -or !(Test-Path -LiteralPath $rustc)) {
-    throw "Rust 1.95.0 MSVC binaries were not found in $rustRoot"
+    throw "Rust 1.98.1 MSVC binaries were not found in $rustRoot"
 }
 $rustVersion = (& $rustc --version --verbose | Out-String)
 if ($rustVersion -notmatch 'host: x86_64-pc-windows-msvc') {
@@ -59,7 +59,7 @@ if ((Get-Command link.exe).Source -notlike "$env:VCToolsInstallDir*\link.exe") {
 if (!$env:INCLUDE -or !$env:LIB -or !$env:WindowsSdkDir) {
     throw 'The MSVC environment is missing INCLUDE, LIB, or WindowsSdkDir.'
 }
-if ((& $rustc --version) -notlike 'rustc 1.95.0 *') { throw 'The project requires Rust 1.95.0.' }
+if ((& $rustc --version) -notlike 'rustc 1.98.1 *') { throw 'The project requires Rust 1.98.1.' }
 
 function Invoke-LoomtermCargo([string[]]$Arguments) {
     & $cargo @Arguments

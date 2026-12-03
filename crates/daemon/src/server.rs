@@ -577,6 +577,30 @@ fn serve<'scope>(
                 } => gui_control(gui.as_ref(), token.as_deref(), || {
                     registry.scroll(&terminal, lines)
                 }),
+                Request::ScrollTo {
+                    terminal,
+                    offset,
+                    gui: token,
+                } => gui_control(gui.as_ref(), token.as_deref(), || {
+                    registry.scroll_to(&terminal, offset)
+                }),
+                Request::ResetInputModes {
+                    terminal,
+                    gui: token,
+                } => gui_control(gui.as_ref(), token.as_deref(), || {
+                    registry.reset_input_modes(&terminal)
+                }),
+                Request::Clear {
+                    terminal,
+                    gui: token,
+                } => gui_control(gui.as_ref(), token.as_deref(), || registry.clear(&terminal)),
+                Request::JumpPrompt {
+                    terminal,
+                    up,
+                    gui: token,
+                } => gui_control(gui.as_ref(), token.as_deref(), || {
+                    registry.jump_prompt(&terminal, up)
+                }),
                 Request::GuiAttach { .. } if stopping => error("Daemon is stopping"),
                 Request::Search {
                     lease,
