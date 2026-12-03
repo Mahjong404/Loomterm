@@ -177,9 +177,10 @@ fn mouse(name: &str, flags: u64, number: u32) -> anyhow::Result<()> {
         let content: *mut Object = msg_send![window, contentView];
         let frame: CGRect = msg_send![content, frame];
         let height = frame.size.height;
-        let points: Vec<CGPoint> = numbers
-            .chunks_exact(2)
-            .map(|pair| CGPoint::new(pair[0], height - pair[1]))
+        let (pairs, _) = numbers.as_chunks::<2>();
+        let points: Vec<CGPoint> = pairs
+            .iter()
+            .map(|&[x, y]| CGPoint::new(x, height - y))
             .collect();
         let screens: *mut Object = msg_send![class!(NSScreen), screens];
         let main: *mut Object = msg_send![screens, objectAtIndex: 0u64];
