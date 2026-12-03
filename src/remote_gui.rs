@@ -662,11 +662,9 @@ impl Render for RemoteTerminal {
                 cx,
             )
         });
-        let grid = div()
+        let grid = self
+            .interactive_grid(grid, cx)
             .relative()
-            .flex_1()
-            .min_h_0()
-            .child(self.interactive_grid(grid, cx))
             .children(scrollbar);
         FocusScope::new(&self.focus_scope)
             .root()
