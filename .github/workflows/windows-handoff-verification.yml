@@ -1,0 +1,42 @@
+name: Windows system Handoff verification
+
+on:
+  push:
+    branches: [verification/windows-handoff-20]
+
+permissions:
+  contents: read
+
+jobs:
+  system-handoff:
+    name: System Handoff on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Windows toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          rustc -vV
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          key: handoff-${{ matrix.runner }}
+          cache-bin: false
+      - name: Build the paired applications
+        run: cargo build --locked -p loomterm -p loomterm-daemon
+      - name: Exercise Windows console delegation in the runner profile
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          "Windows: $($os.Caption) $($os.BuildNumber), interactive process: $([Environment]::UserInteractive), session: $((Get-Process -Id $PID).SessionId)"
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'This test requires a disposable GitHub-hosted runner.' }
+          ./scripts/windows-handoff-smoke.ps1 -BuildDirectory target/debug -DisposableWindowsSession
