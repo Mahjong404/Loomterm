@@ -1,6 +1,6 @@
 [package]
 name = "loomterm"
-version = "0.2.7"
+version.workspace = true
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -13,6 +13,9 @@ name = "elyterminal"
 
 [workspace]
 members = ["crates/daemon", "crates/runtime"]
+
+[workspace.package]
+version = "0.0.1"
 
 [dependencies]
 gpui-kit = { git = "https://github.com/longbridge/gpui-kit.git", rev = "c61937007769b0d09158b4c175368a392489e637", default-features = false, features = ["component", "assets"] }

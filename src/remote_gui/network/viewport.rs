@@ -376,6 +376,15 @@ impl Watch<'_> {
                 if matches!(event.kind, EventKind::Desktop) {
                     desktop_pending = true;
                 }
+                if self.managed && matches!(event.kind, EventKind::Handoff) {
+                    topology_due = Some(Instant::now());
+                    if let Some(id) = &event.terminal {
+                        let _ = self
+                            .connection
+                            .send(None, Command::HandoffDefaults(id.clone()));
+                    }
+                    self.updates.publish(Update::Handoff);
+                }
                 if self.managed
                     && matches!(event.kind, EventKind::Metadata)
                     && let Some(id) = event.terminal

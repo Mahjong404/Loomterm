@@ -1,38 +1,10 @@
 //! What another program reads of a terminal and types into it, through the control door.
 
-use alacritty_terminal::{
-    grid::Dimensions,
-    index::{Column, Line},
-    term::{Term, cell::Flags},
-};
+use alacritty_terminal::grid::Dimensions;
 use gpui::{Context, Keystroke};
+use loomterm_runtime::term::tail;
 
 use super::view::TerminalView;
-
-/// The last `count` rows of `term` as text, the blank rows after the last line left out.
-fn tail<T>(term: &Term<T>, count: usize) -> String {
-    let grid = term.grid();
-    let mut rows = Vec::new();
-    for line in (grid.topmost_line().0..=grid.bottommost_line().0).rev() {
-        if rows.len() == count {
-            break;
-        }
-        let mut text = String::new();
-        for column in 0..grid.columns() {
-            let cell = &grid[Line(line)][Column(column)];
-            if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                text.push(cell.c);
-                text.extend(cell.zerowidth().into_iter().flatten());
-            }
-        }
-        let text = text.trim_end();
-        if !rows.is_empty() || !text.is_empty() {
-            rows.push(text.to_string());
-        }
-    }
-    rows.reverse();
-    rows.join("\n")
-}
 
 impl TerminalView {
     /// Its last `count` rows, its screen's without a count.
@@ -42,7 +14,7 @@ impl TerminalView {
         if count > term.screen_lines() {
             term.note_history_access();
         }
-        tail(&term, count)
+        tail(&term, count, usize::MAX).expect("unbounded terminal tail")
     }
 
     /// Types `text` and Enter, as the keyboard would.
@@ -88,7 +60,7 @@ impl TerminalView {
 mod tests {
     use alacritty_terminal::{
         event::VoidListener,
-        term::{Config, test::TermSize},
+        term::{Config, Term, test::TermSize},
         vte::ansi::Processor,
     };
 
@@ -100,15 +72,20 @@ mod tests {
         let mut parser: Processor = Processor::new();
         parser.advance(&mut term, "1\r\n2\r\n\r\n四 x\r\n5\r\n$ ".as_bytes());
         assert_eq!(
-            tail(&term, 4),
+            tail(&term, 4, usize::MAX).unwrap(),
             "\n四 x\n5\n$",
             "a wide character once, an inner blank row kept"
         );
-        assert_eq!(tail(&term, 2), "5\n$");
-        assert_eq!(tail(&term, 99), "1\n2\n\n四 x\n5\n$", "history too");
+        assert_eq!(tail(&term, 2, usize::MAX).unwrap(), "5\n$");
+        assert_eq!(
+            tail(&term, 99, usize::MAX).unwrap(),
+            "1\n2\n\n四 x\n5\n$",
+            "history too"
+        );
+        assert!(tail(&term, 99, 4).is_none());
         parser.advance(&mut term, b"\x1b[2J");
         assert_eq!(
-            tail(&term, 1),
+            tail(&term, 1, usize::MAX).unwrap(),
             "$",
             "ED 2 keeps what it scrolled into the history"
         );

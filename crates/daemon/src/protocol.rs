@@ -39,6 +39,8 @@ const METHODS: &[&str] = &[
     "paste",
     "resize",
     "read",
+    "tail",
+    "input_modes",
     "configure",
     "events",
     "surface",
@@ -77,6 +79,12 @@ pub enum Request {
     TerminalMetadata {
         terminal: String,
     },
+    SshFilesRoute {
+        terminal: String,
+        lease: String,
+        host: String,
+        cwd: String,
+    },
     Close {
         terminal: String,
     },
@@ -103,6 +111,13 @@ pub enum Request {
         #[serde(default)]
         offset: usize,
         lines: usize,
+    },
+    Tail {
+        terminal: String,
+        lines: Option<usize>,
+    },
+    InputModes {
+        terminal: String,
     },
     Configure {
         terminal: String,
@@ -272,6 +287,7 @@ pub struct Palette {
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
     Workspace,
+    Handoff,
     Desktop,
     Created,
     Exited,
@@ -376,12 +392,19 @@ pub enum Reply {
     Terminal {
         status: TerminalStatus,
     },
+    SshFilesRoute {
+        route: Option<Vec<String>>,
+    },
     Terminals {
         terminals: Vec<TerminalStatus>,
         next: Option<u64>,
     },
     Text {
         text: String,
+    },
+    InputModes {
+        modes: u32,
+        win32: bool,
     },
     Search {
         matched: bool,

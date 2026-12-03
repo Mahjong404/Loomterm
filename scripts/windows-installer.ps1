@@ -9,7 +9,7 @@ if ($hostLine -notmatch '^host: (x86_64|aarch64)-pc-windows-') {
 $arch = $Matches[1]
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
 $out = (Resolve-Path (Join-Path $target 'release') -ErrorAction Stop).Path
-foreach ($file in 'loomterm.exe', 'conpty.dll', 'OpenConsole.exe', 'OpenConsoleProxy.dll', 'LICENSE-conpty') {
+foreach ($file in 'loomterm.exe', 'loomterm-daemon.exe', 'loomterm-handoff.exe', 'conpty.dll', 'OpenConsole.exe', 'OpenConsoleProxy.dll', 'LICENSE-conpty') {
     if (-not (Test-Path (Join-Path $out $file))) { throw "windows-installer: $out lacks $file; run scripts/windows-zip.ps1 first" }
 }
 $makensis = if ($env:MAKENSIS) { $env:MAKENSIS } else { Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe' }

@@ -38,6 +38,7 @@ pub(super) enum Command {
     },
     Resize(GridSize),
     Defaults(LaunchDefaults),
+    HandoffDefaults(String),
     Scroll(i32),
     Search {
         query: String,
@@ -51,6 +52,11 @@ pub(super) enum Command {
     WorkspaceEdit {
         revision: u64,
         edit: Edit,
+    },
+    SshFilesRoute {
+        host: String,
+        cwd: String,
+        reply: oneshot::Sender<Option<Vec<String>>>,
     },
     New,
     Close,
@@ -118,6 +124,7 @@ pub(super) enum Update {
     Tabs(Vec<TerminalStatus>),
     Terminal(TerminalStatus),
     Workspace(Vec<WorkspacePage>),
+    Handoff,
     Title(String, String),
     Notice(String),
     Disconnected,
@@ -554,6 +561,21 @@ fn run(
                     }
                     continue;
                 }
+                Command::HandoffDefaults(terminal) => {
+                    if managed
+                        && let Err(error) = request(
+                            &session.client,
+                            Request::Configure {
+                                terminal,
+                                config: Some(defaults.config),
+                                palette: Some(defaults.palette),
+                            },
+                        )
+                    {
+                        log::debug!("Handoff Terminal defaults: {error:#}");
+                    }
+                    continue;
+                }
                 Command::Viewports { visible, focused } if managed => {
                     if let Err(error) = set_viewports(&session, &state, updates, visible, focused) {
                         updates.publish(Update::Notice(format!("{error:#}")));
@@ -585,6 +607,24 @@ fn run(
                         }
                     }
                     state.lock().unwrap().refresh_workspace = true;
+                    continue;
+                }
+                Command::SshFilesRoute { host, cwd, reply } => {
+                    let route = target.and_then(|terminal| {
+                        match request(
+                            &session.client,
+                            Request::SshFilesRoute {
+                                terminal,
+                                lease: session.token.clone(),
+                                host,
+                                cwd,
+                            },
+                        ) {
+                            Ok(Reply::SshFilesRoute { route }) => route,
+                            _ => None,
+                        }
+                    });
+                    let _ = reply.send(route);
                     continue;
                 }
                 Command::NotificationReply { terminal, response } => {
@@ -650,7 +690,9 @@ fn run(
                 | Command::New
                 | Command::Viewports { .. }
                 | Command::WorkspaceEdit { .. }
+                | Command::SshFilesRoute { .. }
                 | Command::Defaults(_)
+                | Command::HandoffDefaults(_)
                 | Command::NotificationReply { .. }
                 | Command::Changed => continue,
                 Command::Search { query, backwards } => Request::Search {

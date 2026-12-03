@@ -310,7 +310,7 @@ impl RemoteTerminal {
                 self.blink = false;
             }
             Update::Tabs(tabs) => self.tabs = tabs,
-            Update::Workspace(_) | Update::Terminal(_) => return,
+            Update::Workspace(_) | Update::Terminal(_) | Update::Handoff => return,
             Update::Images {
                 terminal,
                 mut pictures,
@@ -546,7 +546,6 @@ impl Render for RemoteTerminal {
             .track_focus(&self.focus)
             .size_full()
             .overflow_hidden()
-            .bg(self.ink.bg)
             .text_color(self.ink.fg)
             .px(px(self.settings.padding_x))
             .py(px(self.settings.padding_y))
@@ -580,6 +579,14 @@ impl Render for RemoteTerminal {
             .on_key_up(cx.listener(|view, event: &KeyUpEvent, _, cx| {
                 view.key(&event.keystroke, Action::Release, cx);
             }));
+        // The Workspace supplies the theme background, wallpaper, and window translucency.
+        let root = if self.standalone {
+            root.bg(self.ink.bg)
+        } else if self.ink.bg != self.theme.background {
+            root.bg(self.ink.bg.alpha(self.settings.background_opacity))
+        } else {
+            root
+        };
         let look = match remote_look(&self.settings, self.settings.font_size, &self.ink, window) {
             Ok(look) => look,
             Err(error) => {

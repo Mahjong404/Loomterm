@@ -29,11 +29,10 @@ fn application() -> gpui::Application {
 
 /// Starts the app; on macOS a folder `dropped` on the icon before it started names the first session's.
 fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--workspace")) {
-        let (root, asked) = elyterminal::remote_gui::workspace_args(std::env::args_os().skip(2))?;
-        return elyterminal::remote_gui::open_workspace(root, asked, cx);
-    }
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--remote")) {
+    let mode = std::env::args_os().nth(1);
+    let workspace_flag = mode.as_deref() == Some(std::ffi::OsStr::new("--workspace"));
+    let embedded = mode.as_deref() == Some(std::ffi::OsStr::new("--embedded"));
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--remote")) {
         let root = elyterminal::remote_gui::state_dir(std::env::args_os().skip(2))?;
         return elyterminal::remote_gui::open(root, cx);
     }
@@ -48,7 +47,13 @@ fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
         elyterminal::defterm::listen(cx)?;
         return wait_for_handoff(cx);
     }
-    let mut asked = app::args::parse(std::env::args_os().skip(1))?;
+    let (root, mut asked) = if !embedded {
+        let args = std::env::args_os().skip(1 + usize::from(workspace_flag));
+        let (root, asked) = elyterminal::remote_gui::workspace_args(args)?;
+        (Some(root), asked)
+    } else {
+        (None, app::args::parse(std::env::args_os().skip(2))?)
+    };
     if asked.folder.is_none() && !dropped.is_empty() {
         let url = dropped.remove(0);
         match app::dropped_folder(&url) {
@@ -58,6 +63,9 @@ fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
             }
             Err(error) => log::error!("{error:#}"),
         }
+    }
+    if let Some(root) = root {
+        return elyterminal::remote_gui::open_workspace(root, asked, cx);
     }
     app::start(cx)?;
     #[cfg(windows)]
@@ -204,7 +212,10 @@ fn main() {
             let later = futures::stream::iter(dropped).chain(urls);
             futures::pin_mut!(later);
             while let Some(url) = later.next().await {
-                if let Err(error) = cx.update(|cx| app::dropped(&url, cx)) {
+                if let Err(error) = cx.update(|cx| {
+                    elyterminal::remote_gui::open_dropped_folder(&url, cx)
+                        .unwrap_or_else(|| app::dropped(&url, cx))
+                }) {
                     log::error!("{error:#}");
                 }
             }

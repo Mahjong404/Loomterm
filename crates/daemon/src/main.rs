@@ -44,6 +44,23 @@ fn run() -> anyhow::Result<()> {
             None => bail!("{USAGE}"),
         }
     };
+    #[cfg(windows)]
+    if matches!(
+        command.as_str(),
+        "make-default-terminal" | "restore-default-terminal"
+    ) {
+        ensure!(
+            root.is_none(),
+            "default terminal commands require the system profile"
+        );
+        ensure!(args.next().is_none(), "{USAGE}");
+        let app = loomterm_daemon::windows_default_terminal::Application::installed()?;
+        return if command == "make-default-terminal" {
+            app.make_default()
+        } else {
+            app.restore_if_owned()
+        };
+    }
     let root = root.map_or_else(default_root, Ok)?;
     if command == "serve" {
         ensure!(args.next().is_none(), "{USAGE}");

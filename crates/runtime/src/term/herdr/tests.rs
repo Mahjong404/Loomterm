@@ -1,4 +1,17 @@
 use super::*;
+use std::io::{BufRead, BufReader, Write};
+
+#[test]
+fn snapshot_line_has_a_size_limit() {
+    let mut remaining = MAX_REPLY + 1;
+    let result = read_reply(|buffer| {
+        let read = remaining.min(buffer.len());
+        buffer[..read].fill(b'x');
+        remaining -= read;
+        Ok(read)
+    });
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+}
 
 /// A root that makes a path absolute here.
 const ROOT: &str = if cfg!(windows) { "C:/" } else { "/" };
@@ -284,7 +297,7 @@ fn a_windows_client_finds_its_server_in_app_data() {
 #[cfg(windows)]
 #[test]
 fn herdr_is_sought_at_and_under_the_shell_not_under_herdr() {
-    use super::windows::herdrs;
+    use super::windows::Processes;
     let processes = [
         (100, 50, "pwsh.exe"),
         (104, 100, "cmd.exe"),
@@ -297,9 +310,10 @@ fn herdr_is_sought_at_and_under_the_shell_not_under_herdr() {
     ]
     .map(|(pid, parent, name)| (pid, parent, name.to_owned()));
     // 116 is the server 112 started; 120 one started beside it.
-    assert_eq!(herdrs(&processes, 100), [112, 120, 108]);
-    assert_eq!(herdrs(&processes, 112), [112]);
-    assert!(herdrs(&processes, 200).is_empty());
+    let processes = Processes::from_entries(&processes);
+    assert_eq!(processes.herdrs(100), [112, 120, 108]);
+    assert_eq!(processes.herdrs(112), [112]);
+    assert!(processes.herdrs(200).is_empty());
 }
 
 #[cfg(windows)]

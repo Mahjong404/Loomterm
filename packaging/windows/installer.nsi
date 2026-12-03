@@ -8,7 +8,7 @@ ManifestDPIAware true
   !error "pass /DVERSION"
 !endif
 !ifndef STAGE
-  !error "pass /DSTAGE, the folder holding loomterm.exe, conpty.dll, OpenConsole.exe, OpenConsoleProxy.dll and LICENSE-conpty"
+  !error "pass /DSTAGE, the folder holding loomterm.exe, loomterm-daemon.exe and the ConPTY files"
 !endif
 !ifndef OUTFILE
   !error "pass /DOUTFILE"
@@ -18,7 +18,6 @@ ManifestDPIAware true
 !endif
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\Loomterm"
 !define CLASSES "Software\Classes\Directory"
-!define TERMINAL "{79B54338-A0FA-474F-B304-4932B36B6F55}"
 
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
@@ -37,8 +36,8 @@ AllowSkipFiles off
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-LangString Busy ${LANG_ENGLISH} "Loomterm is running, so its files cannot be replaced. Close it and try again."
-LangString Busy ${LANG_SIMPCHINESE} "Loomterm 正在运行，无法替换它的文件。请关闭后重试。"
+LangString Busy ${LANG_ENGLISH} "Loomterm is running. Close its windows, then run loomterm-daemon.exe stop to stop the background process and its terminals before retrying."
+LangString Busy ${LANG_SIMPCHINESE} "Loomterm 正在运行。请关闭窗口，再运行 loomterm-daemon.exe stop 停止后台进程和其中的终端，然后重试。"
 LangString Unwritten ${LANG_ENGLISH} "Setup stopped: it could not write"
 LangString Unwritten ${LANG_SIMPCHINESE} "安装已停止：无法写入"
 LangString Unremoved ${LANG_ENGLISH} "Uninstall stopped, and can be run again: it could not remove"
@@ -58,21 +57,16 @@ LangString Unremoved ${LANG_SIMPCHINESE} "卸载已停止，可再次运行：�
   !insertmacro ElyDone Unremoved "$INSTDIR\${FILE}"
 !macroend
 
-; Stops while a running copy holds the program's file.
-!macro ElyFree UN
-Function ${UN}ElyFree
-  IfFileExists "$INSTDIR\loomterm.exe" 0 free
+; Stops while a running copy holds one of the executables.
+!macro ElyFree FILE
+  IfFileExists "$INSTDIR\${FILE}" 0 +7
   ClearErrors
-  FileOpen $0 "$INSTDIR\loomterm.exe" a
+  FileOpen $0 "$INSTDIR\${FILE}" a
   IfErrors 0 +3
     MessageBox MB_ICONSTOP "$(Busy)" /SD IDOK
     Abort
   FileClose $0
-free:
-FunctionEnd
 !macroend
-!insertmacro ElyFree ""
-!insertmacro ElyFree "un."
 
 ; Removes an Explorer entry whose command is this copy's.
 !macro ElyMenu KEY
@@ -82,9 +76,13 @@ FunctionEnd
 !macroend
 
 Section "Install"
-  Call ElyFree
+  !insertmacro ElyFree "loomterm.exe"
+  !insertmacro ElyFree "loomterm-daemon.exe"
+  !insertmacro ElyFree "loomterm-handoff.exe"
   SetOutPath "$INSTDIR"
   File "${STAGE}\loomterm.exe"
+  File "${STAGE}\loomterm-daemon.exe"
+  File "${STAGE}\loomterm-handoff.exe"
   File "${STAGE}\conpty.dll"
   File "${STAGE}\OpenConsole.exe"
   File "${STAGE}\OpenConsoleProxy.dll"
@@ -108,8 +106,19 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-  Call un.ElyFree
+  !insertmacro ElyFree "loomterm.exe"
+  !insertmacro ElyFree "loomterm-daemon.exe"
+  !insertmacro ElyFree "loomterm-handoff.exe"
+  IfFileExists "$INSTDIR\loomterm-handoff.exe" 0 HandoffRestored
+  nsExec::ExecToLog '"$INSTDIR\loomterm-daemon.exe" restore-default-terminal'
+  Pop $0
+  StrCmp $0 0 HandoffRestored
+    MessageBox MB_ICONSTOP "$(Unremoved) Default Terminal" /SD IDOK
+    Abort
+  HandoffRestored:
   !insertmacro ElyGone "loomterm.exe"
+  !insertmacro ElyGone "loomterm-daemon.exe"
+  !insertmacro ElyGone "loomterm-handoff.exe"
   !insertmacro ElyGone "conpty.dll"
   !insertmacro ElyGone "OpenConsole.exe"
   !insertmacro ElyGone "OpenConsoleProxy.dll"
@@ -135,21 +144,4 @@ Section "Uninstall"
     MessageBox MB_ICONSTOP "$(Unremoved) PATH" /SD IDOK
     Abort
   SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
-  ; The default terminal goes when it is this copy, as Settings' Restore takes it.
-  ; A 32-bit installer sees COM's classes through WOW64 unless told.
-  SetRegView 64
-  ReadRegStr $0 HKCU "Software\Classes\CLSID\${TERMINAL}\LocalServer32" ""
-  StrCmp $0 '"$INSTDIR\loomterm.exe"' 0 ElyKept
-    ReadRegStr $1 HKCU "Console\%%Startup" "DelegationTerminal"
-    StrCmp $1 "${TERMINAL}" 0 +3
-      DeleteRegValue HKCU "Console\%%Startup" "DelegationConsole"
-      DeleteRegValue HKCU "Console\%%Startup" "DelegationTerminal"
-    DeleteRegKey HKCU "Software\Classes\CLSID\${TERMINAL}"
-    DeleteRegKey HKCU "Software\Classes\CLSID\{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}"
-    DeleteRegKey HKCU "Software\Classes\CLSID\{3171DE52-6EFA-4AEF-8A9F-D02BD67E7A4F}"
-    DeleteRegKey HKCU "Software\Classes\Interface\{E686C757-9A35-4A1C-B3CE-0BCC8B5C69F4}"
-    DeleteRegKey HKCU "Software\Classes\Interface\{6F23DA90-15C5-4203-9DB0-64E73F1B1B00}"
-    DeleteRegKey HKCU "Software\Classes\Interface\{746E6BC0-AB05-4E38-AB14-71E86763141F}"
-  ElyKept:
-  SetRegView default
 SectionEnd

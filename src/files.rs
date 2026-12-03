@@ -195,7 +195,15 @@ impl Files {
     /// Shows `folder`, on `remote`'s host when given, read afresh with its marks; a new folder starts a new tree.
     pub fn show(&mut self, folder: &Path, remote: Option<Arc<Remote>>, cx: &mut Context<Self>) {
         let host = |remote: &Option<Arc<Remote>>| remote.as_ref().map(|remote| remote.host.clone());
-        if folder != self.root || host(&remote) != host(&self.remote) {
+        let same_connection = match (&remote, &self.remote) {
+            (Some(next), Some(current)) => Arc::ptr_eq(next, current),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_connection && let Some(old) = &self.remote {
+            old.cancel();
+        }
+        if folder != self.root || !same_connection {
             let on = host(&remote).map_or(String::new(), |host| format!(" on {host}"));
             log::info!("files: the tree shows {}{on}", folder.display());
             let polling = std::mem::replace(&mut self.polling, Task::ready(()));
@@ -213,6 +221,19 @@ impl Files {
     /// The host the tree lies on, when another.
     pub fn remote(&self) -> Option<&Arc<Remote>> {
         self.remote.as_ref()
+    }
+
+    fn child_path(&self, folder: &Path, name: &std::ffi::OsStr) -> PathBuf {
+        if self.remote.is_some() {
+            // The remote shell interprets separators using POSIX rules.
+            PathBuf::from(format!(
+                "{}/{}",
+                folder.to_string_lossy().trim_end_matches('/'),
+                name.to_string_lossy(),
+            ))
+        } else {
+            folder.join(name)
+        }
     }
 
     /// Reads Git's marks in the background, one at a time.
@@ -270,6 +291,9 @@ impl Files {
 
     /// Reads the root and open folders off the main thread.
     fn read(&mut self, cx: &mut Context<Self>) {
+        if self.busy && self.remote.is_some() {
+            return;
+        }
         let (folders, remote) = (self.shown(), self.remote.clone());
         let read = cx.background_spawn(async move {
             let listed = |folder: &Path| match &remote {
@@ -366,7 +390,11 @@ impl Files {
                 self.menu = Some(MenuAsk {
                     n,
                     at: Some(at),
-                    here: here_folder(&path, folder),
+                    here: if self.remote.is_none() {
+                        here_folder(&path, folder)
+                    } else {
+                        PathBuf::new()
+                    },
                     path,
                 });
                 cx.notify();
@@ -393,7 +421,7 @@ impl Files {
         }
         self.listings.iter().find_map(|(folder, listing)| {
             listing.iter().flatten().find_map(|entry| {
-                let path = folder.join(&entry.name);
+                let path = self.child_path(folder, &entry.name);
                 (key(&path).as_ref() == of).then_some((path, entry.folder))
             })
         })
@@ -409,7 +437,7 @@ impl Files {
             None => node.pending(),
             Some(Err(_)) => return node.children([]).note("unreadable").tone(Tone::Danger),
             Some(Ok(entries)) => node.children(entries.iter().map(|entry| {
-                let path = path.join(&entry.name);
+                let path = self.child_path(path, &entry.name);
                 let label = sessions::one_line(&entry.name.to_string_lossy());
                 if entry.folder {
                     return self.folder(&path, label, inside);
@@ -429,8 +457,11 @@ impl Files {
 impl Render for Files {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let home = dirs::home_dir();
-        let label = match self.root.file_name() {
-            Some(name) if home.as_deref() != Some(self.root.as_path()) => {
+        let label = match (&self.remote, self.root.file_name()) {
+            (Some(remote), _) => {
+                sessions::one_line(&format!("{}:{}", remote.host, self.root.display(),))
+            }
+            (None, Some(name)) if home.as_deref() != Some(self.root.as_path()) => {
                 sessions::one_line(&name.to_string_lossy())
             }
             _ => sessions::shown(&self.root, home.as_deref()),

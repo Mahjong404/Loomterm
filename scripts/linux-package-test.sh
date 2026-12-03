@@ -12,6 +12,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 app_id=io.loomterm.Loomterm
 
+test_user() {
+    id -u ci >/dev/null 2>&1 || useradd --create-home ci
+}
+
 seed_config() {
     config=/home/ci/.config/Loomterm/settings.json
     [ ! -e "$config" ] || fail "refusing to replace an existing settings file"
@@ -24,14 +28,35 @@ gui_test() {
     [ "${LINUX_GUI_TEST:-0}" = 1 ] || return 0
     echo "linux-package-test: GUI uses Mesa software OpenGL under Xvfb"
     runuser -u ci -- env LINUX_TEST_OUTPUT="${LINUX_TEST_OUTPUT:-/tmp}" \
+        LOOMTERM_TEST_DAEMON="$daemon" \
         LIBGL_ALWAYS_SOFTWARE=1 VK_ICD_FILENAMES=/dev/null \
         xvfb-run -a -s '-screen 0 1280x900x24' \
         python3 "$(dirname "$0")/linux-gui-test.py" "$@"
 }
 
+daemon_test() (
+    state=$(runuser -u ci -- mktemp -d)
+    daemon=$1
+    run_daemon() {
+        runuser -u ci -- timeout 20s "$daemon" --state-dir "$state" "$@"
+    }
+    trap 'run_daemon stop >/dev/null 2>&1 || :; rm -rf "$state"' EXIT
+    run_daemon start > "$work/daemon-ready.json"
+    run_daemon new --cwd "$state" -- /bin/sh -i > "$work/daemon-terminal.json"
+    run_daemon list > "$work/daemon-list.json"
+    run_daemon stop > "$work/daemon-stop.json"
+    echo "PASSED: packaged Daemon starts, owns a shell, serves IPC and stops"
+)
+
 payload() {
     root=$1
-    [ -x "$root/usr/bin/loomterm" ] || fail "missing executable"
+    for command in loomterm loomterm-daemon; do
+        executable="$root/usr/bin/$command"
+        [ -x "$executable" ] || fail "missing executable: $executable"
+        ldd "$executable" > "$work/ldd"
+        cat "$work/ldd"
+        if grep -q 'not found' "$work/ldd"; then fail "unresolved ELF dependency: $executable"; fi
+    done
     desktop="$root/usr/share/applications/$app_id.desktop"
     [ -f "$desktop" ] || fail "missing desktop entry"
     desktop-file-validate "$desktop"
@@ -43,9 +68,6 @@ payload() {
     freetype_license="$root/usr/share/doc/loomterm/FreeType-LICENSE.txt"
     [ -s "$freetype_license" ] || fail "missing FreeType license"
     grep -q 'The FreeType Project LICENSE' "$freetype_license" || fail "missing FreeType license text"
-    ldd "$root/usr/bin/loomterm" > "$work/ldd"
-    cat "$work/ldd"
-    if grep -q 'not found' "$work/ldd"; then fail "unresolved ELF dependency"; fi
 }
 
 case $package in
@@ -60,8 +82,11 @@ case $package in
         [ -f "squashfs-root/$app_id.desktop" ] || fail "missing root desktop entry"
         [ -s "squashfs-root/$app_id.svg" ] || fail "missing root icon"
         payload "$work/squashfs-root"
-        seed_config
         chmod 755 "$work"
+        test_user
+        daemon="$work/squashfs-root/usr/bin/loomterm-daemon"
+        daemon_test "$daemon"
+        seed_config
         install -m755 "$package" "$work/portable.AppImage"
         gui_test "$work/portable.AppImage" --appimage-extract-and-run
         sha256sum -c "$work/settings.sha256"
@@ -96,11 +121,12 @@ case $package in
         rpm -qpl "$package"
         rpm -qpR "$package"
         if rpm -q loomterm >/dev/null 2>&1; then fail "use a clean container"; fi
-        dnf install -y --setopt=install_weak_deps=False desktop-file-utils
+        dnf install -y --setopt=install_weak_deps=False desktop-file-utils shadow-utils util-linux
         ;;
     *) fail "unsupported package format: $package" ;;
 esac
 
+test_user
 seed_config
 
 case $package in
@@ -123,6 +149,8 @@ case $package in
     *.rpm) dnf install -y --setopt=install_weak_deps=False --setopt=tsflags='' "$package" ;;
 esac
 payload ""
+daemon=/usr/bin/loomterm-daemon
+daemon_test "$daemon"
 gui_test /usr/bin/loomterm
 case $package in
     *.deb)
@@ -145,6 +173,7 @@ case $package in
     *.rpm) dnf remove -y loomterm ;;
 esac
 [ ! -e /usr/bin/loomterm ] || fail "executable remains after removal"
+[ ! -e /usr/bin/loomterm-daemon ] || fail "daemon executable remains after removal"
 [ ! -e "/usr/share/applications/$app_id.desktop" ] || fail "desktop entry remains after removal"
 [ ! -e "/usr/share/icons/hicolor/scalable/apps/$app_id.svg" ] || fail "icon remains after removal"
 sha256sum -c "$work/settings.sha256"
