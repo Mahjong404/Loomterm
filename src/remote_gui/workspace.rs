@@ -12,14 +12,15 @@ use ely_gpui_component::{
     layout::SplitPane,
     lists::ListItem,
     menus::ContextMenu,
+    motion,
     primitives::{IconName, Tooltip},
     shell::{ColumnShell, ResizeBorder, ShellColumn},
     theme::{ActiveTheme, ControlSize, IconSize},
 };
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window,
-    div, prelude::FluentBuilder, px,
+    Animation, AnimationExt, AnyElement, App, AppContext, Context, Entity, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window, div, prelude::FluentBuilder, px,
 };
 use loomterm_daemon::{
     layout::{Axis, Layout},
@@ -731,7 +732,6 @@ impl RemoteWorkspace {
     fn draw(
         &self,
         tab: TabId,
-        focused: PaneId,
         layout: &Layout<PaneId>,
         window: &Window,
         cx: &Context<Self>,
@@ -753,19 +753,12 @@ impl RemoteWorkspace {
                         },
                         |pane| pane.view.clone().into_any_element(),
                     );
-                let edge = if id == focused {
-                    cx.theme().colors.border_strong
-                } else {
-                    cx.theme().colors.border
-                };
                 div()
                     .size_full()
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
                     .relative()
-                    .border_1()
-                    .border_color(edge)
                     .child(content)
                     .into_any_element()
             }
@@ -804,8 +797,8 @@ impl RemoteWorkspace {
                         }));
                     });
                 })
-                .pane(self.draw(tab, focused, lhs, window, cx))
-                .pane(self.draw(tab, focused, rhs, window, cx))
+                .pane(self.draw(tab, lhs, window, cx))
+                .pane(self.draw(tab, rhs, window, cx))
                 .into_any_element()
             }
         }
@@ -853,6 +846,12 @@ impl Render for RemoteWorkspace {
             .glass()
             .headers(!window.is_fullscreen())
             .on_close(|window, _| window.remove_window());
+        // Animate the column content so pane geometry changes only once per toggle.
+        let entrance = || {
+            Animation::new(motion::duration(motion::BASE, cx)).with_easing(motion::ease_out_cubic)
+        };
+        let sessions_entrance = entrance();
+        let panel_entrance = entrance();
         let mut left = Some(left);
         if settings.show_sessions {
             let home = dirs::home_dir();
@@ -934,16 +933,19 @@ impl Render for RemoteWorkspace {
             shell = shell.column(
                 self.side_column(Side::Sessions, cx)
                     .leading(left.take().expect("sessions toggle"))
+                    .action(self.commands_button(cx))
                     .action(new)
                     .action(self.profiles(cx))
-                    .action(self.commands_button(cx))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .size_full()
                             .child(list)
-                            .children(self.pinned_commands(cx)),
+                            .children(self.pinned_commands(cx))
+                            .with_animation("sessions-entrance", sessions_entrance, |column, t| {
+                                column.opacity(t)
+                            }),
                     ),
             );
         }
@@ -953,7 +955,7 @@ impl Render for RemoteWorkspace {
             div()
                 .size_full()
                 .relative()
-                .children(active.map(|tab| self.draw(tab.id, tab.focused, &tab.layout, window, cx)))
+                .children(active.map(|tab| self.draw(tab.id, &tab.layout, window, cx)))
                 .child(wallpaper::ruler())
                 .children(self.notice.iter().map(|notice| {
                     div()
@@ -981,10 +983,17 @@ impl Render for RemoteWorkspace {
                 PanelTab::Files => self.files.clone().into_any_element(),
             };
             shell = shell.column(terminal).column(
-                self.side_column(Side::Panel, cx)
-                    .action(end)
-                    .child(div().flex().justify_center().px_2().pt_2().child(switch))
-                    .child(div().flex_1().min_h_0().p_2().child(panel)),
+                self.side_column(Side::Panel, cx).action(end).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .size_full()
+                        .child(div().flex().justify_center().px_2().pt_2().child(switch))
+                        .child(div().flex_1().min_h_0().p_2().child(panel))
+                        .with_animation("panel-entrance", panel_entrance, |column, t| {
+                            column.opacity(t)
+                        }),
+                ),
             );
         } else {
             shell = shell.column(terminal.action(end));

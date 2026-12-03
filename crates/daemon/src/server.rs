@@ -531,6 +531,15 @@ fn serve<'scope>(
                     Ok(text) => Reply::Text { text },
                     Err(cause) => error(format!("{cause:#}")),
                 },
+                Request::ReadSelection {
+                    terminal,
+                    grid_epoch,
+                    start,
+                    end,
+                } => match registry.read_selection(&terminal, grid_epoch, start, end) {
+                    Ok(text) => Reply::Text { text },
+                    Err(cause) => error(format!("{cause:#}")),
+                },
                 Request::InputModes { terminal } => match registry.input_modes(&terminal) {
                     Ok((modes, win32)) => Reply::InputModes { modes, win32 },
                     Err(cause) => error(format!("{cause:#}")),

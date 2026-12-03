@@ -3,14 +3,14 @@ use std::{
     path::PathBuf,
 };
 
-use crate::surface::{ImagePage, SurfaceChunk, SurfaceUpdate};
+use crate::surface::{ImagePage, SurfaceChunk, SurfacePoint, SurfaceUpdate};
 use loomterm_runtime::term::{clipboard, pty::DesktopEvent};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub const MAX_FRAME: usize = 64 * 1024;
 pub const WORKSPACE_CHANGED: i32 = -32013;
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 pub const SURFACE_EXPIRED: i32 = -32010;
 pub const DESKTOP_BUSY: i32 = -32011;
 pub const NOTIFICATION_LIMIT: usize = 32;
@@ -39,6 +39,7 @@ const METHODS: &[&str] = &[
     "paste",
     "resize",
     "read",
+    "read_selection",
     "tail",
     "input_modes",
     "configure",
@@ -115,6 +116,12 @@ pub enum Request {
         #[serde(default)]
         offset: usize,
         lines: usize,
+    },
+    ReadSelection {
+        terminal: String,
+        grid_epoch: u64,
+        start: SurfacePoint,
+        end: SurfacePoint,
     },
     Tail {
         terminal: String,

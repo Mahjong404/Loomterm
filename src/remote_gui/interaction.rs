@@ -16,17 +16,52 @@ use loomterm_runtime::term::mouse::{self, Button, Format, Gesture, MouseMode, Re
 
 #[derive(Default)]
 pub(super) struct Pointer {
-    anchor: Option<usize>,
-    end: Option<usize>,
+    anchor: Option<GridPoint>,
+    end: Option<GridPoint>,
     down: Option<Button>,
     last: Option<usize>,
+    drag_cell: Option<usize>,
 }
 
 impl Pointer {
-    pub(super) fn range(&self) -> Option<std::ops::RangeInclusive<usize>> {
+    fn range(&self) -> Option<SelectionRange> {
         let (a, b) = (self.anchor?, self.end?);
-        Some(a.min(b)..=a.max(b))
+        Some(SelectionRange {
+            start: a.min(b),
+            end: a.max(b),
+            is_block: false,
+        })
     }
+
+    pub(super) fn update_viewport(&mut self, old: &SurfaceHeader, new: &SurfaceHeader) {
+        if old.grid_epoch != new.grid_epoch
+            || old.columns != new.columns
+            || old.lines != new.lines
+            || (old.modes ^ new.modes) & TermMode::ALT_SCREEN.bits() != 0
+        {
+            *self = Self::default();
+        } else if old.display_offset != new.display_offset {
+            self.last = None;
+            if self.down == Some(Button::Left)
+                && let Some(index) = self.drag_cell
+            {
+                self.end = Some(grid_point(new, index));
+            }
+        }
+    }
+}
+
+fn grid_point(header: &SurfaceHeader, index: usize) -> GridPoint {
+    GridPoint::new(
+        Line((index / header.columns) as i32 - header.display_offset as i32),
+        Column(index % header.columns),
+    )
+}
+
+fn visible_index(header: &SurfaceHeader, point: GridPoint) -> Option<usize> {
+    let row = usize::try_from(point.line.0 + header.display_offset as i32).ok()?;
+    (row < header.lines && point.column.0 < header.columns)
+        .then_some(row * header.columns + point.column.0)
 }
 
 fn copy_text(cells: &[Cell], columns: usize, selection: std::ops::RangeInclusive<usize>) -> String {
@@ -59,19 +94,7 @@ impl RemoteTerminal {
         let Some((header, cells)) = &self.viewport else {
             return;
         };
-        let selection = self.pointer.range().map(|range| {
-            let point = |i: usize| {
-                GridPoint::new(
-                    Line((i / header.columns) as i32 - header.display_offset as i32),
-                    Column(i % header.columns),
-                )
-            };
-            SelectionRange {
-                start: point(*range.start()),
-                end: point(*range.end()),
-                is_block: false,
-            }
-        });
+        let selection = self.pointer.range();
         match header.colors().and_then(|colors| {
             let ink = Ink::new(&self.theme, &colors);
             let wash = self.theme.cursor;
@@ -208,8 +231,12 @@ impl RemoteTerminal {
                             cx,
                         ) && button == Button::Left
                         {
-                            view.pointer.anchor = Some(idx);
+                            view.pointer.anchor = view
+                                .viewport
+                                .as_ref()
+                                .map(|(header, _)| grid_point(header, idx));
                             view.pointer.end = None;
+                            view.pointer.drag_cell = Some(idx);
                             view.reproject();
                             cx.notify();
                         }
@@ -251,7 +278,11 @@ impl RemoteTerminal {
             ) && view.pointer.down == Some(Button::Left)
                 && view.pointer.anchor.is_some()
             {
-                view.pointer.end = Some(idx);
+                view.pointer.end = view
+                    .viewport
+                    .as_ref()
+                    .map(|(header, _)| grid_point(header, idx));
+                view.pointer.drag_cell = Some(idx);
                 view.reproject();
                 cx.notify();
             }
@@ -304,22 +335,55 @@ impl RemoteTerminal {
     }
 
     pub(super) fn copy(&self, cx: &mut Context<Self>) {
-        if let (Some(range), Some((header, cells))) = (self.pointer.range(), self.viewport.as_ref())
-        {
+        let (Some(range), Some((header, cells))) = (self.pointer.range(), self.viewport.as_ref())
+        else {
+            return;
+        };
+        if let (Some(start), Some(end)) = (
+            visible_index(header, range.start),
+            visible_index(header, range.end),
+        ) {
             cx.write_to_clipboard(ClipboardItem::new_string(copy_text(
                 cells,
                 header.columns,
-                range,
+                start..=end,
             )));
+            return;
+        }
+        let (reply, result) = futures::channel::oneshot::channel();
+        let terminal = self.active.clone();
+        let command = Command::CopySelection {
+            grid_epoch: header.grid_epoch,
+            start: range.start.into(),
+            end: range.end.into(),
+            reply,
+        };
+        if self.connection.send(terminal.clone(), command).is_ok() {
+            cx.spawn(async move |view, cx| {
+                if let Ok(result) = result.await {
+                    let _ = view.update(cx, |view, cx| {
+                        if view.active == terminal && view.visible {
+                            match result {
+                                Ok(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                                Err(error) => {
+                                    view.notice = Some(format!("{error:#}"));
+                                    cx.notify();
+                                }
+                            }
+                        }
+                    });
+                }
+            })
+            .detach();
         }
     }
 
     pub(super) fn select_visible(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, cells)) = &self.viewport
+        if let Some((header, cells)) = &self.viewport
             && let Some(last) = cells.len().checked_sub(1)
         {
-            self.pointer.anchor = Some(0);
-            self.pointer.end = Some(last);
+            self.pointer.anchor = Some(grid_point(header, 0));
+            self.pointer.end = Some(grid_point(header, last));
             self.reproject();
             cx.notify();
         }

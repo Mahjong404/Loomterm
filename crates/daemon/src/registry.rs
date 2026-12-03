@@ -178,10 +178,11 @@ impl Registry {
         };
         terminal.pty.graphics().tick_visible(Instant::now());
         let surface = Surface::capture_pty_with(&terminal.pty, |term, header| {
+            header.grid_epoch = terminal.activity.grid_epoch();
             header.search = terminal
                 .search
                 .as_mut()
-                .map(|search| Box::new(search.visible(term, terminal.activity.grid_epoch())));
+                .map(|search| Box::new(search.visible(term, header.grid_epoch)));
         })?;
         self.surfaces.publish(id, since, surface)
     }

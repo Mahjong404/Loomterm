@@ -5,6 +5,7 @@
 ## Terminal
 
 - Restore terminal history.
+- Adapt the Terminal scrollbar for Agent tool views such as Codex that lack their own scrollbar. Keep the native scrollbar in tools such as Pi.
 
 ## Workspace and task recovery
 

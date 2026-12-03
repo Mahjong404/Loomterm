@@ -19,7 +19,7 @@ use loomterm_daemon::{
         DesktopRequest, GridSize, LaunchSpec, NotificationReply, Reply, Request, TerminalState,
         TerminalStatus,
     },
-    surface::SurfaceHeader,
+    surface::{SurfaceHeader, SurfacePoint},
     workspace::{Edit, WorkspacePage},
 };
 
@@ -41,6 +41,12 @@ pub(super) enum Command {
     HandoffDefaults(String),
     Scroll(i32),
     ScrollTo(usize),
+    CopySelection {
+        grid_epoch: u64,
+        start: SurfacePoint,
+        end: SurfacePoint,
+        reply: oneshot::Sender<anyhow::Result<String>>,
+    },
     Clear,
     JumpPrompt {
         up: bool,
@@ -751,6 +757,28 @@ fn run(
                     offset,
                     gui: Some(session.token.clone()),
                 },
+                Command::CopySelection {
+                    grid_epoch,
+                    start,
+                    end,
+                    reply,
+                } => {
+                    let result = request(
+                        &session.client,
+                        Request::ReadSelection {
+                            terminal: id,
+                            grid_epoch,
+                            start,
+                            end,
+                        },
+                    )
+                    .and_then(|response| match response {
+                        Reply::Text { text } => Ok(text),
+                        _ => bail!("Unexpected Terminal selection response"),
+                    });
+                    let _ = reply.send(result);
+                    continue;
+                }
                 Command::ResetInputModes => Request::ResetInputModes {
                     terminal: id,
                     gui: Some(session.token.clone()),

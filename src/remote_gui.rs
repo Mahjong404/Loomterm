@@ -338,17 +338,8 @@ impl RemoteTerminal {
                 if !self.visible || self.active.as_deref() != Some(&terminal) {
                     return;
                 }
-                if self.viewport.as_ref().is_some_and(|(old, prior)| {
-                    old.display_offset != header.display_offset
-                        || old.columns != header.columns
-                        || old.lines != header.lines
-                        || (old.modes ^ header.modes) & TermMode::ALT_SCREEN.bits() != 0
-                        || self
-                            .pointer
-                            .range()
-                            .is_some_and(|range| prior[range.clone()] != cells[range])
-                }) {
-                    self.pointer = Default::default();
+                if let Some((old, _)) = &self.viewport {
+                    self.pointer.update_viewport(old, &header);
                 }
                 self.modes = TermMode::from_bits_truncate(header.modes);
                 self.blink = header.cursor.blinking;
