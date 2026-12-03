@@ -152,6 +152,72 @@ fn wait_shell(instance: &Instance, terminal: &str) {
     });
 }
 
+#[test]
+fn workspace_restores_layout_and_rejects_stale_instance_edits() {
+    let daemon = Instance::new();
+    let first = daemon.work();
+    let terminal = terminal_id(&first);
+    wait_shell(&daemon, terminal);
+    let page = daemon.call(&["rpc", "workspace", r#"{"offset":0}"#]);
+    let instance = page["instance"]["id"].as_str().unwrap();
+    let tab = &page["page"]["tab"]["id"];
+    let pane = &page["page"]["panes"][0]["id"];
+    assert_eq!(page["page"]["panes"][0]["terminal"], terminal);
+    let rename = serde_json::json!({
+        "instance": instance, "revision": page["page"]["revision"],
+        "edit": { "operation": "rename_tab", "tab": tab, "name": "Kept Tab" },
+    });
+    daemon.call(&["rpc", "workspace_edit", &rename.to_string()]);
+    let renamed = daemon.call(&["rpc", "workspace", r#"{"offset":0}"#]);
+    assert_eq!(renamed["page"]["panes"][0]["terminal"], terminal);
+    daemon.call(&["stop"]);
+    daemon.call(&["start"]);
+    let restored = daemon.call(&["rpc", "workspace", r#"{"offset":0}"#]);
+    assert_ne!(restored["instance"]["id"], instance);
+    assert_eq!(restored["page"]["tab"]["name"], "Kept Tab");
+    assert_eq!(&restored["page"]["tab"]["id"], tab);
+    assert_eq!(&restored["page"]["panes"][0]["id"], pane);
+    assert!(restored["page"]["panes"][0]["terminal"].is_null());
+    assert!(!daemon.output(&["inspect", terminal]).status.success());
+    let stale = serde_json::json!({
+        "instance": instance, "revision": restored["page"]["revision"],
+        "edit": { "operation": "close_pane", "pane": pane },
+    });
+    let rejected = daemon.output(&["rpc", "workspace_edit", &stale.to_string()]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("different Daemon instance"));
+    assert_eq!(
+        daemon.call(&["rpc", "workspace", r#"{"offset":0}"#])["page"],
+        restored["page"]
+    );
+}
+
+#[test]
+fn damaged_workspace_document_does_not_block_a_headless_terminal() {
+    let daemon = Instance::new();
+    let state = daemon.root.join("state");
+    create_state_directory(&state);
+    let path = state.join("workspace.json");
+    fs::write(&path, b"{broken").unwrap();
+    let response = daemon.work();
+    wait_shell(&daemon, terminal_id(&response));
+    let result = daemon.output(&["rpc", "workspace", r#"{"offset":0}"#]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Decode"));
+    daemon.call(&["stop"]);
+    assert_eq!(fs::read(path).unwrap(), b"{broken");
+}
+
+fn create_state_directory(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+    }
+    #[cfg(not(unix))]
+    fs::create_dir(path).unwrap();
+}
+
 #[cfg(unix)]
 fn observe_idle_exit(instance: &Instance, _: u32) -> impl FnOnce() + use<> {
     let endpoint = instance.root.join("state").join("control.sock");
@@ -253,11 +319,11 @@ fn daemon_owns_real_shells_and_can_restart() {
 #[cfg(unix)]
 #[test]
 fn recovers_a_stale_socket_but_preserves_a_non_socket_endpoint() {
-    use std::os::unix::{fs::DirBuilderExt, net::UnixListener};
+    use std::os::unix::net::UnixListener;
 
     let instance = Instance::new();
     let state = instance.root.join("state");
-    fs::DirBuilder::new().mode(0o700).create(&state).unwrap();
+    create_state_directory(&state);
     let endpoint = state.join("control.sock");
     let listener = UnixListener::bind(&endpoint).unwrap();
     drop(listener);

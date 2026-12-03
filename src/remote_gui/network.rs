@@ -16,29 +16,42 @@ use futures::channel::{mpsc as updates, oneshot};
 use loomterm_daemon::{
     Client,
     protocol::{
-        DesktopRequest, EventKind, GridSize, LaunchSpec, NotificationReply, Reply, Request,
-        TerminalState, TerminalStatus,
+        DesktopRequest, GridSize, LaunchSpec, NotificationReply, Reply, Request, TerminalState,
+        TerminalStatus,
     },
-    remote_surface::RemoteSurface,
     surface::SurfaceHeader,
+    workspace::{Edit, WorkspacePage},
 };
 
 mod desktop;
 mod images;
+mod viewport;
+mod workspace;
 
 pub(super) enum Command {
     Input(Vec<u8>),
+    MousePress(Vec<u8>),
+    FocusReport(bool),
     Paste {
         text: String,
         bracketed: bool,
     },
     Resize(GridSize),
+    Defaults(LaunchDefaults),
     Scroll(i32),
     Search {
         query: String,
         backwards: bool,
     },
     Select(String),
+    Viewports {
+        visible: Vec<String>,
+        focused: Option<String>,
+    },
+    WorkspaceEdit {
+        revision: u64,
+        edit: Edit,
+    },
     New,
     Close,
     DesktopReply {
@@ -53,6 +66,7 @@ pub(super) enum Command {
     Changed,
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct LaunchDefaults {
     config: loomterm_daemon::protocol::Config,
     palette: loomterm_daemon::protocol::Palette,
@@ -102,6 +116,8 @@ pub(super) enum Update {
     },
     Active(String),
     Tabs(Vec<TerminalStatus>),
+    Terminal(TerminalStatus),
+    Workspace(Vec<WorkspacePage>),
     Title(String, String),
     Notice(String),
     Disconnected,
@@ -145,52 +161,51 @@ impl Updates {
 struct Publisher {
     wake: updates::Sender<()>,
     pending: Arc<Mutex<Vec<Update>>>,
-    selection: Option<(Selection, u64)>,
+    scope: Option<viewport::Scope>,
 }
-
-type Selection = Arc<Mutex<(u64, String)>>;
 
 impl Publisher {
     fn publish(&mut self, update: Update) {
-        let notification = matches!(
-            &update,
-            Update::Desktop(DesktopRequest {
-                event: loomterm_runtime::term::pty::DesktopEvent::Notice { .. },
-                ..
-            })
-        );
-        let selection =
-            self.selection
-                .as_ref()
-                .filter(|_| !notification)
-                .map(|(state, generation)| {
-                    let guard = state.lock().unwrap();
-                    (*generation == guard.0, guard)
-                });
-        if selection.as_ref().is_some_and(|(current, _)| !current) {
+        let scope = self.scope.as_ref().filter(|_| !update.is_notification());
+        let guard = scope.map(viewport::Scope::lock);
+        if scope.zip(guard.as_deref()).is_some_and(|(scope, state)| {
+            !scope.current(state, matches!(update, Update::Desktop(_)))
+        }) {
             return;
         }
         let mut pending = self.pending.lock().unwrap();
-        if matches!(update, Update::Active(_)) {
-            pending.retain(|prior| {
-                !matches!(
-                    prior,
-                    Update::Surface { .. }
-                        | Update::Images { .. }
-                        | Update::Finished { .. }
-                        | Update::Title(..)
-                )
-            });
-        }
         if !matches!(
             update,
             Update::Desktop(_) | Update::DesktopCommit { .. } | Update::DesktopCompleted { .. }
         ) {
-            pending
-                .retain(|prior| std::mem::discriminant(prior) != std::mem::discriminant(&update));
+            pending.retain(|prior| {
+                std::mem::discriminant(prior) != std::mem::discriminant(&update)
+                    || prior.terminal() != update.terminal()
+            });
         }
         pending.push(update);
         let _ = self.wake.try_send(());
+    }
+
+    fn discard_hidden(&self, state: &viewport::State) {
+        self.pending.lock().unwrap().retain(|update| {
+            let focused = match update {
+                Update::Desktop(event) if !update.is_notification() => {
+                    Some(event.terminal.as_str())
+                }
+                Update::DesktopCommit { terminal, .. }
+                | Update::DesktopCompleted { terminal, .. } => Some(terminal.as_str()),
+                _ => None,
+            };
+            match update {
+                Update::Terminal(_) => true,
+                update if update.is_notification() => true,
+                _ => {
+                    update.terminal().is_none_or(|id| state.visible(id))
+                        && focused.is_none_or(|id| state.focused.as_deref() == Some(id))
+                }
+            }
+        });
     }
 
     fn desktop_ready(&self) -> bool {
@@ -204,10 +219,48 @@ impl Publisher {
     }
 }
 
+impl Update {
+    fn is_notification(&self) -> bool {
+        matches!(
+            self,
+            Self::Desktop(DesktopRequest {
+                event: loomterm_runtime::term::pty::DesktopEvent::Notice { .. },
+                ..
+            })
+        )
+    }
+
+    fn terminal(&self) -> Option<&str> {
+        match self {
+            Self::Surface { terminal, .. }
+            | Self::Images { terminal, .. }
+            | Self::Title(terminal, _)
+            | Self::Finished { terminal, .. } => Some(terminal),
+            Self::Terminal(status) => Some(&status.terminal),
+            _ => None,
+        }
+    }
+}
+
 impl Connection {
     pub(super) fn open(
         root: PathBuf,
         defaults: LaunchDefaults,
+    ) -> std::io::Result<(Self, Updates, oneshot::Receiver<()>)> {
+        Self::start(root, defaults, false)
+    }
+
+    pub(super) fn open_workspace(
+        root: PathBuf,
+        defaults: LaunchDefaults,
+    ) -> std::io::Result<(Self, Updates, oneshot::Receiver<()>)> {
+        Self::start(root, defaults, true)
+    }
+
+    fn start(
+        root: PathBuf,
+        defaults: LaunchDefaults,
+        managed: bool,
     ) -> std::io::Result<(Self, Updates, oneshot::Receiver<()>)> {
         let (sender, commands) = mpsc::sync_channel(64);
         let (wake, receive) = updates::channel(1);
@@ -215,7 +268,7 @@ impl Connection {
         let mut publisher = Publisher {
             wake,
             pending: pending.clone(),
-            selection: None,
+            scope: None,
         };
         let (finish, finished) = oneshot::channel();
         let connection = Self {
@@ -226,7 +279,8 @@ impl Connection {
         thread::Builder::new()
             .name("loomterm-remote".into())
             .spawn(move || {
-                if let Err(error) = run(root, defaults, &worker, commands, &mut publisher) {
+                if let Err(error) = run(root, defaults, &worker, commands, &mut publisher, managed)
+                {
                     publisher.publish(Update::Notice(format!("{error:#}")));
                 }
                 worker.close();
@@ -271,6 +325,7 @@ impl Connection {
 
 struct Session {
     client: Arc<Client>,
+    instance: String,
     token: String,
     renewal: Instant,
     graphics: bool,
@@ -298,7 +353,7 @@ impl Session {
             bail!("unexpected Daemon handshake");
         };
         let acquire = || -> anyhow::Result<Reply> {
-            let response = client.request(Request::GuiAttach { token: None })?;
+            let response = client.request(Request::gui_attach(None))?;
             ensure!(
                 response.instance.id == instance,
                 "Daemon restarted during GUI attach"
@@ -324,6 +379,7 @@ impl Session {
         let (token, renewal) = lease(reply)?;
         Ok(Self {
             client,
+            instance,
             token,
             renewal,
             graphics: capabilities
@@ -338,16 +394,14 @@ impl Session {
     fn renew(&mut self) -> anyhow::Result<()> {
         let (token, renewal) = lease(request(
             &self.client,
-            Request::GuiAttach {
-                token: Some(self.token.clone()),
-            },
+            Request::gui_attach(Some(self.token.clone())),
         )?)?;
         ensure!(self.token == token, "Daemon changed the active GUI lease");
         self.renewal = renewal;
         Ok(())
     }
 
-    fn focus_graphics(&self, terminal: &str) -> anyhow::Result<()> {
+    fn focus_graphics(&self, terminal: Option<&str>) -> anyhow::Result<()> {
         if !self.graphics {
             return Ok(());
         }
@@ -357,12 +411,29 @@ impl Session {
                     &self.client,
                     Request::GraphicsFocus {
                         lease: self.token.clone(),
-                        terminal: terminal.into(),
+                        terminal: terminal.map(str::to_owned),
                     },
                 )?,
                 Reply::Ok
             ),
             "unexpected Daemon graphics focus response"
+        );
+        Ok(())
+    }
+
+    fn show_graphics(&self, terminals: Vec<String>) -> anyhow::Result<()> {
+        ensure!(
+            matches!(
+                request(
+                    &self.client,
+                    Request::VisibleSurfaces {
+                        lease: self.token.clone(),
+                        terminals,
+                    },
+                )?,
+                Reply::Ok
+            ),
+            "unexpected Daemon visible surfaces response"
         );
         Ok(())
     }
@@ -393,62 +464,129 @@ fn lease(reply: Reply) -> anyhow::Result<(String, Instant)> {
 
 fn run(
     root: PathBuf,
-    defaults: LaunchDefaults,
+    mut defaults: LaunchDefaults,
     connection: &Connection,
     commands: Receiver<(Option<String>, Command)>,
     updates: &mut Publisher,
+    managed: bool,
 ) -> anyhow::Result<()> {
     let mut session = Session::attach(root, &commands)?;
     if connection.is_closed() {
         return Ok(());
     }
-    let mut tabs = list_terminals(&session.client)?;
-    let mut terminal = match tabs
-        .iter()
-        .find(|item| matches!(item.state, TerminalState::Running))
-    {
-        Some(item) => item.clone(),
-        None => {
-            let item = create_terminal(&session.client, &defaults)?;
-            tabs.push(item.clone());
-            item
-        }
-    };
-    session.focus_graphics(&terminal.terminal)?;
-    updates.publish(Update::Tabs(tabs));
-    updates.publish(Update::Active(terminal.terminal.clone()));
-    updates.publish(Update::Title(
-        terminal.terminal.clone(),
-        terminal.title.clone(),
-    ));
-    let selection = Arc::new(Mutex::new((0_u64, terminal.terminal.clone())));
-    let watcher = watch(
-        session.client.clone(),
-        selection.clone(),
-        connection.clone(),
-        updates.clone(),
-        session.desktop.then(|| session.token.clone()),
-    )?;
+    let state = viewport::State::shared();
+    if !managed {
+        let mut tabs = list_terminals(&session.client)?;
+        let terminal = match tabs
+            .iter()
+            .find(|item| matches!(item.state, TerminalState::Running))
+        {
+            Some(item) => item.clone(),
+            None => {
+                let item = create_terminal(&session.client, &defaults)?;
+                tabs.push(item.clone());
+                item
+            }
+        };
+        updates.publish(Update::Tabs(tabs));
+        select_legacy(&session, terminal, &state, updates)?;
+    }
     let (desktop, desktop_worker) = desktop::start(
         session.client.clone(),
         session.token.clone(),
         connection.clone(),
         updates.clone(),
     )?;
+    let watcher = viewport::watch(
+        &session,
+        state.clone(),
+        connection.clone(),
+        updates.clone(),
+        managed,
+    )?;
+    let mut edits = workspace::Edits::default();
+    let mut defaults_sync =
+        managed.then(|| workspace::DefaultsSync::new(None, Some(defaults.palette)));
     let result = (|| {
         while !connection.is_closed() {
             if Instant::now() >= session.renewal {
                 session.renew()?;
             }
-            let Ok((target, command)) =
-                commands.recv_timeout(session.renewal.saturating_duration_since(Instant::now()))
-            else {
-                continue;
+            let (target, command) = if let Some(sync) = defaults_sync.as_mut() {
+                match commands.try_recv() {
+                    Ok(message) => message,
+                    Err(mpsc::TryRecvError::Empty) => {
+                        if !sync.step(&session.client) {
+                            defaults_sync = None;
+                        }
+                        continue;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => break,
+                }
+            } else {
+                match commands
+                    .recv_timeout(session.renewal.saturating_duration_since(Instant::now()))
+                {
+                    Ok(message) => message,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
             };
             if connection.is_closed() {
                 break;
             }
             let command = match command {
+                Command::Changed => continue,
+                Command::Defaults(next) if managed => {
+                    if defaults != next {
+                        let config = (defaults.config != next.config
+                            || defaults_sync
+                                .as_ref()
+                                .is_some_and(|sync| sync.config.is_some()))
+                        .then_some(next.config);
+                        let palette = (defaults.palette != next.palette
+                            || defaults_sync
+                                .as_ref()
+                                .is_some_and(|sync| sync.palette.is_some()))
+                        .then_some(next.palette);
+                        defaults = next;
+                        defaults_sync = Some(workspace::DefaultsSync::new(config, palette));
+                    }
+                    continue;
+                }
+                Command::Viewports { visible, focused } if managed => {
+                    if let Err(error) = set_viewports(&session, &state, updates, visible, focused) {
+                        updates.publish(Update::Notice(format!("{error:#}")));
+                    }
+                    continue;
+                }
+                Command::WorkspaceEdit { revision, edit } if managed => {
+                    let expected = edits.expected(revision);
+                    let reply = request(
+                        &session.client,
+                        Request::WorkspaceEdit {
+                            instance: session.instance.clone(),
+                            revision: expected,
+                            edit: Box::new(edit),
+                            config: Some(defaults.config),
+                            palette: Some(defaults.palette),
+                        },
+                    );
+                    match reply {
+                        Ok(Reply::WorkspaceEdited {
+                            revision: applied, ..
+                        }) => {
+                            edits.applied(revision, expected, applied);
+                        }
+                        Ok(_) => bail!("unexpected Daemon workspace edit response"),
+                        Err(error) => {
+                            edits = workspace::Edits::default();
+                            updates.publish(Update::Notice(format!("{error:#}")));
+                        }
+                    }
+                    state.lock().unwrap().refresh_workspace = true;
+                    continue;
+                }
                 Command::NotificationReply { terminal, response } => {
                     let result = request(
                         &session.client,
@@ -463,111 +601,100 @@ fn run(
                     }
                     continue;
                 }
+                Command::New if managed => {
+                    if let Err(error) = create_terminal(&session.client, &defaults) {
+                        updates.publish(Update::Notice(format!("{error:#}")));
+                    }
+                    state.lock().unwrap().refresh_workspace = true;
+                    continue;
+                }
+                Command::New | Command::Select(_) if !managed => {
+                    let selected = match command {
+                        Command::Select(terminal) => inspect(&session.client, terminal),
+                        _ => create_terminal(&session.client, &defaults),
+                    };
+                    match selected {
+                        Ok(selected) => {
+                            select_legacy(&session, selected, &state, updates)?;
+                            updates.publish(Update::Tabs(list_terminals(&session.client)?));
+                        }
+                        Err(error) => updates.publish(Update::Notice(format!("{error:#}"))),
+                    }
+                    continue;
+                }
                 command => command,
             };
-            if matches!(command, Command::Changed) {
-                continue;
+            let Some(id) = target else { continue };
+            // GPUI delivers focus observers after mouse-down dispatch.
+            if managed && matches!(&command, Command::MousePress(_)) {
+                let visible = state.lock().unwrap().visible_for_focus_change(&id);
+                if let Some(visible) = visible
+                    && let Err(error) =
+                        set_viewports(&session, &state, updates, visible, Some(id.clone()))
+                {
+                    updates.publish(Update::Notice(format!("{error:#}")));
+                    continue;
+                }
             }
-            if matches!(command, Command::Select(_) | Command::New) {
-                let selected = match command {
-                    Command::Select(id) => {
-                        request(&session.client, Request::Inspect { terminal: id }).and_then(
-                            |reply| match reply {
-                                Reply::Terminal { status } => Ok(status),
-                                _ => bail!("unexpected Terminal inspect response"),
-                            },
-                        )
-                    }
-                    _ => create_terminal(&session.client, &defaults),
-                };
-                match selected {
-                    Ok(selected) => {
-                        if terminal.terminal == selected.terminal {
-                            continue;
-                        }
-                        let _ = request(
-                            &session.client,
-                            Request::Search {
-                                terminal: terminal.terminal.clone(),
-                                lease: session.token.clone(),
-                                query: String::new(),
-                                backwards: false,
-                            },
-                        );
-                        session.focus_graphics(&selected.terminal)?;
-                        terminal = selected;
-                        {
-                            let mut current = selection.lock().unwrap();
-                            current.0 = current
-                                .0
-                                .checked_add(1)
-                                .context("view generation exhausted")?;
-                            current.1.clone_from(&terminal.terminal);
-                            updates.publish(Update::Active(terminal.terminal.clone()));
-                        }
-                        updates.publish(Update::Title(
-                            terminal.terminal.clone(),
-                            terminal.title.clone(),
-                        ));
-                        updates.publish(Update::Tabs(list_terminals(&session.client)?));
-                    }
-                    Err(error) => updates.publish(Update::Notice(format!("{error:#}"))),
+            let accepted = state.lock().unwrap().accepts(&id, &command, managed);
+            if !accepted {
+                if !managed {
+                    updates.publish(Update::Notice(
+                        "Terminal changed before this operation was sent".into(),
+                    ));
                 }
                 continue;
             }
-            // The presentation and control paths run independently. Input never
-            // follows a selection change which the GUI hasn't displayed yet.
-            if target.as_deref() != Some(&terminal.terminal) {
-                updates.publish(Update::Notice(
-                    "Terminal changed before this operation was sent".into(),
-                ));
-                continue;
-            }
-            let id = &terminal.terminal;
             let call = match command {
                 Command::Select(_)
                 | Command::New
+                | Command::Viewports { .. }
+                | Command::WorkspaceEdit { .. }
+                | Command::Defaults(_)
                 | Command::NotificationReply { .. }
                 | Command::Changed => continue,
                 Command::Search { query, backwards } => Request::Search {
-                    terminal: id.clone(),
+                    terminal: id,
                     lease: session.token.clone(),
                     query,
                     backwards,
                 },
-                Command::Close => Request::Close {
-                    terminal: id.clone(),
-                },
+                Command::Close => Request::Close { terminal: id },
                 Command::DesktopReply { ticket, bytes } => {
                     if session.desktop {
-                        let _ = desktop.try_send((id.clone(), ticket, desktop::Job::Reply(bytes)));
+                        let _ = desktop.try_send((id, ticket, desktop::Job::Reply(bytes)));
                     }
                     continue;
                 }
                 Command::DesktopCommit(ticket) => {
                     if session.desktop {
-                        let _ = desktop.try_send((id.clone(), ticket, desktop::Job::Commit));
+                        let _ = desktop.try_send((id, ticket, desktop::Job::Commit));
                     }
                     continue;
                 }
                 Command::Paste { text, bracketed } => Request::Paste {
-                    terminal: id.clone(),
+                    terminal: id,
                     lease: session.token.clone(),
                     text,
                     bracketed,
                 },
-                Command::Input(bytes) => Request::Input {
-                    terminal: id.clone(),
+                Command::Input(bytes) | Command::MousePress(bytes) => Request::Input {
+                    terminal: id,
                     bytes,
                     gui: Some(session.token.clone()),
                 },
+                Command::FocusReport(focused) => Request::Input {
+                    terminal: id,
+                    bytes: if focused { b"\x1b[I" } else { b"\x1b[O" }.to_vec(),
+                    gui: Some(session.token.clone()),
+                },
                 Command::Resize(size) => Request::Resize {
-                    terminal: id.clone(),
+                    terminal: id,
                     size,
                     gui: Some(session.token.clone()),
                 },
                 Command::Scroll(lines) => Request::Scroll {
-                    terminal: id.clone(),
+                    terminal: id,
                     lines,
                     gui: Some(session.token.clone()),
                 },
@@ -599,233 +726,104 @@ fn run(
     result
 }
 
-fn publish_surface(
-    surface: &mut RemoteSurface,
-    client: &Client,
-    terminal: &str,
-    active: impl Fn() -> bool,
+fn select_legacy(
+    session: &Session,
+    terminal: TerminalStatus,
+    state: &viewport::Shared,
     updates: &mut Publisher,
-    images: &images::Loader,
 ) -> anyhow::Result<()> {
-    if surface.refresh_while(client, terminal, active)? {
-        let header = surface
-            .header()
-            .context("surface revision has no header")?
-            .clone();
-        let cells = surface
-            .cells()
-            .context("surface revision has no cells")?
-            .to_vec();
-        updates.publish(Update::Surface {
-            terminal: terminal.into(),
-            header: header.clone(),
-            cells,
-        });
-        images.load(
-            terminal,
-            header.revision,
-            header.images.iter().map(|placement| placement.image),
-            updates.clone(),
+    let prior = state.lock().unwrap().focused.clone();
+    if prior.as_ref() == Some(&terminal.terminal) {
+        return Ok(());
+    }
+    if let Some(prior) = prior {
+        let _ = request(
+            &session.client,
+            Request::Search {
+                terminal: prior,
+                lease: session.token.clone(),
+                query: String::new(),
+                backwards: false,
+            },
         );
     }
+    let id = terminal.terminal;
+    session.focus_graphics(Some(&id))?;
+    let mut state = state.lock().unwrap();
+    state.set(vec![id.clone()], Some(id.clone()))?;
+    updates.discard_hidden(&state);
+    updates.publish(Update::Active(id.clone()));
+    updates.publish(Update::Title(id, terminal.title));
     Ok(())
 }
 
-fn watch(
-    client: Arc<Client>,
-    selection: Selection,
-    connection: Connection,
-    mut updates: Publisher,
-    desktop: Option<String>,
-) -> std::io::Result<thread::JoinHandle<()>> {
-    thread::Builder::new()
-        .name("loomterm-remote-events".into())
-        .spawn(move || {
-            let result = (|| {
-                let (images, image_worker) = images::Loader::start(client.clone())?;
-                let result = (|| {
-                    while !connection.is_closed() {
-                        let (generation, terminal) = selection.lock().unwrap().clone();
-                        let active =
-                            || !connection.is_closed() && selection.lock().unwrap().0 == generation;
-                        let mut visible = updates.clone();
-                        visible.selection = Some((selection.clone(), generation));
-                        images.activate(&terminal, visible.clone());
-                        let result = present(
-                            &client,
-                            &terminal,
-                            active,
-                            &mut visible,
-                            &images,
-                            desktop.as_deref(),
-                        );
-                        if active() {
-                            result?;
-                        }
-                    }
-                    Ok::<_, anyhow::Error>(())
-                })();
-                drop(images);
-                let _ = image_worker.join();
-                result
-            })();
-            if let Err(error) = result
-                && !connection.is_closed()
-            {
-                updates.publish(Update::Notice(format!("{error:#}")));
-                connection.close();
-            }
-        })
-}
-
-// Event cursors allow this worker to resume after a paged refresh. Control and
-// lease renewal keep using independent short connections while pages arrive.
-fn present(
-    client: &Client,
-    terminal: &str,
-    active: impl Fn() -> bool,
-    updates: &mut Publisher,
-    images: &images::Loader,
-    desktop: Option<&str>,
+fn set_viewports(
+    session: &Session,
+    state: &viewport::Shared,
+    updates: &Publisher,
+    visible: Vec<String>,
+    focused: Option<String>,
 ) -> anyhow::Result<()> {
-    let instance = terminal.split_once(':').context("invalid Terminal ID")?.0;
-    let mut surface = RemoteSurface::default();
-    let mut after = 0;
-    let mut dirty = true;
-    let mut retry = None;
-    let mut delay = Duration::from_millis(100);
-    let mut completed = false;
-    let mut inspect_at = None;
-    let mut finished = None;
-    let mut desktop_pending = true;
-    while active() {
-        if let Some(lease) = desktop.filter(|_| desktop_pending) {
-            desktop_pending = desktop::receive(client, lease, terminal, updates)?;
-        }
-        if !completed
-            && ((dirty && retry.is_none_or(|t| t <= Instant::now())) || finished.is_some())
-        {
-            dirty = false;
-            let result = publish_surface(&mut surface, client, terminal, &active, updates, images);
-            if !active() {
-                break;
-            }
-            if let Some(state) = finished.take() {
-                updates.publish(Update::Finished {
-                    terminal: terminal.into(),
-                    state,
-                    capture_error: result.err().map(|error| format!("{error:#}")),
-                });
-                completed = true;
-                retry = None;
-            } else if let Err(error) = result
-                && active()
-            {
-                updates.publish(Update::Notice(format!("{error:#}")));
-                dirty = true;
-                retry = Some(Instant::now() + delay);
-                delay = (delay * 2).min(Duration::from_secs(2));
-            } else {
-                retry = None;
-                delay = Duration::from_millis(100);
-            }
-        }
-        if inspect_at.is_some_and(|due| due <= Instant::now()) {
-            inspect_at = None;
-            if let Reply::Terminal { status } = request(
-                client,
-                Request::Inspect {
-                    terminal: terminal.to_owned(),
-                },
-            )? {
-                updates.publish(Update::Title(terminal.into(), status.title));
-                if !matches!(
-                    status.state,
-                    TerminalState::Running | TerminalState::Stopping
-                ) {
-                    finished = Some(status.state);
-                    continue;
-                }
-            }
-        }
-        let wait_ms = inspect_at
-            .into_iter()
-            .chain(retry)
-            .min()
-            .map_or(750, |due: Instant| {
-                due.saturating_duration_since(Instant::now())
-                    .as_millis()
-                    .clamp(1, 750) as u32
-            });
-        let wait_ms = if desktop.is_some() && desktop_pending {
-            wait_ms.min(25)
-        } else {
-            wait_ms
-        };
-        let reply = client.request(Request::Events { after, wait_ms })?;
-        ensure!(reply.instance.id == instance, "Loomterm Daemon restarted");
-        let (events, next, resync) = match reply.reply {
-            Reply::Events {
-                events,
-                next,
-                resync,
-            } => (events, next, resync),
-            Reply::Error { code: -32001, .. } => {
-                thread::sleep(Duration::from_millis(100));
-                continue;
-            }
-            Reply::Error { message, .. } => bail!("{message}"),
-            _ => bail!("unexpected Daemon Events response"),
-        };
-        after = next;
-        desktop_pending |= resync
-            || events
-                .iter()
-                .any(|event| matches!(event.kind, EventKind::Desktop));
-        dirty |= resync;
-        let mut metadata = resync;
-        if resync
-            || events
-                .iter()
-                .any(|event| matches!(event.kind, EventKind::Created | EventKind::Exited))
-        {
-            updates.publish(Update::Tabs(list_terminals(client)?));
-        }
-        for event in events
-            .into_iter()
-            .filter(|e| e.terminal.as_deref() == Some(terminal))
-        {
-            match event.kind {
-                EventKind::Exited => {
-                    finished = Some(event.state.unwrap_or(TerminalState::Exited { code: None }))
-                }
-                EventKind::Surface => dirty = true,
-                EventKind::Metadata => metadata = true,
-                _ => (),
-            }
-        }
-        if metadata && !completed {
-            inspect_at.get_or_insert_with(|| Instant::now() + Duration::from_millis(250));
-        }
+    let visible = viewport::validate(visible, focused.as_deref(), &session.instance)?;
+    let (prior_visibility, prior_focus) = {
+        let state = state.lock().unwrap();
+        (state.changed_visibility(&visible), state.focused.clone())
+    };
+    if prior_visibility.is_some() {
+        session.show_graphics(visible.clone())?;
     }
+    if prior_focus != focused
+        && let Err(error) = session.focus_graphics(focused.as_deref())
+    {
+        if let Some(prior) = prior_visibility {
+            session.show_graphics(prior).with_context(|| {
+                format!("Restore visible terminals after updating focus failed: {error:#}")
+            })?;
+        }
+        return Err(error);
+    }
+    let mut state = state.lock().unwrap();
+    state.set(visible, focused)?;
+    updates.discard_hidden(&state);
     Ok(())
+}
+
+fn inspect(client: &Client, terminal: String) -> anyhow::Result<TerminalStatus> {
+    terminal_status(client, Request::Inspect { terminal })
+}
+
+fn terminal_status(client: &Client, query: Request) -> anyhow::Result<TerminalStatus> {
+    match request(client, query)? {
+        Reply::Terminal { status } => Ok(status),
+        _ => bail!("unexpected Terminal inspect response"),
+    }
 }
 
 fn list_terminals(client: &Client) -> anyhow::Result<Vec<TerminalStatus>> {
     let mut after = 0;
     let mut list = Vec::new();
     loop {
-        let Reply::Terminals { terminals, next } =
-            request(client, Request::List { after, limit: 8 })?
-        else {
-            bail!("unexpected Daemon Terminal list response");
-        };
+        let (terminals, next) = list_terminal_page(client, after)?;
         list.extend(terminals);
         let Some(next) = next else { break };
-        ensure!(next > after, "Daemon Terminal page did not advance");
         after = next;
     }
     Ok(list)
+}
+
+fn list_terminal_page(
+    client: &Client,
+    after: u64,
+) -> anyhow::Result<(Vec<TerminalStatus>, Option<u64>)> {
+    let Reply::Terminals { terminals, next } = request(client, Request::List { after, limit: 8 })?
+    else {
+        bail!("unexpected Daemon Terminal list response");
+    };
+    ensure!(
+        next.is_none_or(|next| next > after),
+        "Daemon Terminal page did not advance"
+    );
+    Ok((terminals, next))
 }
 
 fn create_terminal(client: &Client, defaults: &LaunchDefaults) -> anyhow::Result<TerminalStatus> {

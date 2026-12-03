@@ -2,12 +2,12 @@
 
 use std::time::Duration;
 
-use gpui::{App, Axis, Context, EntityId, Global, Subscription, Task, Window};
+use gpui::{App, Context, EntityId, Global, Subscription, Task, Window};
 
 use super::{Workspace, groups::Group};
 use crate::{
     sessions::{
-        Layout, Program,
+        Axis, Layout, Program,
         saved::{self, Saved, SavedGroup, SavedLayout, SavedSession},
     },
     settings::{SettingsStore, save},

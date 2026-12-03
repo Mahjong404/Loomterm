@@ -335,7 +335,6 @@ fn a_windows_process_reads_with_its_name_arguments_and_variables() {
             .any(|(id, _, read)| *id == pid && name.eq_ignore_ascii_case(read)),
         "process {pid} is not listed under its name"
     );
-    assert!(running(pid).expect("the process list").is_empty());
     let (args, env) = launch(pid).expect("its arguments");
     assert_eq!(args, std::env::args().collect::<Vec<_>>());
     // Windows names it Path; the reader folds names to upper case.

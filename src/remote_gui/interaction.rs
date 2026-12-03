@@ -104,11 +104,17 @@ impl RemoteTerminal {
 
     pub(super) fn refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = self.focus.is_focused(window) && window.is_window_active();
-        if self.focused != focused && self.modes.contains(TermMode::FOCUS_IN_OUT) {
-            self.send(
-                Command::Input(if focused { b"\x1b[I" } else { b"\x1b[O" }.to_vec()),
-                cx,
+        if focused && !self.focused && !self.standalone && self.visible {
+            let _ = self.connection.send(
+                None,
+                Command::Viewports {
+                    visible: self.viewport_group.to_vec(),
+                    focused: self.active.clone(),
+                },
             );
+        }
+        if self.focused != focused && self.modes.contains(TermMode::FOCUS_IN_OUT) {
+            self.send(Command::FocusReport(focused), cx);
         }
         self.focused = focused;
         if !focused {
@@ -163,7 +169,15 @@ impl RemoteTerminal {
             },
             MouseMode { tracking, format },
         ) {
-            self.send(Command::Input(bytes), cx);
+            let command = if !self.standalone
+                && gesture == Gesture::Press
+                && matches!(button, Some(Button::Left | Button::Middle | Button::Right))
+            {
+                Command::MousePress(bytes)
+            } else {
+                Command::Input(bytes)
+            };
+            self.send(command, cx);
             return true;
         }
         false
@@ -409,7 +423,7 @@ impl RemoteTerminal {
                         }
                     }
                 }
-                "t" => {
+                "t" if self.standalone => {
                     self.send(Command::New, cx);
                 }
                 _ => return false,
@@ -481,7 +495,9 @@ impl RemoteTerminal {
                 button("remote-search", IconName::Search, "et.keys.find")
                     .on_click(cx.listener(|view, _, window, cx| view.open_find(window, cx))),
             );
-        bar = bar.child(tabs);
+        if self.standalone {
+            bar = bar.child(tabs);
+        }
         if let Some((query, _)) = self.query.as_ref() {
             bar = bar.child(
                 div()

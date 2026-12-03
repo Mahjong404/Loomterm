@@ -9,7 +9,7 @@ use anyhow::{Context, ensure};
 use loomterm_runtime::term::{ConfigUpdate, Launch, RuntimeConfig, TerminalPalette, shell};
 
 use super::{Registry, Terminal};
-use crate::protocol::{Config, Cursor, GridSize, Palette, TerminalStatus};
+use crate::protocol::{Config, Cursor, GridSize, MAX_FRAME, Palette, TerminalStatus};
 
 const MAX_COLUMNS: u16 = 512;
 const MAX_ROWS: u16 = 256;
@@ -99,12 +99,29 @@ impl Registry {
     }
 
     pub(crate) fn list(&self, after: u64, limit: usize) -> Vec<TerminalStatus> {
-        // Four entries fit even when every title and path byte requires JSON escaping.
-        self.terminals
+        let mut page = Vec::new();
+        let mut remaining = MAX_FRAME - 512;
+        for (&id, terminal) in self
+            .terminals
             .range((Bound::Excluded(after), Bound::Unbounded))
             .take(limit.min(4))
-            .map(|(&id, terminal)| self.status(id, &terminal.pty, terminal.state(), false))
-            .collect()
+        {
+            let status = self.status(id, &terminal.pty, terminal.state(), false);
+            let text = status.title.len()
+                + status.cwd.len()
+                + status
+                    .remote
+                    .as_ref()
+                    .map_or(0, |remote| remote.host.len() + remote.local_cwd.len());
+            // A JSON escape can use six bytes. The fixed fields fit in the remaining allowance.
+            let cost = text * 6 + 512;
+            if cost > remaining {
+                break;
+            }
+            remaining -= cost;
+            page.push(status);
+        }
+        page
     }
 
     pub(crate) fn read(&self, id: &str, offset: usize, lines: usize) -> anyhow::Result<String> {

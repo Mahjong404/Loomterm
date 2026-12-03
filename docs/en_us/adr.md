@@ -68,11 +68,13 @@ Preserve optional grouping and split layout while separating work identity from 
 
 ### Deliver control events through a bounded journal
 
+Workspace Terminal metadata progresses independently of visible Surface updates. Hidden Tabs can receive status changes without fetching their viewports. Directory projection distinguishes the local path from the SSH source so that local Files and Git operations use the explicit local directory.
+
 Short-lived connections share one request protocol. Events use long polling with a separate capacity limit and a bounded journal. The PTY Worker emits coalesced state-change wakeups. An expired cursor explicitly requires recovery from current state. This bounds the cost of paused subscriptions and recovery while reserving connection capacity for regular control requests.
 
 ### Commit viewport pages at a single revision
 
-The Daemon retains one viewport capture for each of up to four recently viewed Terminals. Pages identify the instance, Terminal and revision. Row deltas also identify the base revision. The Client replaces its render cache after validating all pages and fetches a fresh snapshot on expiry. A time-limited lease admits one active GUI. Releasing the lease leaves Terminals in the Registry.
+The Daemon retains one capture per visible Terminal and up to four recent hidden captures under a shared memory budget. Visibility and keyboard focus are tracked separately under one GUI lease. Pages identify the instance, Terminal, and revision. Row deltas also identify the base revision. The Client validates pages before replacing a render cache and fetches a fresh snapshot on expiry. One watcher rotates visible views and interleaves layout pages with Terminal updates. A separate worker fetches pixels. Releasing the lease leaves Terminals in the Registry.
 
 Windows can reclaim a GUI lease on the next attach after the peer's process handle signals exit. This avoids waiting for expiry after a crash and permits a single handle per owner. The Daemon obtains the identity from the pipe, then retains the handle across requests. It relies on expiry if it cannot obtain a handle.
 

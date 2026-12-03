@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub const MAX_FRAME: usize = 64 * 1024;
-pub const VERSION: u32 = 1;
+pub const WORKSPACE_CHANGED: i32 = -32013;
+pub const VERSION: u32 = 2;
 pub const SURFACE_EXPIRED: i32 = -32010;
 pub const DESKTOP_BUSY: i32 = -32011;
 pub const NOTIFICATION_LIMIT: usize = 32;
@@ -23,6 +24,7 @@ pub const CAPABILITIES: &[&str] = &[
     "gui.v1",
     "graphics.v1",
     "desktop.v1",
+    "workspace.v1",
 ];
 const METHODS: &[&str] = &[
     "hello",
@@ -31,6 +33,7 @@ const METHODS: &[&str] = &[
     "create",
     "list",
     "inspect",
+    "terminal_metadata",
     "close",
     "input",
     "paste",
@@ -50,6 +53,9 @@ const METHODS: &[&str] = &[
     "search",
     "gui_attach",
     "gui_detach",
+    "workspace",
+    "workspace_edit",
+    "visible_surfaces",
 ];
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -66,6 +72,9 @@ pub enum Request {
         limit: usize,
     },
     Inspect {
+        terminal: String,
+    },
+    TerminalMetadata {
         terminal: String,
     },
     Close {
@@ -124,7 +133,7 @@ pub enum Request {
     },
     GraphicsFocus {
         lease: String,
-        terminal: String,
+        terminal: Option<String>,
     },
     DesktopEvent {
         lease: String,
@@ -155,6 +164,8 @@ pub enum Request {
     },
     GuiAttach {
         token: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        version: Option<u32>,
     },
     Search {
         lease: String,
@@ -165,6 +176,31 @@ pub enum Request {
     GuiDetach {
         token: String,
     },
+    Workspace {
+        offset: usize,
+        revision: Option<u64>,
+        instance: Option<String>,
+    },
+    WorkspaceEdit {
+        revision: u64,
+        instance: String,
+        edit: Box<crate::workspace::Edit>,
+        config: Option<Config>,
+        palette: Option<Palette>,
+    },
+    VisibleSurfaces {
+        lease: String,
+        terminals: Vec<String>,
+    },
+}
+
+impl Request {
+    pub fn gui_attach(token: Option<String>) -> Self {
+        Self::GuiAttach {
+            token,
+            version: Some(VERSION),
+        }
+    }
 }
 
 fn page_size() -> usize {
@@ -206,7 +242,7 @@ impl Default for GridSize {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub scrollback: usize,
@@ -214,7 +250,7 @@ pub struct Config {
     pub blink: bool,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Cursor {
     Block,
@@ -223,7 +259,7 @@ pub enum Cursor {
     Beam,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Palette {
     pub ansi: [[u8; 3]; 16],
@@ -235,6 +271,7 @@ pub struct Palette {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
+    Workspace,
     Desktop,
     Created,
     Exited,
@@ -282,7 +319,10 @@ pub struct TerminalStatus {
     pub pid: u32,
     pub state: TerminalState,
     pub title: String,
+    /// Reported directory for display. When remote is present, this path is on that host.
     pub cwd: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RemoteFolder>,
     pub shell: ShellPhase,
     pub command_status: Option<i32>,
     pub agent: Option<AgentPhase>,
@@ -290,7 +330,21 @@ pub struct TerminalStatus {
     pub screen: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+impl TerminalStatus {
+    pub fn local_cwd(&self) -> &str {
+        self.remote
+            .as_ref()
+            .map_or(self.cwd.as_str(), |remote| remote.local_cwd.as_str())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteFolder {
+    pub host: String,
+    pub local_cwd: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShellPhase {
     Busy,
@@ -298,7 +352,7 @@ pub enum ShellPhase {
     Reading,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentPhase {
     Idle,
@@ -358,6 +412,13 @@ pub enum Reply {
     },
     GuiBusy {
         retry_ms: u32,
+    },
+    Workspace {
+        page: Box<crate::workspace::WorkspacePage>,
+    },
+    WorkspaceEdited {
+        revision: u64,
+        pane: Option<crate::workspace::PaneId>,
     },
     Ok,
     Error {

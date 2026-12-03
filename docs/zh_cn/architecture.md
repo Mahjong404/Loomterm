@@ -109,7 +109,9 @@ flowchart LR
   V --> F[Surface / presentation cache]
 ```
 
-Tab、Group、Pane 和 Terminal 使用独立于 GPUI EntityId 和 OS PID 的业务标识；Daemon 在一个运行周期内维护唯一性及引用一致性。Client 的 GPUI EntityId 仅用于本地呈现。具体 ID 编码、分配和持久化规则待设计。第一阶段不需要多客户端共享同一 Terminal 的复杂模型，也不要求独立于 Pane 的任意后台 Terminal 池产品能力；Pane 与 Terminal 解耦不代表所有 Pane 关闭都必须保留 Terminal。
+Daemon 持久化 Tab、Group 和 Pane 的递增业务 ID，按运行实例分配 Terminal ID。Workspace 编辑和分页续读需要匹配当前实例与布局修订号。GPUI EntityId 仅用于 Client 呈现。
+
+Daemon 管理布局文件的版本、校验和原子替换。Client 保存自己的界面设置。已有 `sessions.json` 可导入为待打开布局，保留启动程序、参数与本机工作目录。Daemon 另行合并 Shell 报告的本机目录变化。重启后，用户可明确打开对应 Pane，获得新 Terminal 身份。损坏的布局文件保留原样，Workspace 请求返回读取错误，基本 Terminal 控制仍可使用。
 
 ## 5. Client 与 Daemon 的职责及所有权
 
@@ -195,6 +197,8 @@ Windows 使用限制到当前用户 SID 的本地命名管道，首管道实例�
 - **任务恢复**作为后续专项，使用 Agent 原生 Resume、可恢复 Session、任务上下文和工作进度，并结合 Terminal History 恢复。恢复内容和历史并不恢复原 OS 进程。可能有副作用的任务由用户或明确授权的恢复流程启动。
 
 ## 8. Client、窗口和输入控制
+
+Daemon Workspace 与上游对照入口共用应用及窗口初始化。Client 管理主题、窗口、Settings 和侧栏呈现。Daemon 提供当前 Pane 的目录与聚合状态，并独立发布布局和 Terminal 元数据。修改共享布局沿用原 Terminal。
 
 一个 Daemon 仅有一个活动 GUI Client，允许单主窗口与 Settings、Reader、Diff 等辅助窗口；辅助窗口不得构成第二个控制客户端。重复启动应有明确的单实例处理，建议激活已有主窗口。暂不开发多活动 GUI、跨客户端尺寸仲裁和协同状态。
 

@@ -1,6 +1,6 @@
-use gpui::{Axis, EntityId};
+use gpui::EntityId;
 
-use super::{Layout, Toward};
+use super::{Axis, Layout, Toward};
 
 fn id(n: u64) -> EntityId {
     EntityId::from(1 << 32 | n)

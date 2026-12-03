@@ -32,6 +32,7 @@ fn retain_frames(
     cache: &mut BTreeMap<u64, CachedFrame>,
     visible: &BTreeMap<u64, ImageRef>,
     stamp: u64,
+    budget: usize,
 ) {
     let animations: BTreeSet<_> = visible
         .values()
@@ -58,7 +59,7 @@ fn retain_frames(
             false
         }
     });
-    let mut bytes = RETAINED_BYTES;
+    let mut bytes = budget;
     hidden.sort_unstable_by(|left, right| right.cmp(left));
     for (index, (_, version, length)) in hidden.into_iter().enumerate() {
         match bytes.checked_sub(length) {
@@ -76,18 +77,23 @@ pub(super) struct Loader {
     wake: SyncSender<()>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct View {
     terminal: String,
+    generation: u64,
     revision: u64,
     images: BTreeMap<u64, ImageRef>,
-    updates: Option<Publisher>,
+    updates: Publisher,
 }
 
+type State = BTreeMap<String, View>;
+
 #[derive(Default)]
-struct State {
-    view: View,
+struct Cache {
     generation: u64,
+    pixels: BTreeMap<u64, CachedFrame>,
+    failures: BTreeMap<u64, u8>,
+    published: Option<(u64, Vec<u64>)>,
 }
 
 impl Loader {
@@ -100,112 +106,45 @@ impl Loader {
         let join = thread::Builder::new()
             .name("loomterm-remote-images".into())
             .spawn(move || {
-                let mut pixels = BTreeMap::new();
-                let mut previous_terminal = String::new();
-                let mut previous_generation = None;
-                let mut failures = BTreeMap::<u64, u8>::new();
-                let mut retry = false;
+                let mut caches = BTreeMap::<String, Cache>::new();
+                let mut follow_up = None;
                 let mut stamp = 0;
-                let mut last_published = None;
                 loop {
-                    if retry {
-                        if pending
-                            .recv_timeout(Duration::from_millis(150))
-                            .is_err_and(|error| error == mpsc::RecvTimeoutError::Disconnected)
-                        {
-                            break;
-                        }
-                    } else if pending.recv().is_err() {
-                        break;
-                    }
-                    if worker_closed.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let (view, generation) = {
-                        let state = worker_state.lock().unwrap();
-                        (state.view.clone(), state.generation)
+                    let notified = match follow_up {
+                        Some(delay) => !matches!(
+                            pending.recv_timeout(delay),
+                            Err(mpsc::RecvTimeoutError::Disconnected)
+                        ),
+                        None => pending.recv().is_ok(),
                     };
-                    if previous_terminal != view.terminal {
-                        pixels.clear();
-                        previous_terminal.clone_from(&view.terminal);
+                    if !notified || worker_closed.load(Ordering::Acquire) {
+                        break;
                     }
-                    if previous_generation != Some(generation) {
-                        failures.clear();
-                        last_published = None;
-                        previous_generation = Some(generation);
-                    }
+                    let views = worker_state.lock().unwrap().clone();
+                    caches.retain(|id, cache| {
+                        views
+                            .get(id)
+                            .is_some_and(|view| cache.generation == view.generation)
+                    });
                     stamp += 1;
-                    retain_frames(&mut pixels, &view.images, stamp);
-                    failures.retain(|version, _| view.images.contains_key(version));
-                    retry = false;
-                    let Some(mut updates) = view.updates.clone() else {
-                        continue;
-                    };
-                    let mut publish = |pixels: &BTreeMap<u64, CachedFrame>| {
-                        let state = worker_state.lock().unwrap();
-                        if state.generation != generation {
-                            return;
-                        }
-                        let versions: Vec<_> = state
-                            .view
-                            .images
-                            .keys()
-                            .copied()
-                            .filter(|version| pixels.contains_key(version))
-                            .collect();
-                        let revision = state.view.revision;
-                        if last_published.as_ref().is_some_and(|(prior, visible)| {
-                            *prior == (generation, revision) && *visible == versions
-                        }) {
-                            return;
-                        }
-                        let pictures = versions
-                            .iter()
-                            .map(|&version| (version, Arc::clone(&pixels[&version].texture)))
-                            .collect();
-                        last_published = Some(((generation, revision), versions));
-                        updates.publish(Update::Images {
-                            terminal: view.terminal.clone(),
-                            pictures,
+                    follow_up = None;
+                    for (terminal, view) in &views {
+                        let cache = caches.entry(terminal.clone()).or_insert_with(|| Cache {
+                            generation: view.generation,
+                            ..Cache::default()
                         });
-                    };
-                    publish(&pixels);
-                    for (&version, &image) in &view.images {
-                        let current = || {
-                            let state = worker_state.lock().unwrap();
-                            !worker_closed.load(Ordering::Acquire)
-                                && state.generation == generation
-                                && state.view.images.contains_key(&version)
+                        let next = cache.refresh(
+                            &client,
+                            view,
+                            &worker_state,
+                            &worker_closed,
+                            stamp,
+                            views.len(),
+                        );
+                        follow_up = match (follow_up, next) {
+                            (Some(first), Some(second)) => Some(first.min(second)),
+                            (one, other) => one.or(other),
                         };
-                        if !current() || failures.get(&version).is_some_and(|&n| n >= 3) {
-                            continue;
-                        }
-                        if let std::collections::btree_map::Entry::Vacant(entry) =
-                            pixels.entry(version)
-                        {
-                            let deadline = Instant::now() + Duration::from_secs(8);
-                            match fetch(&client, &view, image, deadline, current) {
-                                Ok(bytes) if current() => {
-                                    entry.insert(CachedFrame {
-                                        texture: Arc::new(crate::term::graphics::render_image(
-                                            image.width,
-                                            image.height,
-                                            bytes,
-                                        )),
-                                        image,
-                                        used: stamp,
-                                    });
-                                    failures.remove(&version);
-                                    publish(&pixels);
-                                }
-                                Err(_) if current() => {
-                                    let failed = failures.entry(version).or_default();
-                                    *failed += 1;
-                                    retry |= *failed < 3;
-                                }
-                                _ => {}
-                            }
-                        }
                     }
                 }
             })?;
@@ -219,40 +158,134 @@ impl Loader {
         ))
     }
 
-    pub(super) fn activate(&self, terminal: &str, updates: Publisher) {
+    pub(super) fn retain(&self, visible: &BTreeMap<String, u64>) {
         let mut state = self.state.lock().unwrap();
-        state.generation += 1;
-        state.view = View {
-            terminal: terminal.into(),
-            updates: Some(updates),
-            ..View::default()
-        };
-        let _ = self.wake.try_send(());
+        let before = state.len();
+        state.retain(|id, view| visible.get(id) == Some(&view.generation));
+        if state.len() != before {
+            let _ = self.wake.try_send(());
+        }
     }
 
     pub(super) fn load(
         &self,
         terminal: &str,
+        generation: u64,
         revision: u64,
         images: impl Iterator<Item = ImageRef>,
         updates: Publisher,
     ) {
         let images: BTreeMap<_, _> = images.map(|image| (image.version, image)).collect();
         let mut state = self.state.lock().unwrap();
-        if state.view.terminal != terminal {
-            state.generation += 1;
-        } else if state.view.images == images
-            && (state.view.revision == revision || images.is_empty())
+        if state.get(terminal).is_some_and(|view| {
+            view.generation == generation
+                && view.images == images
+                && (view.revision == revision || images.is_empty())
+        }) {
+            return;
+        }
+        state.insert(
+            terminal.into(),
+            View {
+                terminal: terminal.into(),
+                generation,
+                revision,
+                images,
+                updates,
+            },
+        );
+        let _ = self.wake.try_send(());
+    }
+}
+
+impl Cache {
+    fn refresh(
+        &mut self,
+        client: &Client,
+        view: &View,
+        state: &Mutex<State>,
+        closed: &AtomicBool,
+        stamp: u64,
+        visible_count: usize,
+    ) -> Option<Duration> {
+        retain_frames(
+            &mut self.pixels,
+            &view.images,
+            stamp,
+            RETAINED_BYTES / visible_count,
+        );
+        self.failures
+            .retain(|version, _| view.images.contains_key(version));
+        self.publish(view);
+        let (&version, &image) = view.images.iter().find(|&(&version, _)| {
+            !self.pixels.contains_key(&version)
+                && self.failures.get(&version).is_none_or(|&n| n < 3)
+        })?;
+        let current = || {
+            !closed.load(Ordering::Acquire)
+                && state
+                    .lock()
+                    .unwrap()
+                    .get(&view.terminal)
+                    .is_some_and(|next| {
+                        next.generation == view.generation && next.images.contains_key(&version)
+                    })
+                && view
+                    .updates
+                    .scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.current(&scope.lock(), false))
+        };
+        let deadline = Instant::now() + Duration::from_secs(8);
+        match fetch(client, view, image, deadline, current) {
+            Ok(bytes) if current() => {
+                self.pixels.insert(
+                    version,
+                    CachedFrame {
+                        texture: Arc::new(crate::term::graphics::render_image(
+                            image.width,
+                            image.height,
+                            bytes,
+                        )),
+                        image,
+                        used: stamp,
+                    },
+                );
+                self.failures.remove(&version);
+                self.publish(view);
+                Some(Duration::ZERO)
+            }
+            Err(_) if current() => {
+                *self.failures.entry(version).or_default() += 1;
+                Some(Duration::from_millis(150))
+            }
+            _ => None,
+        }
+    }
+
+    fn publish(&mut self, view: &View) {
+        let versions: Vec<_> = view
+            .images
+            .keys()
+            .copied()
+            .filter(|version| self.pixels.contains_key(version))
+            .collect();
+        if self
+            .published
+            .as_ref()
+            .is_some_and(|(revision, prior)| *revision == view.revision && *prior == versions)
         {
             return;
         }
-        state.view = View {
-            terminal: terminal.into(),
-            revision,
-            images,
-            updates: Some(updates),
-        };
-        let _ = self.wake.try_send(());
+        let pictures = versions
+            .iter()
+            .map(|&version| (version, Arc::clone(&self.pixels[&version].texture)))
+            .collect();
+        self.published = Some((view.revision, versions));
+        view.updates.clone().publish(Update::Images {
+            terminal: view.terminal.clone(),
+            pictures,
+        });
     }
 }
 
@@ -322,14 +355,29 @@ mod tests {
                 used: 1,
             },
         )]);
-        retain_frames(&mut cache, &BTreeMap::from([(2, frame(2))]), 2);
-        retain_frames(&mut cache, &BTreeMap::from([(1, frame(1))]), 3);
+        retain_frames(
+            &mut cache,
+            &BTreeMap::from([(2, frame(2))]),
+            2,
+            RETAINED_BYTES,
+        );
+        retain_frames(
+            &mut cache,
+            &BTreeMap::from([(1, frame(1))]),
+            3,
+            RETAINED_BYTES,
+        );
         assert!(Arc::ptr_eq(&cache[&1].texture, &texture));
         let replacement = ImageRef {
             animation: Some(8),
             ..frame(3)
         };
-        retain_frames(&mut cache, &BTreeMap::from([(3, replacement)]), 4);
+        retain_frames(
+            &mut cache,
+            &BTreeMap::from([(3, replacement)]),
+            4,
+            RETAINED_BYTES,
+        );
         assert!(cache.is_empty());
     }
 }

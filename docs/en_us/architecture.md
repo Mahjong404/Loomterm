@@ -67,7 +67,11 @@ Workspace
       Pane -> TerminalId
 ```
 
-The Daemon resolves TerminalId to the sole working Runtime, with its Term and PTY. TerminalView is a local presentation for that ID. Tab, Group, Pane, and Terminal use independent domain identities, distinct from GPUI EntityIds and process IDs. The Daemon enforces identity and references during a run. Encoding, allocation, and persistence rules remain open. Explicitly closing terminal content ordinarily ends its work, subject to existing confirmation. Shared interactive use by multiple GUI clients and an independent pool of background terminals are outside the first phase.
+The Daemon resolves TerminalId to the sole working Runtime, with its Term and PTY. TerminalView is a local presentation for that ID. The Daemon persists monotonic Tab, Group, and Pane IDs and scopes Terminal IDs to its current instance. Workspace edits and continuation pages require the current instance and layout revision. GPUI EntityIds belong to the Client presentation.
+
+The Daemon versions, validates, and atomically replaces the layout file. The Client owns its UI settings. The Daemon can import an existing `sessions.json` as inactive layout, preserving the program, arguments, and local working directory. It batches local working-directory updates reported by shells. After restart, explicit Open starts a new Terminal for the selected Pane. A damaged layout document remains intact and Workspace requests report the read error. Basic Terminal control remains available.
+
+The Daemon Workspace and upstream comparison entry share application and window initialization. The Client owns themes, windows, Settings, and sidebar rendering. The Daemon publishes layout and Terminal metadata independently, including the selected Pane's directory and aggregate status. Layout edits retain the existing Terminal.
 
 ## 5. Ownership
 

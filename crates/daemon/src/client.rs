@@ -62,7 +62,15 @@ impl Client {
                     Reply::Status {
                         phase: Phase::Ready,
                         ..
-                    } => return Ok(response),
+                    } => match self.exchange(Request::Hello, attempt(deadline)) {
+                        Ok(hello) if hello.instance.id != response.instance.id => (),
+                        Ok(hello) if matches!(hello.reply, Reply::Hello { .. }) => {
+                            return Ok(response);
+                        }
+                        Ok(_) => bail!("unexpected Daemon protocol handshake response"),
+                        Err(error) if unavailable(&error) => (),
+                        Err(error) => return Err(error).context("verify the Daemon protocol"),
+                    },
                     Reply::Status {
                         phase: Phase::Stopping,
                         ..
@@ -120,12 +128,24 @@ impl Client {
                 "unmatched JSON RPC response",
             ));
         }
+        let reply = match answer.outcome {
+            Outcome::Result(reply) => reply,
+            Outcome::Error { code, message } => Reply::Error { code, message },
+        };
+        if let Reply::Hello { version, .. } = &reply
+            && *version != protocol::VERSION
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "Daemon protocol version {version} differs from this client's version {}",
+                    protocol::VERSION
+                ),
+            ));
+        }
         Ok(Response {
             instance: answer.instance,
-            reply: match answer.outcome {
-                Outcome::Result(reply) => reply,
-                Outcome::Error { code, message } => Reply::Error { code, message },
-            },
+            reply,
         })
     }
 

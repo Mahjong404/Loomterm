@@ -77,9 +77,22 @@ Windows 按普通用户路径验收启动、重连、交互、停止和回收。
 
 ## 2F 共享布局与持久化
 
-2F 在 2E 合入后开始。先梳理现有 Split 树及 Tab、Group、Pane 的操作，再将布局状态接入 Daemon。持久布局 ID 与当前 Daemon 实例的 Terminal ID 分离。活动实例内的布局修改和 GUI 重连复用原有 Terminal。Daemon 重启后用持久布局和启动信息恢复工作环境，Terminal 获得新实例下的 ID。已有 `sessions.json` 的迁移及无效启动配置的处理需要单独验证。Daemon 单写共享布局，Client 保存自己的界面设置。
+2E 已合入。2F 候选提供 Daemon 权威布局、分组和分屏 RPC，复用共享 Split 树。持久布局 ID 与当前 Daemon 实例的 Terminal ID 分离。Windows x64 回归覆盖损坏文件保留、Daemon 重启后布局保留、旧实例的编辑请求拒绝。原生 Workspace 候选由 `--workspace` 启动，沿用终端渲染、Files、Git 和设置组件。默认入口、完整原界面交互兼容、Handoff 系统激活及集成性能仍须验收。
+
+Workspace 与既有界面共用主题、Settings 和窗口初始化。侧栏复用折叠控件及宽度保存，Tab 显示活动 Pane 的目录及 OSC Agent 状态。运行中的 Terminal 保留 OSC 颜色覆盖。外部 Herdr 状态和远程 Files 仍需接入。
+
+## 第二阶段收尾与阶段间整备
+
+2F 和 2G 完成合并后，按以下顺序开展整备。五项完成前不进入第三阶段。
+
+1. 在独立 PR 中接入 ELYTerminal v0.2.8。以发布提交 `e088a7b8d52a07018373a7f3eecfb7f0f949b718` 为基准，将上游功能迁移至对应的 Client、Daemon 和 Runtime 层，单独评估依赖升级。[上游发布](https://github.com/ELY-Open-Source/ELYTerminal/releases/tag/v0.2.8)
+2. 整理中英文正式工程文档及上游参考，核对源码、决策、链接和版本。
+3. 在独立 Session 依照本地 `docs/clear.md` 执行工程清理，保留有效分支、证据、基线和用户数据。
+4. 安排独立 Reviewer 全面审计第二阶段源码和架构，核实生命周期、并发、持久化、桌面服务、算法、资源和兼容性问题。
+5. 前四项完成后，在独立 Session 与用户规划后续阶段，并设计上游兼容及版本更新策略。
 
 ## 当前待定设计
+
 
 - 现有进程内事件通道会为仍存活但读取缓慢的 Receiver 保留待处理消息。Headless 只读状态时可释放 Receiver。IPC Feature 决定队列上限，以及重连时的状态刷新、绘制唤醒合并和桌面副作用对应的交付策略。
 - 正式 IPC 复用生命周期的同用户端点和实例身份，定义方法版本、重连及多连接语义。

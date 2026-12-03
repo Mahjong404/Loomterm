@@ -27,7 +27,7 @@ impl Workspace {
     /// Renames the session shown in its row, showing the sessions column first.
     fn rename_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !SettingsStore::get(cx).show_sessions {
-            self.toggle(|settings| settings.show_sessions = true, cx);
+            super::toggles::toggle(|settings| settings.show_sessions = true, cx);
         }
         self.rename(self.active, window, cx);
     }

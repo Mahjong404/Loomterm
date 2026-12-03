@@ -28,7 +28,7 @@ pub mod orb;
 mod panes;
 pub mod saved;
 
-pub use panes::{Layout, Pane, Program, Toward};
+pub use panes::{Axis, Layout, Pane, Program, Toward};
 
 use orb::Look;
 

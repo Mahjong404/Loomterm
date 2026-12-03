@@ -36,7 +36,7 @@ function global:prompt {
 function global:ElyDrivePath([string]$line) {
     # One line, one plain token: no quote of any kind.
     $token = '^([ \t]*cd[ \t]+)/([A-Za-z])(/[\w.\-/*?\[\]+@#%!,=~]*)?([ \t]*)$'
-    if ($env:OS -ne 'Windows_NT' -or $line -match '[\r\n]' -or $line -notmatch $token) { return $line }
+    if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or $line -match '[\r\n]' -or $line -notmatch $token) { return $line }
     $lead, $letter, $rest, $tail = $Matches[1], $Matches[2], "$($Matches[3])", $Matches[4]
     $cd = Get-Command cd -ErrorAction Ignore
     $own = -not ($cd -is [System.Management.Automation.AliasInfo] -and
@@ -49,7 +49,7 @@ function global:ElyDrivePath([string]$line) {
 }
 # A bare cmd typed here starts with ELYTerminal's marked prompt.
 function global:ElyCmd([string]$line) {
-    if ($env:OS -ne 'Windows_NT' -or -not $env:ELY_CMD_PROMPT -or $line -notmatch '^[ \t]*(cmd(\.exe)?)[ \t]*$') { return $line }
+    if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or -not $env:ELY_CMD_PROMPT -or $line -notmatch '^[ \t]*(cmd(\.exe)?)[ \t]*$') { return $line }
     # A cmd of the user's own stays as typed.
     if ((Get-Command $Matches[1] -ErrorAction Ignore) -isnot [System.Management.Automation.ApplicationInfo]) { return $line }
     # Through the environment, unparsed; the typed line keeps its status.

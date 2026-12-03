@@ -1,13 +1,13 @@
 //! What the new-session menu offers: the user's profiles, then the shells this system holds, as Windows Terminal's dynamic profiles.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 use ely_gpui_component::{
     i18n::text,
     menus::{Menu, MenuItem, OverflowMenu},
     primitives::IconName,
 };
-use gpui::{App, Entity, SharedString};
+use gpui::{App, Entity, SharedString, Window};
 
 use crate::{
     settings::{self, SettingsStore},
@@ -71,48 +71,54 @@ fn listed(text: &str) -> Vec<Found> {
 
 /// The chevron beside +: its menu of profiles and shells, then a folder to choose.
 pub fn button(workspace: &Entity<Workspace>, found: &[Found], cx: &App) -> OverflowMenu {
+    let owner = workspace.clone();
+    let chooser = workspace.clone();
+    menu_button(
+        found,
+        cx,
+        move |mut words, folder, window, cx| {
+            let program = words.remove(0);
+            owner.update(cx, |this, cx| {
+                this.profile((program, words), folder, window, cx)
+            });
+        },
+        move |window, cx| chooser.update(cx, |this, cx| this.choose_folder(window, cx)),
+    )
+}
+
+pub(crate) fn menu_button(
+    found: &[Found],
+    cx: &App,
+    open: impl Fn(Vec<String>, Option<PathBuf>, &mut Window, &mut App) + 'static,
+    choose: impl Fn(&mut Window, &mut App) + 'static,
+) -> OverflowMenu {
     let profiles = &SettingsStore::get(cx).profiles;
+    let open = Rc::new(open);
+    let item = |name: &str, words: Vec<String>, folder: Option<PathBuf>| {
+        let open = Rc::clone(&open);
+        MenuItem::new(SharedString::from(name.to_owned())).on_click(move |window, cx| {
+            open(words.clone(), folder.clone(), window, cx);
+        })
+    };
     let mut menu = Menu::new();
     for profile in profiles {
         let words = settings::words(&profile.command).expect("the settings checked it");
         let folder = (!profile.folder.is_empty()).then(|| PathBuf::from(&profile.folder));
-        menu = menu.item(item(workspace, &profile.name, words, folder));
+        menu = menu.item(item(&profile.name, words, folder));
     }
     if !profiles.is_empty() && !found.is_empty() {
         menu = menu.separator();
     }
     for shell in found {
-        menu = menu.item(item(workspace, &shell.name, shell.words.clone(), None));
+        menu = menu.item(item(&shell.name, shell.words.clone(), None));
     }
     if !profiles.is_empty() || !found.is_empty() {
         menu = menu.separator();
     }
-    let chooser = workspace.clone();
-    menu = menu.item(
-        MenuItem::new(text(cx, "et.files.choose_folder", &[])).on_click(move |window, cx| {
-            chooser.update(cx, |this, cx| this.choose_folder(window, cx));
-        }),
-    );
+    menu = menu.item(MenuItem::new(text(cx, "et.files.choose_folder", &[])).on_click(choose));
     OverflowMenu::new("profiles", menu)
         .icon(IconName::ChevronDown)
         .tooltip(text(cx, "et.session.profiles", &[]))
-}
-
-/// An entry that opens `words` in `folder`, else where Start in says.
-fn item(
-    workspace: &Entity<Workspace>,
-    name: &str,
-    words: Vec<String>,
-    folder: Option<PathBuf>,
-) -> MenuItem {
-    let workspace = workspace.clone();
-    MenuItem::new(SharedString::from(name.to_string())).on_click(move |window, cx| {
-        let (shell, args) = words.split_first().expect("a command names a program");
-        let command = (shell.clone(), args.to_vec());
-        workspace.update(cx, |this, cx| {
-            this.profile(command, folder.clone(), window, cx)
-        });
-    })
 }
 
 #[cfg(all(test, unix))]

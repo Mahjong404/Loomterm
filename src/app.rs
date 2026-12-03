@@ -10,9 +10,9 @@ use std::{
 use anyhow::Context as _;
 use ely_gpui_component::theme::ActiveTheme;
 use gpui::{
-    App, AppContext, Bounds, Context, DisplayId, Global, ImageAssetLoader, Pixels, Resource, Size,
-    Task, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions,
-    point, px, size,
+    App, AppContext, Bounds, Context, DisplayId, Entity, Global, ImageAssetLoader, Pixels, Render,
+    Resource, Size, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle,
+    WindowOptions, point, px, size,
 };
 
 #[cfg(target_os = "macos")]
@@ -72,28 +72,13 @@ pub(crate) fn register_fonts(cx: &App) -> anyhow::Result<()> {
 
 /// Fonts, settings, language and scripts, checked before any window.
 pub fn start(cx: &mut App) -> anyhow::Result<()> {
-    register_fonts(cx)?;
-    SettingsStore::init(cx)?;
-    i18n::init(cx);
-    crate::interface::init(cx);
-    #[cfg(windows)]
-    if crate::product::UPSTREAM_SERVICES_ENABLED {
-        updates::windows::sweep();
-    }
-    // An AppImage's mount goes with it, and an update renames over a binary, so a restart's path is taken now.
-    #[cfg(target_os = "linux")]
-    cx.set_restart_path(updates::linux::restart_path()?);
-    updates::start(cx);
+    start_gui(cx)?;
     let scripts =
         crate::product::directory(dirs::data_local_dir, "data")?.join("shell-integration");
     shell::install(&scripts)?;
     cx.set_global(ShellIntegration(scripts));
-    settings::window::init(cx);
-    menus::init(cx);
-    keymap::init(cx);
     crate::control::start(cx);
     exit::observe(cx);
-    cx.set_app_identity(APP_ID, TITLE);
     // A press on a notification goes to the window whose session posted it, or to a newer release's page.
     cx.on_system_notification_response(|response, cx| {
         let tag = response.tag;
@@ -125,6 +110,26 @@ pub fn start(cx: &mut App) -> anyhow::Result<()> {
         }
     })
     .detach();
+    Ok(())
+}
+
+pub(crate) fn start_gui(cx: &mut App) -> anyhow::Result<()> {
+    register_fonts(cx)?;
+    SettingsStore::init(cx)?;
+    i18n::init(cx);
+    crate::interface::init(cx);
+    cx.set_app_identity(APP_ID, TITLE);
+    #[cfg(windows)]
+    if crate::product::UPSTREAM_SERVICES_ENABLED {
+        updates::windows::sweep();
+    }
+    // An AppImage's mount goes with it, and an update renames over a binary, so a restart's path is taken now.
+    #[cfg(target_os = "linux")]
+    cx.set_restart_path(updates::linux::restart_path()?);
+    updates::start(cx);
+    settings::window::init(cx);
+    menus::init(cx);
+    keymap::init(cx);
     #[cfg(target_os = "macos")]
     {
         mac::repeat_held_keys();
@@ -268,6 +273,18 @@ fn open_started(
     program: Program,
     cx: &mut App,
 ) -> anyhow::Result<WindowHandle<Workspace>> {
+    open_main_window(cx, |window, cx| {
+        cx.new(|cx| {
+            keep_bounds(window, cx);
+            Workspace::new((pty, events, launch), program, window, cx)
+        })
+    })
+}
+
+pub(crate) fn open_main_window<V: Render + 'static>(
+    cx: &mut App,
+    view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+) -> anyhow::Result<WindowHandle<V>> {
     let (bounds, display_id) = opening_bounds(cx);
     let background = blur::appearance(SettingsStore::get(cx));
     let least = px(*settings::WINDOW.start());
@@ -294,10 +311,7 @@ fn open_started(
         window
             .observe_window_appearance(|_, cx| themes::apply(cx))
             .detach();
-        cx.new(|cx| {
-            keep_bounds(window, cx);
-            Workspace::new((pty, events, launch), program, window, cx)
-        })
+        view(window, cx)
     })?;
     log::info!(
         "app: main window open at {:?}, blur: {background:?} on {}",
@@ -411,9 +425,9 @@ fn fit(kept: Size<Pixels>, room: Option<Size<Pixels>>) -> Size<Pixels> {
 }
 
 /// Keeps the window's place and size once settled, unless maximized, full screen or hidden.
-fn keep_bounds(window: &mut Window, cx: &mut Context<Workspace>) {
+pub(crate) fn keep_bounds<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
     let settling: Rc<RefCell<Option<Task<()>>>> = Rc::default();
-    let settle = move |window: &mut Window, cx: &mut Context<Workspace>| {
+    let settle = move |window: &mut Window, cx: &mut Context<V>| {
         let task = cx.spawn_in(window, async move |_, cx| {
             cx.background_executor().timer(SETTLE).await;
             // Read once settled: X11 marks a window maximized late, and unmaximized while hidden.
