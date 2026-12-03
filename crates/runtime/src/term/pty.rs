@@ -32,7 +32,7 @@ pub use desktop::{DesktopEvent, DesktopSink};
 mod listener;
 pub use listener::Listener;
 mod metadata;
-pub use metadata::MetadataNotice;
+pub use metadata::{HerdrTarget, MetadataNotice};
 pub use metadata::{Metadata, MetadataChange, Shell};
 mod shutdown;
 pub use shutdown::ShutdownOutcome;
@@ -186,6 +186,7 @@ pub fn spawn_with_desktop(
             config,
             palette,
             desktop,
+            title: String::new(),
         },
         #[cfg(windows)]
         None,
@@ -207,6 +208,53 @@ pub fn adopt(
     config: RuntimeConfig,
     palette: TerminalPalette,
 ) -> anyhow::Result<(Pty, Events, Launch)> {
+    run_adopted(
+        raw,
+        launcher,
+        pid,
+        name,
+        Services {
+            size: fit(80, 24, (8, 16)),
+            config,
+            palette,
+            desktop: None,
+            title: String::new(),
+        },
+    )
+}
+
+#[cfg(windows)]
+pub fn adopt_with_desktop(
+    raw: Raw,
+    launcher: std::os::windows::io::OwnedHandle,
+    pid: u32,
+    name: Option<&str>,
+    title: String,
+    desktop: DesktopSink,
+) -> anyhow::Result<(Pty, Events, Launch)> {
+    run_adopted(
+        raw,
+        launcher,
+        pid,
+        name,
+        Services {
+            size: fit(80, 24, (8, 16)),
+            config: RuntimeConfig::default(),
+            palette: TerminalPalette::default(),
+            desktop: Some(desktop),
+            title,
+        },
+    )
+}
+
+#[cfg(windows)]
+fn run_adopted(
+    raw: Raw,
+    launcher: std::os::windows::io::OwnedHandle,
+    pid: u32,
+    name: Option<&str>,
+    services: Services,
+) -> anyhow::Result<(Pty, Events, Launch)> {
     let quote = match name {
         Some(name) => super::shell::quote_for(name.as_ref()),
         None => {
@@ -222,18 +270,7 @@ pub fn adopt(
         quote,
     };
     log::info!("pty {pid}: Windows handed over {name:?}");
-    let (pty, events) = run(
-        raw,
-        pid,
-        &launch,
-        Services {
-            size: fit(80, 24, (8, 16)),
-            config,
-            palette,
-            desktop: None,
-        },
-        Some(launcher),
-    )?;
+    let (pty, events) = run(raw, pid, &launch, services, Some(launcher))?;
     Ok((pty, events, launch))
 }
 
@@ -242,6 +279,7 @@ struct Services {
     config: RuntimeConfig,
     palette: TerminalPalette,
     desktop: Option<DesktopSink>,
+    title: String,
 }
 
 /// Runs the grid and its event loop on a started pty.
@@ -254,6 +292,7 @@ fn run(
         config,
         palette,
         desktop,
+        title,
     }: Services,
     #[cfg(windows)] launcher: Option<std::os::windows::io::OwnedHandle>,
 ) -> anyhow::Result<(Pty, Events)> {
@@ -270,7 +309,11 @@ fn run(
     let palette = Arc::new(Mutex::new(palette));
     let worker = Arc::new(Worker::default());
     let activity = Arc::new(std::sync::OnceLock::new());
-    let metadata = Arc::new(Mutex::new(Metadata::new(launch.cwd.clone())));
+    let mut metadata = Metadata::new(launch.cwd.clone());
+    if !title.is_empty() {
+        metadata.title = title.into();
+    }
+    let metadata = Arc::new(Mutex::new(metadata));
     let listener = Listener {
         activity: activity.clone(),
         sender: sender.clone(),

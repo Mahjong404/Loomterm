@@ -77,15 +77,27 @@ Windows 按普通用户路径验收启动、重连、交互、停止和回收。
 
 ## 2F 共享布局与持久化
 
-2E 已合入。2F 候选提供 Daemon 权威布局、分组和分屏 RPC，复用共享 Split 树。持久布局 ID 与当前 Daemon 实例的 Terminal ID 分离。Windows x64 回归覆盖损坏文件保留、Daemon 重启后布局保留、旧实例的编辑请求拒绝。原生 Workspace 候选由 `--workspace` 启动，沿用终端渲染、Files、Git 和设置组件。默认入口、完整原界面交互兼容、Handoff 系统激活及集成性能仍须验收。
+2F 已合入。Daemon 持有权威布局、分组和分屏状态，RPC 复用共享 Split 树。持久布局 ID 与当前 Daemon 实例的 Terminal ID 分离。Windows x64 回归覆盖损坏文件保留、Daemon 重启后布局保留、旧实例的编辑请求拒绝及 Shell 最后报告的本地目录保存。原生 Workspace 沿用终端渲染、Files、Git 和设置组件，默认入口由 2G 交付。
 
-Workspace 与既有界面共用主题、Settings 和窗口初始化。侧栏复用折叠控件及宽度保存，Tab 显示活动 Pane 的目录及 OSC Agent 状态。运行中的 Terminal 保留 OSC 颜色覆盖。外部 Herdr 状态和远程 Files 仍需接入。
+Workspace 与既有界面共用主题、Settings 和窗口初始化。侧栏复用折叠控件及宽度保存，Tab 显示活动 Pane 的目录及 OSC Agent 状态。运行中的 Terminal 保留 OSC 颜色覆盖。2G 将外部 Herdr 状态接入 Daemon Metadata，并为聚焦的 SSH Terminal 提供远程 Files 路由。远程 Files 端到端验证仍待完成。
+
+## 2G 综合集成
+
+集成候选要求配套发布的 Client 和 Daemon 在连接时通过 `Hello` 核对协议版本。遇到旧 Daemon 时启动报告版本不匹配，现有实例继续运行。Windows NSIS、Linux 打包脚本和 macOS App Bundle 均从同一批构建收集两个可执行文件。
+
+Windows 打包候选包含 `loomterm-handoff.exe` 和同架构的 OpenConsole COM 代理。显式设置默认 Terminal 时记录并替换当前用户选择，恢复操作只撤回本安装目录拥有的注册。Daemon 在向调用方交回管道前接管 ConPTY 并绑定 Terminal。接收的进程、句柄和对应 Pane 不写入持久化数据。受控原生测试覆盖类注册、参数拒绝、Runtime 归属和回收。系统发起的冷启动、跨进程封送、Launcher 提前退出、ARM64 代理及活动 GUI 激活仍需在隔离 Windows 用户会话验收。
+
+集成候选默认打开 Daemon Workspace，复用已有目录和 `-e` 参数创建 Daemon 所有的 Tab。Windows 原生验证覆盖带空格的目录、显式启动和已有 Tab 共存。保留 `--embedded` 对照入口。真实系统关联及 macOS 打开目录仍待平台验证。
+
+应用在创建首个窗口前设置进程标识。Windows Default 桌面的 Explorer 实测分组项同时包含主窗口和 Settings。原 `loomterm ctl` 命令遵循「命令行控制」设置，通过同用户端点操作当前 Daemon 实例。读取沿用原有尾部行语义，超出 IPC 响应上限时提示减少行数。按键使用独立的模式查询，该查询无需生成 Surface。
+
+首个内部产品版本为 0.0.1。Windows EXE 资源及打包脚本从 Cargo 读取产品版本。Windows x64 ZIP 候选在独立解压目录通过无参数启动和六 Pane 重连验证。最终内部构建使用合并后的源码，桌面审查通过后再标记公开版本和发布。
 
 ## 第二阶段收尾与阶段间整备
 
 2F 和 2G 完成合并后，按以下顺序开展整备。五项完成前不进入第三阶段。
 
-1. 在独立 PR 中接入 ELYTerminal v0.2.8。以发布提交 `e088a7b8d52a07018373a7f3eecfb7f0f949b718` 为基准，将上游功能迁移至对应的 Client、Daemon 和 Runtime 层，单独评估依赖升级。[上游发布](https://github.com/ELY-Open-Source/ELYTerminal/releases/tag/v0.2.8)
+1. 本轮在独立 PR 中接入 ELYTerminal v0.2.8，同步升级工具链和 GPUI 依赖。以发布提交 `e088a7b8d52a07018373a7f3eecfb7f0f949b718` 为基准，将上游功能迁移至对应的 Client、Daemon 和 Runtime 层。[上游发布](https://github.com/ELY-Open-Source/ELYTerminal/releases/tag/v0.2.8)
 2. 整理中英文正式工程文档及上游参考，核对源码、决策、链接和版本。
 3. 在独立 Session 依照本地 `docs/clear.md` 执行工程清理，保留有效分支、证据、基线和用户数据。
 4. 安排独立 Reviewer 全面审计第二阶段源码和架构，核实生命周期、并发、持久化、桌面服务、算法、资源和兼容性问题。

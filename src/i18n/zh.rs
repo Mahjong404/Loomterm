@@ -248,6 +248,11 @@ pub const MESSAGES: &[(&str, &str)] = &[
     ),
     ("et.defterm.other", "由另一份程序打开：{command}"),
     ("et.defterm.make", "设为默认"),
+    ("et.defterm.isolated", "隔离配置无法更改默认终端。"),
+    (
+        "et.defterm.unavailable",
+        "此构建缺少 Windows 默认终端组件。",
+    ),
     ("et.defterm.restore", "还原"),
     ("et.updates.title", "更新"),
     ("et.updates.unchecked", "ELYTerminal {version}"),

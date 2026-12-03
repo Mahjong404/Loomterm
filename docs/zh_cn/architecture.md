@@ -228,7 +228,7 @@ Windows 在授予 GUI 租约时尝试从 Named Pipe 取得对端的进程句柄�
 
 区分运行期持久性和跨 Daemon 重启的持久化。运行期：Client 退出后实际工作进程与终端状态继续存在。跨重启：保存并恢复 Tab、Group、Split Layout、配置、启动程序和工作目录等启动信息。恢复不是原 OS 进程复活，不承诺历史输出的跨重启恢复；恢复策略不得静默重放任意历史命令。配置格式、原子写入、恢复策略与所有者根据现有 ELY Saved/Settings 实现确定。
 
-保留成为系统默认 Terminal 的能力。Windows 需要专项设计现有 COM / ConPTY Handoff 的接收者、句柄所有权与 GUI 激活路径，保证被接收的工作 Terminal 最终由 Daemon 管理。验证前不得擅自修改默认终端注册表或系统设置；平台不支持的能力应明确，不模拟已支持。
+Windows 用户可显式选择 Loomterm 为默认 Terminal。COM 激活入口可启动用户 Daemon，已运行的 Daemon 直接接收后续请求。Daemon 拥有接管的 ConPTY 与 Terminal Runtime，在 Workspace 中建立会话，再向调用方返回管道。活动 GUI 收到激活事件，没有 GUI 时 Daemon 启动配套 Client。系统默认项和跨进程激活在隔离 Windows 用户会话验收。
 
 Windows 为首要实现与原生验收平台；平台抽象保持 macOS、Linux 的合理适配路径。Windows 测试成功不等价于 macOS/Linux 原生验收通过。尽可能继承 ELYTerminal 的平台修复与测试体系。
 

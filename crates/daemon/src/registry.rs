@@ -25,6 +25,7 @@ use crate::{
 };
 
 mod controls;
+mod herdr;
 pub(crate) mod search;
 
 const RECENT_EXITS: usize = 32;
@@ -109,6 +110,7 @@ pub(crate) struct Registry {
     wake: WakeHandle,
     integration_dir: PathBuf,
     integrated: bool,
+    herdr: Option<herdr::Monitor>,
 }
 
 impl Registry {
@@ -128,6 +130,7 @@ impl Registry {
             wake,
             integration_dir,
             integrated: false,
+            herdr: None,
         }
     }
 
@@ -264,6 +267,15 @@ impl Registry {
             wake: self.wake.clone(),
         });
         pty.wake_on_activity(Waker::from(activity.clone()));
+        if self.herdr.is_none() {
+            match herdr::Monitor::start() {
+                Ok(monitor) => self.herdr = Some(monitor),
+                Err(error) => eprintln!("loomterm-daemon: cannot start Herdr monitor: {error}"),
+            }
+        }
+        if let Some(herdr) = &self.herdr {
+            herdr.follow(pty.herdr_target(), &activity);
+        }
         let status = self.status(terminal, &pty, TerminalState::Running, false);
         self.terminals.insert(
             terminal,
@@ -291,6 +303,31 @@ impl Registry {
         }
         let terminal = self.terminals.get(&id).context("Unknown Terminal ID")?;
         Ok(self.status(id, &terminal.pty, terminal.state(), screen))
+    }
+
+    pub(crate) fn ssh_files_source(
+        &self,
+        id: &str,
+        host: &str,
+        cwd: &str,
+    ) -> anyhow::Result<Option<(loomterm_runtime::term::ssh::Probe, u64)>> {
+        let Some(terminal) = self.desktop_terminal(id) else {
+            return Ok(None);
+        };
+        let report = terminal.pty.with_metadata(|metadata| {
+            let (_, remote) = metadata.effective_folder();
+            remote
+                .filter(|(name, path)| *name == host && path.to_str() == Some(cwd))
+                .map(|_| metadata.folder_reports)
+        });
+        report
+            .map(|report| {
+                Ok((
+                    loomterm_runtime::term::ssh::Probe::new(&terminal.pty)?,
+                    report,
+                ))
+            })
+            .transpose()
     }
 
     fn desktop_terminal(&self, id: &str) -> Option<&Terminal> {
@@ -454,7 +491,7 @@ impl Registry {
         terminal.parse().context("Invalid Terminal ID")
     }
 
-    fn make_id(&self, id: u64) -> String {
+    pub(super) fn make_id(&self, id: u64) -> String {
         format!("{}:{id}", self.instance)
     }
 

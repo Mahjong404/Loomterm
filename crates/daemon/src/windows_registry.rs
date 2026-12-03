@@ -21,6 +21,18 @@ pub fn wide(text: &OsStr) -> Vec<u16> {
 
 /// `key`'s `name`, or its default, if both are there.
 pub fn text(key: &str, name: Option<&str>) -> anyhow::Result<Option<OsString>> {
+    text_at(HKEY_CURRENT_USER, key, name)
+}
+
+pub(crate) fn class_text(key: &str, name: Option<&str>) -> anyhow::Result<Option<OsString>> {
+    text_at(
+        windows_sys::Win32::System::Registry::HKEY_CLASSES_ROOT,
+        key,
+        name,
+    )
+}
+
+fn text_at(hive: HKEY, key: &str, name: Option<&str>) -> anyhow::Result<Option<OsString>> {
     let path = wide(key.as_ref());
     let name = name.map(|name| wide(name.as_ref()));
     let name = name.as_ref().map_or(std::ptr::null(), |name| name.as_ptr());
@@ -28,7 +40,7 @@ pub fn text(key: &str, name: Option<&str>) -> anyhow::Result<Option<OsString>> {
     // SAFETY: a null buffer asks only for the size.
     let status = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            hive,
             path.as_ptr(),
             name,
             RRF_RT_REG_SZ,
@@ -47,7 +59,7 @@ pub fn text(key: &str, name: Option<&str>) -> anyhow::Result<Option<OsString>> {
     // SAFETY: `buffer` holds `bytes` bytes.
     let status = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            hive,
             path.as_ptr(),
             name,
             RRF_RT_REG_SZ,
@@ -126,11 +138,24 @@ pub fn delete_tree(key: &str) -> anyhow::Result<()> {
 
 /// Deletes `key`'s `name`; a value not there is fine.
 pub fn delete_value(key: &str, name: &str) -> anyhow::Result<()> {
-    let (path, value) = (wide(key.as_ref()), wide(name.as_ref()));
+    delete_named_value(key, Some(name))
+}
+
+pub(crate) fn delete_named_value(key: &str, name: Option<&str>) -> anyhow::Result<()> {
+    let path = wide(key.as_ref());
+    let value = name.map(|name| wide(name.as_ref()));
     // SAFETY: both outlive the call.
-    let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, path.as_ptr(), value.as_ptr()) };
+    let status = unsafe {
+        RegDeleteKeyValueW(
+            HKEY_CURRENT_USER,
+            path.as_ptr(),
+            value
+                .as_ref()
+                .map_or(std::ptr::null(), |value| value.as_ptr()),
+        )
+    };
     if status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND {
-        bail!("registry: cannot delete {key}\\{name}: error {status}");
+        bail!("registry: cannot delete value {name:?} in {key}: error {status}");
     }
     Ok(())
 }

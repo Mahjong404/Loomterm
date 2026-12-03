@@ -2,42 +2,52 @@ use ely_gpui_component::{buttons::Button, i18n::text, settings::SettingsRow, the
 use gpui::{App, Entity};
 
 use super::SettingsWindow;
-use crate::defterm::{self, Default, KEYS};
+use loomterm_daemon::windows_default_terminal::{Application, Selection};
 
 /// Who opens console programs, and a button to change it.
 pub(super) fn row(this: &Entity<SettingsWindow>, cx: &App) -> SettingsRow {
     let word = |key: &str| text(cx, key, &[]);
     let title = SettingsRow::new(word("et.defterm.title"));
-    if !crate::product::UPSTREAM_SERVICES_ENABLED {
-        return title.description("Disabled in this Loomterm baseline.");
+    if std::env::var_os("LOOMTERM_ROOT").is_some() {
+        return title.description(word("et.defterm.isolated"));
     }
-    let exe = match std::env::current_exe() {
-        Ok(exe) => exe,
+    let app = match Application::installed() {
+        Ok(app) => app,
         Err(error) => {
             return title.description(format!("defterm: no path to this program: {error}"));
         }
     };
-    let found = match defterm::read(&KEYS, &exe) {
+    let (found, registered) = match app.selection().and_then(|selection| {
+        app.owns_registration()
+            .map(|registered| (selection, registered))
+    }) {
         Ok(found) => found,
         Err(error) => return title.description(format!("{error:#}")),
     };
-    let (status, key, make) = match &found {
-        Default::Ours => (word("et.defterm.ours"), "et.defterm.restore", false),
-        Default::Elsewhere => (word("et.defterm.elsewhere"), "et.defterm.make", true),
-        Default::Copy(command) => (
-            text(cx, "et.defterm.other", &[("command", command)]),
-            "et.explorer.replace",
-            true,
-        ),
+    let status = match &found {
+        Selection::Ours => word("et.defterm.ours"),
+        Selection::Elsewhere if !app.available() && !registered => {
+            return title.description(word("et.defterm.unavailable"));
+        }
+        Selection::Elsewhere => word("et.defterm.elsewhere"),
+        Selection::OtherCopy(command) => {
+            return title.description(text(cx, "et.defterm.other", &[("command", command)]));
+        }
+    };
+    let make = !registered && found != Selection::Ours;
+    let key = if make {
+        "et.defterm.make"
+    } else {
+        "et.defterm.restore"
     };
     let this = this.clone();
     let button = Button::new("default-terminal", word(key))
         .size(ControlSize::Sm)
         .on_click(move |_, _, cx| {
             let done = if make {
-                defterm::make(&KEYS, &exe)
+                app.make_default()
             } else {
-                defterm::restore(&KEYS)
+                app.restore_default()
             };
             this.update(cx, |window, cx| {
                 window.failed = done.err().map(|error| {

@@ -4,6 +4,8 @@
 
 Git 基线使用 [ELYTerminal 0.2.7](https://github.com/ELY-Open-Source/ELYTerminal/tree/f62f081f3f2cad6b779a9a9678be513739206933) 的 `f62f081f3f2cad6b779a9a9678be513739206933`。本地 `upstream` 指向公开上游。Loomterm 初始化提交直接继承该提交。
 
+Loomterm 的内部产品版本为 0.0.1，在 Cargo Workspace 中统一声明，由 Client、Daemon 和 Runtime 软件包使用。
+
 | 依赖 | 固定版本或来源 |
 | --- | --- |
 | Ely-GPUI-Components | 0.1.1，`54d80b58ab78619cac552e7f88fa4f3172e39bcd`，首选 UI 组件 |

@@ -4213,7 +4213,7 @@ dependencies = [
 
 [[package]]
 name = "loomterm"
-version = "0.2.7"
+version = "0.0.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -4257,7 +4257,7 @@ dependencies = [
 
 [[package]]
 name = "loomterm-daemon"
-version = "0.2.7"
+version = "0.0.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -4275,7 +4275,7 @@ dependencies = [
 
 [[package]]
 name = "loomterm-runtime"
-version = "0.2.7"
+version = "0.0.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -4293,8 +4293,10 @@ dependencies = [
  "polling",
  "rustix-openpty",
  "serde",
+ "serde_json",
  "shlex 1.3.0",
  "signal-hook",
+ "socket2",
  "sysinfo 0.39.6",
  "windows-sys 0.61.2",
 ]

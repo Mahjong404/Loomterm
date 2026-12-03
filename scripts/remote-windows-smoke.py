@@ -47,11 +47,23 @@ def owned_window(pid, title):
 
 
 def smoke(bins, host, root):
-    state = root / "state"
+    product = root / "product"
+    use_default = "--default" in sys.argv[3:]
+    test_control = "--control" in sys.argv[3:]
+    if test_control:
+        assert use_default and host is None
+        settings = product / "config" / "Loomterm" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"control":true}', encoding="utf-8")
+    state = product / "data" / "Loomterm" / "daemon" if use_default else root / "state"
     measure = "--measure" in sys.argv[3:]
     multipane = "--multipane" in sys.argv[3:]
-    entry = "--workspace" if "--workspace" in sys.argv[3:] else "--remote"
-    env = dict(os.environ, LOOMTERM_ROOT=str(root / "product"), RUST_BACKTRACE="1")
+    entry = [] if use_default else [
+        "--workspace" if "--workspace" in sys.argv[3:] else "--remote"
+    ]
+    if not use_default:
+        entry.extend(["--state-dir", state])
+    env = dict(os.environ, LOOMTERM_ROOT=str(product), RUST_BACKTRACE="1")
     if host is not None:
         env["LOOMTERM_TEST_SUPERVISED_DAEMON_ROOT"] = str(root)
     if measure or multipane:
@@ -77,7 +89,7 @@ def smoke(bins, host, root):
         start = time.perf_counter()
         log = root / f"gui-{len(windows)}.log"
         with log.open("wb") as output:
-            p = sp.Popen([bins / "loomterm.exe", entry, "--state-dir", state],
+            p = sp.Popen([bins / "loomterm.exe", *entry],
                          stdout=output, stderr=sp.STDOUT, **options)
         windows.append(p)
         def visible():
@@ -92,6 +104,24 @@ def smoke(bins, host, root):
         if not user.PostMessageW(hwnd, 0x0010, 0, 0):
             raise c.WinError(c.get_last_error())
         assert p.wait(timeout=20) == 0
+
+    def control(*args, expected=0):
+        result = sp.run([bins / "loomterm.exe", "ctl", *args], stdin=sp.DEVNULL,
+                        capture_output=True, timeout=15, **options)
+        assert result.returncode == expected, (args, result.stdout, result.stderr)
+        return result.stdout.decode("utf-8")
+
+    def check_control(pid, terminal, pane_count):
+        rows = [row.split("\t", 3) for row in control("sessions").splitlines()]
+        assert len(rows) == pane_count and any(row[0] == pid for row in rows), rows
+        token = secrets.token_hex(6)
+        # Join the marker in cmd so its echo on the command line cannot satisfy the assertion.
+        control("send", pid, f"set CTL_TOKEN={token}")
+        rpc("send", terminal, "echo CONTROL-%CTL_TOKEN%")
+        control("key", pid, "enter")
+        assert wait(lambda: f"CONTROL-{token}" in control("read", pid, "20"))
+        assert f"CONTROL-{token}" in control("read", pid)
+        print("Legacy ctl sessions, read, send, and key reached the Daemon Runtime.", flush=True)
 
     def add_panes(shell):
         for number in range(1, 6):
@@ -164,6 +194,8 @@ def smoke(bins, host, root):
         rpc("send", terminal, f"set LOOMTERM_SMOKE_SECRET={secret}\r")
         panes = add_panes(shell) if multipane else []
         p, hwnd = attach()
+        if test_control:
+            check_control(str(status["pid"]), terminal, len(panes) or 1)
         if multipane:
             gui_log = root / "gui-0.log"
             def visible_geometries():
@@ -207,6 +239,9 @@ def smoke(bins, host, root):
             return "RECONNECTED-" + secret in screen and str(root).casefold() in screen.casefold()
         wait(same_shell)
         normal_close(p, hwnd)
+        if test_control:
+            settings.write_text('{"control":false}', encoding="utf-8")
+            control("sessions", expected=1)
         rpc("stop")
         if production is not None:
             production.wait(timeout=15)

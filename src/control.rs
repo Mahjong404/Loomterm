@@ -25,6 +25,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{settings::SettingsStore, workspace::Workspace};
 
+#[path = "control/daemon.rs"]
+mod daemon;
+
 /// The file beside the settings that names the door's port and token.
 const FILE: &str = "control";
 
@@ -320,7 +323,7 @@ pub fn command_line() -> Option<i32> {
     console();
     let words: Result<Vec<String>, _> = args.map(|word| word.into_string()).collect();
     let asked = match words {
-        Ok(words) => ask(&words),
+        Ok(words) => daemon::ask(&words).unwrap_or_else(|| ask(&words)),
         Err(word) => Err(anyhow::anyhow!("{word:?} is not UTF-8")),
     };
     Some(match asked {
@@ -329,7 +332,7 @@ pub fn command_line() -> Option<i32> {
             0
         }
         Err(error) => {
-            eprintln!("elyterminal: {error:#}");
+            eprintln!("loomterm: {error:#}");
             1
         }
     })

@@ -15,7 +15,7 @@ pub mod pet;
 pub mod product;
 pub mod profiles;
 #[cfg(windows)]
-pub mod registry;
+pub use loomterm_daemon::windows_registry as registry;
 pub mod remote_gui;
 pub mod sessions;
 pub mod settings;

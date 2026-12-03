@@ -25,6 +25,8 @@ use crate::{
 const MAX_CLIENTS: usize = 8;
 const GUI_LEASE_MS: u32 = 6000;
 pub(crate) mod desktop;
+#[cfg(windows)]
+mod windows_handoff;
 
 struct GuiLease {
     token: String,
@@ -52,6 +54,16 @@ enum Message {
         reply: SyncSender<Reply>,
         deadline: Instant,
     },
+    SshFilesResolved {
+        terminal: String,
+        lease: String,
+        host: String,
+        cwd: String,
+        source: (loomterm_runtime::term::ssh::Probe, u64),
+        route: Option<Vec<String>>,
+        reply: SyncSender<Reply>,
+        deadline: Instant,
+    },
     Closed,
 }
 
@@ -75,6 +87,35 @@ pub(crate) fn run(
     root: &std::path::Path,
     idle: Duration,
 ) -> anyhow::Result<()> {
+    run_daemon(
+        endpoint,
+        root,
+        idle,
+        #[cfg(windows)]
+        None,
+    )
+}
+
+#[cfg(windows)]
+pub(crate) fn run_with_handoff(
+    endpoint: &Endpoint,
+    root: &std::path::Path,
+    idle: Duration,
+    application: crate::windows_default_terminal::Application,
+    required: bool,
+) -> anyhow::Result<()> {
+    run_daemon(endpoint, root, idle, Some((application, required)))
+}
+
+fn run_daemon(
+    endpoint: &Endpoint,
+    root: &std::path::Path,
+    idle: Duration,
+    #[cfg(windows)] handoff_application: Option<(
+        crate::windows_default_terminal::Application,
+        bool,
+    )>,
+) -> anyhow::Result<()> {
     let mut listener = match endpoint.bind() {
         Ok(listener) => listener,
         Err(error) if error.kind() == io::ErrorKind::AddrInUse => return Ok(()),
@@ -87,7 +128,18 @@ pub(crate) fn run(
         root.join("shell-integration"),
     );
     let workspace = crate::workspace::Workspace::load(root);
-    thread::scope(|scope| serve(scope, &mut listener, instance, registry, workspace, idle))
+    thread::scope(|scope| {
+        serve(
+            scope,
+            &mut listener,
+            instance,
+            registry,
+            workspace,
+            idle,
+            #[cfg(windows)]
+            handoff_application,
+        )
+    })
 }
 
 fn serve<'scope>(
@@ -97,6 +149,10 @@ fn serve<'scope>(
     mut registry: Registry,
     mut workspace: crate::workspace::Workspace,
     idle: Duration,
+    #[cfg(windows)] handoff_application: Option<(
+        crate::windows_default_terminal::Application,
+        bool,
+    )>,
 ) -> anyhow::Result<()> {
     let mut clients = Clients::new(listener.wake_handle());
     let mut idle_deadline = Some(Instant::now() + idle);
@@ -105,8 +161,23 @@ fn serve<'scope>(
     let mut cleanup_error = None;
     let mut gui: Option<GuiLease> = None;
     let mut searching = false;
+    let mut resolving_ssh = false;
     let mut save_folders = None;
     let desktop = Arc::new(desktop::Desktop::new(listener.wake_handle()));
+    #[cfg(windows)]
+    let mut handoff = match handoff_application {
+        Some((application, required)) => {
+            match windows_handoff::Admission::register(listener.wake_handle(), application) {
+                Ok(admission) => Some(admission),
+                Err(error) if required => return Err(error).context("Register Terminal Handoff"),
+                Err(error) => {
+                    eprintln!("loomterm-daemon: register Terminal Handoff: {error:#}");
+                    None
+                }
+            }
+        }
+        None => None,
+    };
 
     loop {
         let mut final_folders = Vec::new();
@@ -263,6 +334,31 @@ fn serve<'scope>(
                     let _ = reply.send(result);
                     continue;
                 }
+                Message::SshFilesResolved {
+                    terminal,
+                    lease,
+                    host,
+                    cwd,
+                    source,
+                    mut route,
+                    reply,
+                    deadline,
+                } => {
+                    resolving_ssh = false;
+                    if stopping
+                        || deadline <= Instant::now()
+                        || !ssh_files_focused(gui.as_ref(), &lease, &terminal)
+                        || registry
+                            .ssh_files_source(&terminal, &host, &cwd)
+                            .ok()
+                            .flatten()
+                            != Some(source)
+                    {
+                        route = None;
+                    }
+                    let _ = reply.send(Reply::SshFilesRoute { route });
+                    continue;
+                }
                 Message::Closed => {
                     clients.active -= 1;
                     continue;
@@ -307,6 +403,57 @@ fn serve<'scope>(
                 Request::Inspect { terminal: id } => terminal(registry.inspect(&id, true)),
                 Request::TerminalMetadata { terminal: id } => {
                     terminal(registry.inspect(&id, false))
+                }
+                Request::SshFilesRoute {
+                    terminal,
+                    lease,
+                    host,
+                    cwd,
+                } => {
+                    if !ssh_files_focused(gui.as_ref(), &lease, &terminal) {
+                        error("An active GUI lease and focused Terminal are required")
+                    } else if stopping || resolving_ssh {
+                        Reply::SshFilesRoute { route: None }
+                    } else {
+                        match registry.ssh_files_source(&terminal, &host, &cwd) {
+                            Ok(Some(source)) => {
+                                let deadline = Instant::now() + REQUEST_TIME;
+                                let sender = clients.outgoing.clone();
+                                let wake = clients.wake.clone();
+                                let reply = response.clone();
+                                match thread::Builder::new()
+                                    .name("loomterm-ssh-route".into())
+                                    .spawn_scoped(scope, move || {
+                                        let route = source.0.resolve().ok().flatten();
+                                        if sender
+                                            .send(Message::SshFilesResolved {
+                                                terminal,
+                                                lease,
+                                                host,
+                                                cwd,
+                                                source,
+                                                route,
+                                                reply,
+                                                deadline,
+                                            })
+                                            .is_ok()
+                                        {
+                                            wake.wake();
+                                        }
+                                    }) {
+                                    Ok(_) => {
+                                        resolving_ssh = true;
+                                        continue;
+                                    }
+                                    Err(cause) => {
+                                        error(format!("start SSH Files resolver: {cause}"))
+                                    }
+                                }
+                            }
+                            Ok(None) => Reply::SshFilesRoute { route: None },
+                            Err(cause) => error(format!("read SSH Files source: {cause}")),
+                        }
+                    }
                 }
                 Request::Close { terminal: id } => {
                     if let Some(pane) = workspace.pane_for_terminal(&id) {
@@ -378,6 +525,14 @@ fn serve<'scope>(
                     lines,
                 } => match registry.read(&terminal, offset, lines) {
                     Ok(text) => Reply::Text { text },
+                    Err(cause) => error(format!("{cause:#}")),
+                },
+                Request::Tail { terminal, lines } => match registry.tail(&terminal, lines) {
+                    Ok(text) => Reply::Text { text },
+                    Err(cause) => error(format!("{cause:#}")),
+                },
+                Request::InputModes { terminal } => match registry.input_modes(&terminal) {
+                    Ok((modes, win32)) => Reply::InputModes { modes, win32 },
                     Err(cause) => error(format!("{cause:#}")),
                 },
                 Request::Configure {
@@ -680,6 +835,8 @@ fn serve<'scope>(
                         clients.journal.push(None, EventKind::Stopping, None);
                     }
                     stopping = true;
+                    #[cfg(windows)]
+                    drop(handoff.take());
                     idle_deadline = None;
                     registry.stop_all();
                     current_stop = Some(Stop {
@@ -690,6 +847,17 @@ fn serve<'scope>(
                 }
             };
             let _ = response.send(reply);
+        }
+
+        #[cfg(windows)]
+        if let Some(admission) = &mut handoff {
+            admission.drain(
+                &mut registry,
+                &mut workspace,
+                &desktop,
+                &clients.journal,
+                || gui.as_ref().is_some_and(|lease| !lease.owner.exited()),
+            );
         }
 
         if stopping && registry.len() == 0 {
@@ -729,6 +897,8 @@ fn serve<'scope>(
             Ok(connection) => connection,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => {
+                #[cfg(windows)]
+                drop(handoff.take());
                 if let Some(stop) = current_stop.take() {
                     let _ = stop.reply.send(self::error(format!(
                         "Daemon listener failed during shutdown: {error}"
@@ -749,6 +919,20 @@ fn serve<'scope>(
             Accept::TimedOut
                 if !stopping && idle_deadline.is_some_and(|due| due <= Instant::now()) =>
             {
+                #[cfg(windows)]
+                if handoff.as_mut().is_some_and(|admission| {
+                    !admission.close_if_empty(
+                        &mut registry,
+                        &mut workspace,
+                        &desktop,
+                        &clients.journal,
+                    )
+                }) {
+                    idle_deadline = None;
+                    continue;
+                }
+                #[cfg(windows)]
+                drop(handoff.take());
                 if let Err(error) = workspace.save_folders() {
                     eprintln!("Save Workspace folders: {error:#}");
                 }
@@ -888,6 +1072,14 @@ fn gui_control(
     operation: impl FnOnce() -> anyhow::Result<()>,
 ) -> Reply {
     gui_reply(lease, token, || unit(operation()))
+}
+
+fn ssh_files_focused(gui: Option<&GuiLease>, token: &str, terminal: &str) -> bool {
+    gui.is_some_and(|lease| {
+        lease.token == token
+            && lease.expires > Instant::now()
+            && lease.graphics.as_deref() == Some(terminal)
+    })
 }
 
 fn gui_reply(

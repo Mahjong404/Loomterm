@@ -1,6 +1,7 @@
 # Linux packages
 
-The Linux release uses one x86_64 binary for the tarball, DEB, AppImage and RPM.
+The Linux release builds the same x86_64 Client and Daemon executables for
+the tarball, DEB, AppImage and RPM.
 The Docker builder uses Ubuntu 22.04 and Rust 1.95.0, the toolchain pinned by
 `rust-toolchain.toml`. The build baseline is glibc 2.35; a package does not make
 a newer binary compatible with an older glibc.
@@ -20,7 +21,7 @@ bridge network. Cargo downloads and compilation are cached under
 `target/linux-cargo` and `target/linux-build`. `CARGO_BUILD_JOBS` sets the job
 count, which defaults to two to limit memory use.
 
-This builds the release binary once and writes these files to `target/release`,
+This builds both release executables once and writes these files to `target/release`,
 where `VERSION` is read from Cargo's package metadata:
 
 | Format | File |
@@ -41,9 +42,9 @@ their format through Docker. The tar script retains native ARM64 builds and
 their original host architecture suffix; these need validation on ARM hardware.
 The new formats and aggregate script require x86_64.
 
-To skip compilation, pass `LINUX_BINARY` in a prepared build environment and
-choose the output directory with `LINUX_OUT_DIR`. Native tools are required;
-the AppImage bundler uses Ubuntu's library paths and license records:
+To skip compilation, pass the Client path as `LINUX_BINARY` with the matching
+`loomterm-daemon` alongside it. Choose the output directory with `LINUX_OUT_DIR`.
+The AppImage bundler uses Ubuntu's native tools, library paths and license records:
 
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" \
@@ -53,12 +54,12 @@ docker run --rm --user "$(id -u):$(id -g)" \
   loomterm-release scripts/linux-deb.sh
 ```
 
-Native packages install the binary in `/usr/bin`, the shared desktop entry in
+Native packages install both executables in `/usr/bin`, the desktop entry in
 `/usr/share/applications`, and the existing SVG under the hicolor icon theme.
 ELF dependency scans supply native library requirements. Libraries loaded at
 runtime and external programs need explicit requirements as well: Git uses
 `git`, update checks use `curl`, and desktop links use `xdg-open`.
-Native package copies are stripped; the tarball keeps the original binary.
+Native packages strip both executables. The tarball keeps the original binaries.
 RPM builds use an isolated temporary database, so an unprivileged builder
 does not need a user or system RPM database.
 `man loomterm` describes startup and the settings location.

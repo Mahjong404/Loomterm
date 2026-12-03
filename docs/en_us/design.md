@@ -77,15 +77,27 @@ Remote text updates, controls, and pixel pages run independently. Looping animat
 
 ## Stage 2F shared layout and persistence
 
-Stage 2E has landed. The 2F candidate adds Daemon-owned layout, group, and split RPCs backed by the shared split tree. Persistent layout IDs are separate from Terminal IDs scoped to the current Daemon instance. Windows x64 coverage verifies preservation of a damaged file, layout retention across restart, and rejection of workspace edits from a retired instance. The native workspace candidate opens with `--workspace` and reuses the Terminal renderer, Files, Git, and Settings components. The default entry point, interaction parity with the existing workspace, system Handoff, and integration performance still require acceptance.
+Stage 2F has landed. The Daemon owns layout, group, and split state, and the RPCs reuse the shared split tree. Persistent layout IDs are separate from Terminal IDs scoped to the current Daemon instance. Windows x64 coverage includes preservation of a damaged file, layout retention across restart, rejection of workspace edits from a retired instance, and retention of the last local directory reported by a Shell. The native Workspace reuses the Terminal renderer, Files, Git, and Settings components. Stage 2G supplies the default entry point.
 
-The Workspace shares theme, Settings, and window initialization with the existing interface. Its sidebars reuse the collapse controls and width persistence. Tabs show the active Pane's directory and OSC agent status. Running Terminals retain their OSC color overrides. External Herdr status and remote Files still need integration.
+The Workspace shares theme, Settings, and window initialization with the existing interface. Its sidebars reuse the collapse controls and width persistence. Tabs show the active Pane's directory and OSC agent status. Running Terminals retain their OSC color overrides. Stage 2G integrates external Herdr status into Daemon metadata and supplies a remote Files route for the focused SSH Terminal. End-to-end verification of remote Files remains pending.
+
+## Stage 2G integration
+
+The integration candidate uses `Hello` to verify the protocol version of the paired Client and Daemon during connection. Startup reports an incompatible version and leaves the running instance intact. Windows NSIS, the Linux packaging scripts, and the macOS App Bundle stage both executables from the same build.
+
+The Windows package includes `loomterm-handoff.exe` and the matching OpenConsole COM proxy. Explicit default-Terminal setup records and replaces the user's current selection. Restoration removes registrations owned by that installation. The Daemon adopts ConPTY and binds the Terminal before returning pipes to the caller. The persisted workspace excludes the adopted process, its handles, and its Pane. Controlled native tests cover class registration, argument rejection, Runtime ownership, and cleanup. System-triggered cold startup, cross-process marshaling, early launcher exit, the ARM64 proxy, and activation of an existing GUI still require verification in an isolated Windows user session.
+
+The integration candidate opens the Daemon Workspace by default and uses the existing directory and `-e` arguments to create Daemon-owned Tabs. Windows verification covers a directory with spaces, an explicit program, and the existing Tabs. The shell-owning Embedded path remains available through `--embedded` for comparison. Real system associations and macOS folder opens still need platform verification.
+
+The application sets the process identity before opening the first window. Native Explorer verification on the Windows Default desktop showed both the main window and Settings in one taskbar group. The original `loomterm ctl` commands honor the Command line control setting and use the same-user endpoint of the current Daemon instance. Reads retain the original tail semantics and request a smaller line count if the reply would exceed the IPC limit. Key input queries the current input modes without generating a Surface.
+
+The first internal product version is 0.0.1. Windows EXE metadata and package scripts take the version from Cargo. The Windows x64 ZIP candidate passed a no-argument launch from a separate extract directory and a six-Pane reconnect test. The final internal build comes from the merged source. Public tagging and distribution follow desktop acceptance.
 
 ## Stage 2 closeout and preparation
 
 After 2F and 2G merge, complete the following in order before starting Stage 3.
 
-1. Integrate ELYTerminal v0.2.8 in a dedicated PR. Use release commit `e088a7b8d52a07018373a7f3eecfb7f0f949b718`, adapt upstream changes to the corresponding Client, Daemon, and Runtime layers, and assess dependency upgrades separately. [Upstream release](https://github.com/ELY-Open-Source/ELYTerminal/releases/tag/v0.2.8)
+1. Integrate ELYTerminal v0.2.8 and its toolchain and GPUI dependency upgrades in a dedicated PR in the current session. Use release commit `e088a7b8d52a07018373a7f3eecfb7f0f949b718` and adapt upstream changes to the corresponding Client, Daemon, and Runtime layers. [Upstream release](https://github.com/ELY-Open-Source/ELYTerminal/releases/tag/v0.2.8)
 2. Consolidate the bilingual engineering documentation and upstream references. Verify source references, decisions, links, and versions.
 3. Use a separate session and the local `docs/clear.md` procedure for project cleanup. Preserve active branches, evidence, baselines, and user data.
 4. Assign independent reviewers to audit Stage 2 code and architecture, including lifecycle, concurrency, persistence, desktop services, algorithms, resource use, and compatibility.
