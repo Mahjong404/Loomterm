@@ -196,7 +196,7 @@ fn workspace_restores_layout_and_rejects_stale_instance_edits() {
 fn damaged_workspace_document_does_not_block_a_headless_terminal() {
     let daemon = Instance::new();
     let state = daemon.root.join("state");
-    fs::create_dir(&state).unwrap();
+    create_state_directory(&state);
     let path = state.join("workspace.json");
     fs::write(&path, b"{broken").unwrap();
     let response = daemon.work();
@@ -206,6 +206,16 @@ fn damaged_workspace_document_does_not_block_a_headless_terminal() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("Decode"));
     daemon.call(&["stop"]);
     assert_eq!(fs::read(path).unwrap(), b"{broken");
+}
+
+fn create_state_directory(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+    }
+    #[cfg(not(unix))]
+    fs::create_dir(path).unwrap();
 }
 
 #[cfg(unix)]
@@ -309,11 +319,11 @@ fn daemon_owns_real_shells_and_can_restart() {
 #[cfg(unix)]
 #[test]
 fn recovers_a_stale_socket_but_preserves_a_non_socket_endpoint() {
-    use std::os::unix::{fs::DirBuilderExt, net::UnixListener};
+    use std::os::unix::net::UnixListener;
 
     let instance = Instance::new();
     let state = instance.root.join("state");
-    fs::DirBuilder::new().mode(0o700).create(&state).unwrap();
+    create_state_directory(&state);
     let endpoint = state.join("control.sock");
     let listener = UnixListener::bind(&endpoint).unwrap();
     drop(listener);
