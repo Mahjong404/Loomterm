@@ -6,6 +6,7 @@ mod workspace;
 use std::{collections::BTreeMap, ffi::OsString, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use alacritty_terminal::{
+    grid::GridCell,
     term::{TermMode, color::Colors},
     vte::ansi::CursorShape,
 };
@@ -644,7 +645,17 @@ impl Render for RemoteTerminal {
             ),
         );
         let bar = self.toolbar(cx);
-        let scrollbar = self.viewport.as_ref().and_then(|(header, _)| {
+        let scrollbar = self.viewport.as_ref().and_then(|(header, cells)| {
+            // History can survive a screen clear or a full-screen application.
+            // Keep wheel access to it without drawing a thumb over an unfilled live view.
+            let fills_screen = header.cursor.point.line >= header.lines as i32 - 1
+                || cells
+                    .rchunks(header.columns)
+                    .next()
+                    .is_some_and(|row| row.iter().any(|cell| !cell.is_empty()));
+            if header.display_offset == 0 && !fills_screen {
+                return None;
+            }
             scrollbar::bar(
                 Span::new(header.history_size, header.lines, header.display_offset),
                 self.focus.clone(),

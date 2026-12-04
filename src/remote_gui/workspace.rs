@@ -10,7 +10,7 @@ use ely_gpui_component::{
     forms::TextInput,
     i18n::text,
     layout::SplitPane,
-    lists::ListItem,
+    lists::{List, ListItem},
     menus::ContextMenu,
     motion,
     primitives::{IconName, Tooltip},
@@ -18,14 +18,14 @@ use ely_gpui_component::{
     theme::{ActiveTheme, ControlSize, IconSize},
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Context, Entity, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, Window, div, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    div, prelude::FluentBuilder, px,
 };
 use loomterm_daemon::{
     layout::{Axis, Layout},
     protocol::{AgentPhase, TerminalState, TerminalStatus},
-    workspace::{Edit, Group, Launch, PaneId, Tab, TabId, WorkspacePage},
+    workspace::{Edit, Group, GroupId, Launch, PaneId, Tab, TabId, WorkspacePage},
 };
 
 use crate::{
@@ -847,11 +847,6 @@ impl Render for RemoteWorkspace {
             .headers(!window.is_fullscreen())
             .on_close(|window, _| window.remove_window());
         // Animate the column content so pane geometry changes only once per toggle.
-        let entrance = || {
-            Animation::new(motion::duration(motion::BASE, cx)).with_easing(motion::ease_out_cubic)
-        };
-        let sessions_entrance = entrance();
-        let panel_entrance = entrance();
         let mut left = Some(left);
         if settings.show_sessions {
             let home = dirs::home_dir();
@@ -908,27 +903,58 @@ impl Render for RemoteWorkspace {
                 };
                 self.tab_menu(item, index, tab, cx)
             };
+            let block = |group: Option<GroupId>| {
+                let rows = self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, tab)| tab.group == group)
+                    .collect::<Vec<_>>();
+                if settings.drag_sessions {
+                    let key = ("tab-block", group.map_or(0, |id| id.0) as usize);
+                    let ids = rows.iter().map(|(_, tab)| tab.id).collect::<Vec<_>>();
+                    let workspace = cx.entity();
+                    let reorder = motion::Reorder::new(key).on_reorder(move |from, to, _, cx| {
+                        workspace.update(cx, |this, cx| {
+                            let (Some(&tab), Some(&target)) = (ids.get(from), ids.get(to)) else {
+                                return;
+                            };
+                            if let Some(index) = this
+                                .tabs
+                                .iter()
+                                .position(|entry| entry.id == target && entry.group == group)
+                                && this
+                                    .tabs
+                                    .iter()
+                                    .any(|entry| entry.id == tab && entry.group == group)
+                            {
+                                this.edit(Edit::MoveTab { tab, index }, cx);
+                            }
+                        });
+                    });
+                    rows.into_iter()
+                        .fold(reorder, |list, entry| {
+                            let id = entry.1.id.0.to_string();
+                            list.row(id, div().pb_0p5().child(row(entry)))
+                        })
+                        .into_any_element()
+                } else {
+                    List::new()
+                        .children(rows.into_iter().map(row))
+                        .into_any_element()
+                }
+            };
             let mut list = div()
                 .id("workspace-tabs")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
                 .p_2()
-                .children(
-                    self.tabs
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, tab)| tab.group.is_none())
-                        .map(row),
-                );
+                .child(block(None));
             for group in &self.groups {
-                list = list.child(self.group_header(group, cx)).children(
-                    self.tabs
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, tab)| tab.group == Some(group.id))
-                        .map(row),
-                );
+                list = list
+                    .child(self.group_header(group, cx))
+                    .child(block(Some(group.id)));
             }
             shell = shell.column(
                 self.side_column(Side::Sessions, cx)
@@ -942,10 +968,7 @@ impl Render for RemoteWorkspace {
                             .flex_col()
                             .size_full()
                             .child(list)
-                            .children(self.pinned_commands(cx))
-                            .with_animation("sessions-entrance", sessions_entrance, |column, t| {
-                                column.opacity(t)
-                            }),
+                            .children(self.pinned_commands(cx)),
                     ),
             );
         }
@@ -989,10 +1012,7 @@ impl Render for RemoteWorkspace {
                         .flex_col()
                         .size_full()
                         .child(div().flex().justify_center().px_2().pt_2().child(switch))
-                        .child(div().flex_1().min_h_0().p_2().child(panel))
-                        .with_animation("panel-entrance", panel_entrance, |column, t| {
-                            column.opacity(t)
-                        }),
+                        .child(div().flex_1().min_h_0().p_2().child(panel)),
                 ),
             );
         } else {
