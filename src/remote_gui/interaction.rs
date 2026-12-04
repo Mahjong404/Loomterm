@@ -16,17 +16,52 @@ use loomterm_runtime::term::mouse::{self, Button, Format, Gesture, MouseMode, Re
 
 #[derive(Default)]
 pub(super) struct Pointer {
-    anchor: Option<usize>,
-    end: Option<usize>,
+    anchor: Option<GridPoint>,
+    end: Option<GridPoint>,
     down: Option<Button>,
     last: Option<usize>,
+    drag_cell: Option<usize>,
 }
 
 impl Pointer {
-    pub(super) fn range(&self) -> Option<std::ops::RangeInclusive<usize>> {
+    fn range(&self) -> Option<SelectionRange> {
         let (a, b) = (self.anchor?, self.end?);
-        Some(a.min(b)..=a.max(b))
+        Some(SelectionRange {
+            start: a.min(b),
+            end: a.max(b),
+            is_block: false,
+        })
     }
+
+    pub(super) fn update_viewport(&mut self, old: &SurfaceHeader, new: &SurfaceHeader) {
+        if old.grid_epoch != new.grid_epoch
+            || old.columns != new.columns
+            || old.lines != new.lines
+            || (old.modes ^ new.modes) & TermMode::ALT_SCREEN.bits() != 0
+        {
+            *self = Self::default();
+        } else if old.display_offset != new.display_offset {
+            self.last = None;
+            if self.down == Some(Button::Left)
+                && let Some(index) = self.drag_cell
+            {
+                self.end = Some(grid_point(new, index));
+            }
+        }
+    }
+}
+
+fn grid_point(header: &SurfaceHeader, index: usize) -> GridPoint {
+    GridPoint::new(
+        Line((index / header.columns) as i32 - header.display_offset as i32),
+        Column(index % header.columns),
+    )
+}
+
+fn visible_index(header: &SurfaceHeader, point: GridPoint) -> Option<usize> {
+    let row = usize::try_from(point.line.0 + header.display_offset as i32).ok()?;
+    (row < header.lines && point.column.0 < header.columns)
+        .then_some(row * header.columns + point.column.0)
 }
 
 fn copy_text(cells: &[Cell], columns: usize, selection: std::ops::RangeInclusive<usize>) -> String {
@@ -59,19 +94,7 @@ impl RemoteTerminal {
         let Some((header, cells)) = &self.viewport else {
             return;
         };
-        let selection = self.pointer.range().map(|range| {
-            let point = |i: usize| {
-                GridPoint::new(
-                    Line((i / header.columns) as i32 - header.display_offset as i32),
-                    Column(i % header.columns),
-                )
-            };
-            SelectionRange {
-                start: point(*range.start()),
-                end: point(*range.end()),
-                is_block: false,
-            }
-        });
+        let selection = self.pointer.range();
         match header.colors().and_then(|colors| {
             let ink = Ink::new(&self.theme, &colors);
             let wash = self.theme.cursor;
@@ -208,8 +231,12 @@ impl RemoteTerminal {
                             cx,
                         ) && button == Button::Left
                         {
-                            view.pointer.anchor = Some(idx);
+                            view.pointer.anchor = view
+                                .viewport
+                                .as_ref()
+                                .map(|(header, _)| grid_point(header, idx));
                             view.pointer.end = None;
+                            view.pointer.drag_cell = Some(idx);
                             view.reproject();
                             cx.notify();
                         }
@@ -251,12 +278,16 @@ impl RemoteTerminal {
             ) && view.pointer.down == Some(Button::Left)
                 && view.pointer.anchor.is_some()
             {
-                view.pointer.end = Some(idx);
+                view.pointer.end = view
+                    .viewport
+                    .as_ref()
+                    .map(|(header, _)| grid_point(header, idx));
+                view.pointer.drag_cell = Some(idx);
                 view.reproject();
                 cx.notify();
             }
         }))
-        .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
+        .on_scroll(cx.listener(|view, event: &ScrollEvent, _, cx| {
             let height = px(view.settings.font_size * view.settings.line_height);
             view.scroll += event.delta.pixel_delta(height).y / height;
             let lines = view.scroll.trunc() as i32;
@@ -303,18 +334,62 @@ impl RemoteTerminal {
         }
     }
 
-    fn copy(&self, cx: &mut Context<Self>) {
-        if let (Some(range), Some((header, cells))) = (self.pointer.range(), self.viewport.as_ref())
-        {
+    pub(super) fn copy(&self, cx: &mut Context<Self>) {
+        let (Some(range), Some((header, cells))) = (self.pointer.range(), self.viewport.as_ref())
+        else {
+            return;
+        };
+        if let (Some(start), Some(end)) = (
+            visible_index(header, range.start),
+            visible_index(header, range.end),
+        ) {
             cx.write_to_clipboard(ClipboardItem::new_string(copy_text(
                 cells,
                 header.columns,
-                range,
+                start..=end,
             )));
+            return;
+        }
+        let (reply, result) = futures::channel::oneshot::channel();
+        let terminal = self.active.clone();
+        let command = Command::CopySelection {
+            grid_epoch: header.grid_epoch,
+            start: range.start.into(),
+            end: range.end.into(),
+            reply,
+        };
+        if self.connection.send(terminal.clone(), command).is_ok() {
+            cx.spawn(async move |view, cx| {
+                if let Ok(result) = result.await {
+                    let _ = view.update(cx, |view, cx| {
+                        if view.active == terminal && view.visible {
+                            match result {
+                                Ok(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                                Err(error) => {
+                                    view.notice = Some(format!("{error:#}"));
+                                    cx.notify();
+                                }
+                            }
+                        }
+                    });
+                }
+            })
+            .detach();
         }
     }
 
-    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn select_visible(&mut self, cx: &mut Context<Self>) {
+        if let Some((header, cells)) = &self.viewport
+            && let Some(last) = cells.len().checked_sub(1)
+        {
+            self.pointer.anchor = Some(grid_point(header, 0));
+            self.pointer.end = Some(grid_point(header, last));
+            self.reproject();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.query.is_none() {
             let query = cx.new(|cx| TextInput::new(window, cx));
             let input = cx.subscribe_in(&query, window, |view, _, event, _, cx| match event {
@@ -370,6 +445,25 @@ impl RemoteTerminal {
         cx.notify();
     }
 
+    pub(super) fn paste(&mut self, cx: &mut Context<Self>) {
+        if self.modes.contains(TermMode::PASTE_EVENTS) {
+            self.clipboard_paste_event(cx);
+            return;
+        }
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            let bracketed = self.modes.contains(TermMode::BRACKETED_PASTE);
+            if text.len() > loomterm_daemon::protocol::MAX_FRAME {
+                self.notice = Some("Paste exceeds the Terminal input limit".into());
+                cx.notify();
+            } else if self.settings.paste_protection && !bracketed && text.contains(['\n', '\r']) {
+                self.paste = Some(text);
+                cx.notify();
+            } else {
+                self.send_paste(&text, cx);
+            }
+        }
+    }
+
     pub(super) fn shortcuts(
         &mut self,
         event: &KeyDownEvent,
@@ -393,41 +487,12 @@ impl RemoteTerminal {
                 return true;
             }
             cx.notify();
-        } else if command && !mods.alt && key == "f" {
-            self.open_find(window, cx);
         } else if key == "escape" && self.query.is_some() {
             self.close_find(window, cx);
         } else if !self.focus.is_focused(window) {
             return false;
-        } else if command && !mods.alt {
-            match key {
-                "c" => self.copy(cx),
-                "v" => {
-                    if self.modes.contains(TermMode::PASTE_EVENTS) {
-                        self.clipboard_paste_event(cx);
-                        return true;
-                    }
-                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        let bracketed = self.modes.contains(TermMode::BRACKETED_PASTE);
-                        if text.len() > loomterm_daemon::protocol::MAX_FRAME {
-                            self.notice = Some("Paste exceeds the Terminal input limit".into());
-                            cx.notify();
-                        } else if self.settings.paste_protection
-                            && !bracketed
-                            && text.contains(['\n', '\r'])
-                        {
-                            self.paste = Some(text);
-                            cx.notify();
-                        } else {
-                            self.send_paste(&text, cx);
-                        }
-                    }
-                }
-                "t" if self.standalone => {
-                    self.send(Command::New, cx);
-                }
-                _ => return false,
-            }
+        } else if command && !mods.alt && key == "t" && self.standalone {
+            self.send(Command::New, cx);
         } else if mods.shift && matches!(key, "pageup" | "pagedown") {
             let rows = self.size.map_or(24, |(_, rows, _, _)| i32::from(rows));
             self.send(

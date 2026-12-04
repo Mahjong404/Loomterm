@@ -1,3 +1,4 @@
+pub mod clear;
 pub mod clipboard;
 #[cfg(windows)]
 pub mod env;

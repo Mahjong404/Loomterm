@@ -4,19 +4,20 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context as _, bail, ensure};
 use ely_gpui_component::forms::{Copy, Paste, SelectAll};
+use ely_gpui_component::i18n::text;
 use gpui::{
-    Action, App, DummyKeyboardMapper, Global, KeyBinding, KeyBindingContextPredicate, Keystroke,
-    Modifiers, NoAction,
+    Action, App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, Modifiers, NoAction,
+    SharedString,
 };
 
 use crate::{
-    menus::{self, Bigger, Minimize, Quit, ResetSize, Smaller, ToggleFullScreen},
+    menus::{self, Bigger, Minimize, OS, Quit, ResetSize, Smaller, ToggleFullScreen},
     sessions::Toward,
     settings::{
         SettingsStore,
         window::{self, CloseSettings, OpenSettings},
     },
-    term::input::{self, Clear, Find, FindNewer, NextPrompt, PreviousPrompt},
+    term::input::{self, Clear, Find, FindNewer, NextPrompt, PreviousPrompt, ResetInputModes},
     workspace::{
         self, CloseSession, LastSession, MovePane, NewSession, NextPane, NextSession, PreviousPane,
         PreviousSession, SelectSession, SplitDown, SplitRight, TogglePanel, ToggleSessions,
@@ -50,6 +51,25 @@ pub struct Command {
 }
 
 impl Command {
+    pub fn context(&self) -> Option<&'static str> {
+        self.context
+    }
+
+    pub fn pinnable(&self) -> bool {
+        !matches!(self.context, Some(input::FIND_INPUT | window::CONTEXT))
+    }
+
+    pub fn action(&self) -> Box<dyn Action> {
+        self.action.boxed_clone()
+    }
+
+    pub fn title(&self, cx: &App) -> SharedString {
+        match self.number {
+            Some(number) => text(cx, self.label, &[("number", &number.to_string())]),
+            None => text(cx, self.label, &[]),
+        }
+    }
+
     /// Its keys: the settings', else its own.
     pub fn keys(&self, shortcuts: &Shortcuts, commands: &[Command]) -> Vec<String> {
         match shortcuts.get(&self.name) {
@@ -70,7 +90,7 @@ impl Command {
         shortcuts: &Shortcuts,
         commands: &'a [Command],
     ) -> Option<&'a Command> {
-        let stroke = |key: &str| Keystroke::parse(key).ok().map(|stroke| stroke.unparse());
+        let stroke = |key: &str| Some(Keystroke::parse_with_os(key, OS).ok()?.unparse(OS));
         let own = stroke(key)?;
         commands.iter().find(|other| {
             other.name != self.name
@@ -276,6 +296,14 @@ pub fn commands() -> Vec<Command> {
             Box::new(Clear),
         ),
         command(
+            "reset_input_modes",
+            edit,
+            "et.keys.reset_input_modes",
+            term,
+            on(&["cmd-r"], &["ctrl-shift-r"]),
+            Box::new(ResetInputModes),
+        ),
+        command(
             "previous_prompt",
             view,
             "et.keys.previous_prompt",
@@ -387,14 +415,14 @@ pub fn check(shortcuts: &Shortcuts) -> anyhow::Result<()> {
     let mut held: Vec<(String, &Command)> = Vec::new();
     for command in &commands {
         for key in command.keys(shortcuts, &commands) {
-            let stroke = Keystroke::parse(&key)
+            let stroke = Keystroke::parse_with_os(&key, OS)
                 .with_context(|| format!("shortcuts: {}'s {key:?} is no key", command.name))?;
             // gpui reads any word as a key's name.
             let named = !stroke.key.is_empty()
                 && !stroke.key.contains(char::is_whitespace)
                 && !MODIFIERS.contains(&stroke.key.as_str());
             ensure!(named, "shortcuts: {}'s {key:?} names no key", command.name);
-            let stroke = stroke.unparse();
+            let stroke = stroke.unparse(OS);
             ensure!(
                 !FOCUS_KEYS.contains(&stroke.as_str()),
                 "shortcuts: {key} moves the focus and goes to the terminal's program, so {} cannot take it",
@@ -470,15 +498,8 @@ pub fn apply(cx: &mut App) {
         });
         for key in command.keys(&shortcuts, &commands) {
             let action = command.action.boxed_clone();
-            let binding = KeyBinding::load(
-                &key,
-                action,
-                context.clone(),
-                false,
-                None,
-                &DummyKeyboardMapper,
-            )
-            .expect("the settings checked the key");
+            let binding = KeyBinding::load(&key, action, context.clone(), false, None, cx)
+                .expect("the settings checked the key");
             bindings.push(binding);
         }
     }

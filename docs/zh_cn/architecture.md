@@ -18,8 +18,8 @@ Loomterm 是基于 ELYTerminal 二次开发的、面向开发者、终端重度�
 
 | 层 | 选型与原则 |
 | --- | --- |
-| GUI Runtime | GPUI / GPUI Platform 0.3.8，保留 ELY 的 Windows、macOS、Linux 平台 Fork |
-| GUI 组件 | Ely-GPUI-Components 0.1.1 为主要组件库，gpui-kit 0.7.2 为补充 |
+| GUI Runtime | GPUI / GPUI Platform 0.3.14，保留 ELY 的 Windows、macOS、Linux 平台 Fork |
+| GUI 组件 | Ely-GPUI-Components 0.2.0 为主要组件库，gpui-kit 0.11.0 为补充 |
 | 语言 | Rust，工具链按固定上游和兼容性验证确定 |
 | Terminal Engine | ELYTerminal 当前采用的 Alacritty Terminal Fork |
 | VT Parser | ELYTerminal 当前采用的 VTE Fork |
@@ -32,9 +32,9 @@ Loomterm 是基于 ELYTerminal 二次开发的、面向开发者、终端重度�
 
 ### 2.1 固定基线
 
-采用 ELYTerminal 0.2.7 的 `f62f081f3f2cad6b779a9a9678be513739206933`。Terminal Engine 固定 Alacritty Terminal 0.26.0，VTE 固定 0.15.0，Windows 使用 Microsoft ConPTY 1.24.261001001。完整 SHA、Features、平台 Patch 和许可见 [上游来源](upstream.md)。
+采用 ELYTerminal 0.2.8 的功能与依赖。Terminal Engine 固定 Alacritty Terminal 0.26.0，VTE 固定 0.15.0，Windows 使用 Microsoft ConPTY 1.24.261001001。完整 SHA、Features、平台 Patch 和许可见 [上游来源](upstream.md)。
 
-复用现有 ELYTerminal 界面及交互。新增 UI 优先采用 Ely-GPUI-Components，Ely 无法满足实际需要时再用 gpui-kit。两个组件库共用 GPUI 0.3.8，gpui-kit 以 `default-features = false` 和 `["component", "assets"]` 纳入锁文件。当前版本继续采用 ELY 的三平台 Fork。GPUI 0.3.14 和 Zed 独立 GPUI 仓库属于后续选型范围。
+复用现有 ELYTerminal 界面及交互。新增 UI 优先采用 Ely-GPUI-Components，Ely 无法满足实际需要时再用 gpui-kit。两个组件库共用 GPUI 0.3.14，gpui-kit 以 `default-features = false` 和 `["component", "assets"]` 纳入锁文件。
 
 初始化仅接入 Kit 依赖。实际采用 Kit 组件时再引入它所需的初始化、资产和 Theme。相同资产路径以 ELY 的现有行为优先。沿用上游设计与许可证，保留可追踪的源码变更。
 
@@ -197,6 +197,8 @@ Windows 使用限制到当前用户 SID 的本地命名管道，首管道实例�
 - **任务恢复**作为后续专项，使用 Agent 原生 Resume、可恢复 Session、任务上下文和工作进度，并结合 Terminal History 恢复。恢复内容和历史并不恢复原 OS 进程。可能有副作用的任务由用户或明确授权的恢复流程启动。
 
 ## 8. Client、窗口和输入控制
+
+命令面板和固定命令使用活动 Pane 的快捷键 Action。清除历史、滚动和重置模式由 Daemon 的 Runtime 执行。Shell Integration 根据受支持的交互式 Shell 的命令结束信号自动重置输入模式，因此 GUI 分离后仍然生效。
 
 Daemon Workspace 与上游对照入口共用应用及窗口初始化。Client 管理主题、窗口、Settings 和侧栏呈现。Daemon 提供当前 Pane 的目录与聚合状态，并独立发布布局和 Terminal 元数据。修改共享布局沿用原 Terminal。
 

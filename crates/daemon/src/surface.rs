@@ -297,6 +297,7 @@ impl From<SelectionRange> for SurfaceSelection {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SurfaceHeader {
     pub revision: u64,
+    pub grid_epoch: u64,
     pub columns: usize,
     pub lines: usize,
     pub display_offset: usize,
@@ -460,6 +461,7 @@ impl Surface {
         let content = term.renderable_content();
         let header = SurfaceHeader {
             revision,
+            grid_epoch: 0,
             columns,
             lines,
             display_offset: content.display_offset,

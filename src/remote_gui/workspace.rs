@@ -10,8 +10,9 @@ use ely_gpui_component::{
     forms::TextInput,
     i18n::text,
     layout::SplitPane,
-    lists::ListItem,
+    lists::{List, ListItem},
     menus::ContextMenu,
+    motion,
     primitives::{IconName, Tooltip},
     shell::{ColumnShell, ResizeBorder, ShellColumn},
     theme::{ActiveTheme, ControlSize, IconSize},
@@ -24,7 +25,7 @@ use gpui::{
 use loomterm_daemon::{
     layout::{Axis, Layout},
     protocol::{AgentPhase, TerminalState, TerminalStatus},
-    workspace::{Edit, Group, Launch, PaneId, Tab, TabId, WorkspacePage},
+    workspace::{Edit, Group, GroupId, Launch, PaneId, Tab, TabId, WorkspacePage},
 };
 
 use crate::{
@@ -47,6 +48,8 @@ use crate::{
 
 use super::{Command, Connection, RemoteTerminal, Update, Updates, network::LaunchDefaults};
 
+#[path = "workspace_commands.rs"]
+mod commands;
 #[path = "workspace_menu.rs"]
 mod menu;
 #[path = "ssh.rs"]
@@ -70,8 +73,18 @@ pub fn open_workspace(
             shell_integration: Some(false),
         }),
         (Some(folder), None) => Some(shell_at(folder, settings)),
-        (None, None) => None,
-    };
+        (None, None) => asked.title.as_ref().map(|_| {
+            let home = || dirs::home_dir().unwrap_or_else(|| root.clone());
+            let folder = match settings.start_in {
+                StartIn::Folder => {
+                    crate::settings::start_folder(&settings.start_folder).unwrap_or_else(|_| home())
+                }
+                StartIn::Home | StartIn::Session => home(),
+            };
+            shell_at(folder, settings)
+        }),
+    }
+    .map(|launch| (launch, asked.title.unwrap_or_default()));
     let (connection, updates, completed) =
         Connection::open_workspace(root, LaunchDefaults::new(settings, &theme))?;
     let quit = connection.clone();
@@ -139,7 +152,7 @@ pub fn open_dropped_folder(url: &str, cx: &mut App) -> Option<anyhow::Result<()>
                     workspace.initial.is_none(),
                     "Workspace already has a pending launch"
                 );
-                workspace.initial = Some(launch);
+                workspace.initial = Some((launch, String::new()));
             } else {
                 workspace.launch_tab(launch, cx);
             }
@@ -171,7 +184,7 @@ struct RemoteWorkspace {
     background: Blur,
     dragged: Dragged,
     revision: Option<u64>,
-    initial: Option<Launch>,
+    initial: Option<(Launch, String)>,
     tabs: Vec<Tab>,
     groups: Vec<Group>,
     selected: Option<TabId>,
@@ -188,6 +201,7 @@ struct RemoteWorkspace {
     notice: Option<String>,
     resize: Option<Task<()>>,
     editing: Option<menu::Editing>,
+    commands_open: bool,
     _updates: Task<()>,
     _settings: Subscription,
     _palette: Subscription,
@@ -200,7 +214,7 @@ impl RemoteWorkspace {
         connection: Connection,
         mut updates: Updates,
         theme: themes::TerminalTheme,
-        initial: Option<Launch>,
+        initial: Option<(Launch, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -269,6 +283,7 @@ impl RemoteWorkspace {
             notice: None,
             resize: None,
             editing: None,
+            commands_open: false,
             _updates: updates,
             _settings: settings,
             _palette: palette,
@@ -470,8 +485,8 @@ impl RemoteWorkspace {
             self.viewports(None);
             window.set_window_title(actions::TITLE);
         }
-        if let Some(launch) = self.initial.take() {
-            self.launch_tab(launch, cx);
+        if let Some((launch, name)) = self.initial.take() {
+            self.edit(Edit::NewTab { launch, name }, cx);
         } else if first_view && self.tabs.is_empty() {
             self.new_tab(cx);
         }
@@ -717,7 +732,6 @@ impl RemoteWorkspace {
     fn draw(
         &self,
         tab: TabId,
-        focused: PaneId,
         layout: &Layout<PaneId>,
         window: &Window,
         cx: &Context<Self>,
@@ -739,19 +753,12 @@ impl RemoteWorkspace {
                         },
                         |pane| pane.view.clone().into_any_element(),
                     );
-                let edge = if id == focused {
-                    cx.theme().colors.border_strong
-                } else {
-                    cx.theme().colors.border
-                };
                 div()
                     .size_full()
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
                     .relative()
-                    .border_1()
-                    .border_color(edge)
                     .child(content)
                     .into_any_element()
             }
@@ -790,8 +797,8 @@ impl RemoteWorkspace {
                         }));
                     });
                 })
-                .pane(self.draw(tab, focused, lhs, window, cx))
-                .pane(self.draw(tab, focused, rhs, window, cx))
+                .pane(self.draw(tab, lhs, window, cx))
+                .pane(self.draw(tab, rhs, window, cx))
                 .into_any_element()
             }
         }
@@ -839,6 +846,7 @@ impl Render for RemoteWorkspace {
             .glass()
             .headers(!window.is_fullscreen())
             .on_close(|window, _| window.remove_window());
+        // Animate the column content so pane geometry changes only once per toggle.
         let mut left = Some(left);
         if settings.show_sessions {
             let home = dirs::home_dir();
@@ -895,33 +903,73 @@ impl Render for RemoteWorkspace {
                 };
                 self.tab_menu(item, index, tab, cx)
             };
+            let block = |group: Option<GroupId>| {
+                let rows = self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, tab)| tab.group == group)
+                    .collect::<Vec<_>>();
+                if settings.drag_sessions {
+                    let key = ("tab-block", group.map_or(0, |id| id.0) as usize);
+                    let ids = rows.iter().map(|(_, tab)| tab.id).collect::<Vec<_>>();
+                    let workspace = cx.entity();
+                    let reorder = motion::Reorder::new(key).on_reorder(move |from, to, _, cx| {
+                        workspace.update(cx, |this, cx| {
+                            let (Some(&tab), Some(&target)) = (ids.get(from), ids.get(to)) else {
+                                return;
+                            };
+                            if let Some(index) = this
+                                .tabs
+                                .iter()
+                                .position(|entry| entry.id == target && entry.group == group)
+                                && this
+                                    .tabs
+                                    .iter()
+                                    .any(|entry| entry.id == tab && entry.group == group)
+                            {
+                                this.edit(Edit::MoveTab { tab, index }, cx);
+                            }
+                        });
+                    });
+                    rows.into_iter()
+                        .fold(reorder, |list, entry| {
+                            let id = entry.1.id.0.to_string();
+                            list.row(id, div().pb_0p5().child(row(entry)))
+                        })
+                        .into_any_element()
+                } else {
+                    List::new()
+                        .children(rows.into_iter().map(row))
+                        .into_any_element()
+                }
+            };
             let mut list = div()
                 .id("workspace-tabs")
-                .size_full()
+                .flex_1()
+                .min_h_0()
                 .overflow_y_scroll()
                 .p_2()
-                .children(
-                    self.tabs
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, tab)| tab.group.is_none())
-                        .map(row),
-                );
+                .child(block(None));
             for group in &self.groups {
-                list = list.child(self.group_header(group, cx)).children(
-                    self.tabs
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, tab)| tab.group == Some(group.id))
-                        .map(row),
-                );
+                list = list
+                    .child(self.group_header(group, cx))
+                    .child(block(Some(group.id)));
             }
             shell = shell.column(
                 self.side_column(Side::Sessions, cx)
                     .leading(left.take().expect("sessions toggle"))
+                    .action(self.commands_button(cx))
                     .action(new)
                     .action(self.profiles(cx))
-                    .child(list),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .size_full()
+                            .child(list)
+                            .children(self.pinned_commands(cx)),
+                    ),
             );
         }
         let active = self.active();
@@ -930,7 +978,7 @@ impl Render for RemoteWorkspace {
             div()
                 .size_full()
                 .relative()
-                .children(active.map(|tab| self.draw(tab.id, tab.focused, &tab.layout, window, cx)))
+                .children(active.map(|tab| self.draw(tab.id, &tab.layout, window, cx)))
                 .child(wallpaper::ruler())
                 .children(self.notice.iter().map(|notice| {
                     div()
@@ -958,15 +1006,19 @@ impl Render for RemoteWorkspace {
                 PanelTab::Files => self.files.clone().into_any_element(),
             };
             shell = shell.column(terminal).column(
-                self.side_column(Side::Panel, cx)
-                    .action(end)
-                    .child(div().flex().justify_center().px_2().pt_2().child(switch))
-                    .child(div().flex_1().min_h_0().p_2().child(panel)),
+                self.side_column(Side::Panel, cx).action(end).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .size_full()
+                        .child(div().flex().justify_center().px_2().pt_2().child(switch))
+                        .child(div().flex_1().min_h_0().p_2().child(panel)),
+                ),
             );
         } else {
             shell = shell.column(terminal.action(end));
         }
-        crate::interface::dress(div(), cx)
+        let root = div()
             .size_full()
             .key_context(actions::CONTEXT)
             .map(crate::menus::window_actions)
@@ -1034,7 +1086,12 @@ impl Render for RemoteWorkspace {
                             ))
                             .child(shell),
                     ),
-            )
+            );
+        crate::interface::dress(div(), cx)
+            .relative()
+            .size_full()
+            .child(root)
+            .children(self.commands_palette(cx))
     }
 }
 

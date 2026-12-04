@@ -23,7 +23,7 @@ use super::{
     mouse::MouseMode,
     notify::Ask,
     status::{Holder, Status},
-    tap::Tapped,
+    tap::{Tapped, wake::Wake},
 };
 mod config;
 pub use config::{ConfigUpdate, RuntimeConfig};
@@ -89,6 +89,7 @@ pub struct Pty {
     pub graphics: Arc<Mutex<Shared>>,
     worker: Arc<Worker>,
     activity: Arc<std::sync::OnceLock<std::task::Waker>>,
+    reset: Arc<Wake>,
     reply_size: Arc<Mutex<WindowSize>>,
     palette: Arc<Mutex<TerminalPalette>>,
     metadata: Arc<Mutex<Metadata>>,
@@ -333,13 +334,25 @@ fn run(
     let shared = graphics.shared();
     term.set_graphics(Box::new(graphics));
     let term = Arc::new(FairMutex::new(term));
+    let shell_started = launch.reports
+        || match &launch.program {
+            Some((program, args)) => super::shell::options(program.as_ref())
+                .is_some_and(|options| options.interactive(args)),
+            None => cfg!(unix),
+        };
+    let reset = Arc::new(Wake::new()?);
     let tapped = Tapped::new(
         raw,
         sender.clone(),
         pid,
         metadata.clone(),
         Some(listener.clone()),
-    );
+    )
+    .started(
+        shell_started,
+        cfg!(target_os = "macos") && launch.program.is_none(),
+    )
+    .with_wake(reset.clone());
     #[cfg(unix)]
     let tapped = tapped.holding(super::unix::TapMaster(master.clone()));
     let event_loop = EventLoop::new(term.clone(), listener, tapped, true, false)?;
@@ -361,6 +374,7 @@ fn run(
             graphics: shared,
             worker,
             activity,
+            reset,
             reply_size,
             palette,
             metadata,
@@ -469,6 +483,10 @@ fn conpty() -> std::io::Result<PathBuf> {
 }
 
 impl Pty {
+    pub fn reset_input_modes(&self) -> std::io::Result<()> {
+        self.reset.request()
+    }
+
     /// Installs one nonblocking observer for output and parser-driven state changes.
     /// It can run while the parser holds Term and must not access this Runtime.
     pub fn wake_on_activity(&self, waker: std::task::Waker) {

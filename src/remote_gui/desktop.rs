@@ -275,7 +275,7 @@ impl RemoteTerminal {
     pub(super) fn clear_notifications(&mut self, cx: &mut Context<Self>) {
         for notice in self.desktop.notices.drain(..) {
             if notify::CLOSES {
-                cx.dismiss_system_notification(&notice.tag);
+                cx.dismiss_system_notification(&notice.tag).detach();
             }
         }
     }
@@ -304,7 +304,7 @@ impl RemoteTerminal {
                     self.desktop.notices.retain(|notice| {
                         let keep = notice.terminal != terminal || notice.id.as_deref() != Some(&id);
                         if !keep {
-                            cx.dismiss_system_notification(&notice.tag);
+                            cx.dismiss_system_notification(&notice.tag).detach();
                         }
                         keep
                     });
@@ -346,7 +346,7 @@ impl RemoteTerminal {
         if notify::CLOSES
             && let Some(removed) = removed
         {
-            cx.dismiss_system_notification(&removed.tag);
+            cx.dismiss_system_notification(&removed.tag).detach();
         }
         self.desktop.serial += 1;
         let tag: SharedString = format!("{terminal}#{}", self.desktop.serial).into();
@@ -379,7 +379,7 @@ impl RemoteTerminal {
                         .position(|notice| notice.tag == tag)
                     {
                         view.desktop.notices.remove(index);
-                        cx.dismiss_system_notification(&tag);
+                        cx.dismiss_system_notification(&tag).detach();
                     }
                 });
             })

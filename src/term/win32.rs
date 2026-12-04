@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn a_record_names_the_key_its_scan_code_and_its_press() {
-        let key = Keystroke::parse("enter").expect("a keystroke");
+        let key = Keystroke::parse_with_os("enter", crate::menus::OS).expect("a keystroke");
         let text =
             |action| String::from_utf8(record(&key, action).expect("a record")).expect("text");
         let scan = unsafe { MapVirtualKeyW(u32::from(VK_RETURN), MAPVK_VK_TO_VSC) };

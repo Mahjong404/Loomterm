@@ -5,6 +5,7 @@
 ## Terminal
 
 - Terminal History 恢复。
+- 为 Codex 等未提供自身滚动条的 Agent 工具页面适配终端滚动条。Pi 等已自带滚动条的工具沿用其自身控件。
 
 ## Workspace 与任务恢复
 

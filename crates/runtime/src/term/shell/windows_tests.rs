@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use alacritty_terminal::{event::Event, grid::Dimensions};
 use futures::channel::mpsc::TryRecvError;
 
-use super::{SCRIPTS, Start, alias, first_shell, git_bash, install, launch};
+use super::{SCRIPTS, Start, first_shell, git_bash, install, launch};
 use crate::term::{Events, PtyEvent, RuntimeConfig, marks::Mark, spawn};
 
 /// A test's script is a file, which a machine's policy may refuse; the app's own goes in as a command.
@@ -134,7 +134,7 @@ fn cd_takes_git_bash_s_drive_paths() {
             "cd /c/Windows",
             r"cd I:\",
             // The hook marks the command's start first.
-            "\u{1b}]133;C\u{7}run: cd C:\\Windows",
+            "\u{1b}]133;C;aid=elyterminal\u{7}run: cd C:\\Windows",
         ],
         "{}",
         String::from_utf8_lossy(&out.stderr)
@@ -142,7 +142,7 @@ fn cd_takes_git_bash_s_drive_paths() {
 }
 
 #[test]
-fn an_alias_hides_no_pwsh_later_on_path() {
+fn a_program_in_windowsapps_is_not_an_alias_by_name_alone() {
     let root = std::env::temp_dir().join(format!("elyterminal-shells-{}", std::process::id()));
     let folders = ["WindowsApps", "Tools;PS7", "System32"].map(|name| root.join(name));
     for (folder, file) in folders
@@ -157,23 +157,14 @@ fn an_alias_hides_no_pwsh_later_on_path() {
     std::fs::remove_dir_all(&root).expect("cleanup");
     assert_eq!(
         found.expect("a shell"),
-        folders[1].join("pwsh.exe").display().to_string()
+        folders[0].join("pwsh.exe").display().to_string()
     );
 }
 
 #[test]
-fn an_app_execution_alias_is_recognised_by_its_folder() {
-    assert!(alias(
-        "C:\\Users\\x\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe"
-    ));
-    assert!(alias(
-        "C:\\Users\\x\\AppData\\Local\\Microsoft\\WINDOWSAPPS\\pwsh.exe"
-    ));
-    assert!(!alias("C:\\Program Files\\PowerShell\\7\\pwsh.exe"));
-    assert!(!alias(
-        "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-    ));
-    assert!(!alias("pwsh.exe"));
+fn the_current_executable_is_not_an_app_execution_alias() {
+    let program = std::env::current_exe().expect("test executable");
+    assert!(!crate::term::program::alias(&program).expect("read Windows reparse tag"));
 }
 
 #[test]

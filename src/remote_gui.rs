@@ -6,16 +6,17 @@ mod workspace;
 use std::{collections::BTreeMap, ffi::OsString, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use alacritty_terminal::{
+    grid::GridCell,
     term::{TermMode, color::Colors},
     vte::ansi::CursorShape,
 };
 use anyhow::{Context as _, ensure};
-use ely_gpui_component::forms::TextInput;
+use ely_gpui_component::forms::{Copy, Paste, SelectAll, TextInput};
 use ely_gpui_component::primitives::FocusScope;
 use gpui::{
     App, AppContext, Bounds, Context, EntityInputHandler, FocusHandle, InteractiveElement,
     IntoElement, KeyBinding, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, ParentElement,
-    Pixels, Point, Render, ScrollWheelEvent, Size, Styled, Task, TitlebarOptions, UTF16Selection,
+    Pixels, Point, Render, ScrollEvent, Size, Styled, Task, TitlebarOptions, UTF16Selection,
     Window, WindowBounds, WindowOptions, div, point, px, size,
 };
 use gpui::{Entity, Subscription};
@@ -32,7 +33,9 @@ use crate::{
         frame::{Frame, GridView, remote_frame, remote_grid, remote_look},
         graphics::Pictures,
         ink::Ink,
+        input::{Clear, Find, NextPrompt, PreviousPrompt, ResetInputModes},
         keys::{self, Action, Key, Kitty},
+        scrollbar::{self, Span},
     },
     themes,
 };
@@ -336,17 +339,8 @@ impl RemoteTerminal {
                 if !self.visible || self.active.as_deref() != Some(&terminal) {
                     return;
                 }
-                if self.viewport.as_ref().is_some_and(|(old, prior)| {
-                    old.display_offset != header.display_offset
-                        || old.columns != header.columns
-                        || old.lines != header.lines
-                        || (old.modes ^ header.modes) & TermMode::ALT_SCREEN.bits() != 0
-                        || self
-                            .pointer
-                            .range()
-                            .is_some_and(|range| prior[range.clone()] != cells[range])
-                }) {
-                    self.pointer = Default::default();
+                if let Some((old, _)) = &self.viewport {
+                    self.pointer.update_viewport(old, &header);
                 }
                 self.modes = TermMode::from_bits_truncate(header.modes);
                 self.blink = header.cursor.blinking;
@@ -544,11 +538,52 @@ impl Render for RemoteTerminal {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
+            .key_context(crate::term::input::CONTEXT)
             .size_full()
             .overflow_hidden()
             .text_color(self.ink.fg)
             .px(px(self.settings.padding_x))
             .py(px(self.settings.padding_y))
+            .on_action(cx.listener(|view, _: &Copy, window, cx| {
+                if view.can_run_action(window) {
+                    view.copy(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|view, _: &Paste, window, cx| {
+                if view.can_run_action(window) {
+                    view.paste(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|view, _: &SelectAll, window, cx| {
+                if view.can_run_action(window) {
+                    view.select_visible(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|view, _: &Find, window, cx| {
+                if view.can_run_action(window) {
+                    view.open_find(window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|view, _: &Clear, window, cx| {
+                view.run_terminal_action(Command::Clear, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ResetInputModes, window, cx| {
+                view.run_terminal_action(Command::ResetInputModes, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &PreviousPrompt, window, cx| {
+                view.run_terminal_action(Command::JumpPrompt { up: true }, window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &NextPrompt, window, cx| {
+                view.run_terminal_action(Command::JumpPrompt { up: false }, window, cx);
+            }))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if view.shortcuts(event, window, cx)
                     || !view.focus.is_focused(window)
@@ -610,7 +645,29 @@ impl Render for RemoteTerminal {
             ),
         );
         let bar = self.toolbar(cx);
-        let grid = self.interactive_grid(grid, cx);
+        let scrollbar = self.viewport.as_ref().and_then(|(header, cells)| {
+            // History can survive a screen clear or a full-screen application.
+            // Keep wheel access to it without drawing a thumb over an unfilled live view.
+            let fills_screen = header.cursor.point.line >= header.lines as i32 - 1
+                || cells
+                    .rchunks(header.columns)
+                    .next()
+                    .is_some_and(|row| row.iter().any(|cell| !cell.is_empty()));
+            if header.display_offset == 0 && !fills_screen {
+                return None;
+            }
+            scrollbar::bar(
+                Span::new(header.history_size, header.lines, header.display_offset),
+                self.focus.clone(),
+                Self::scroll_thumb,
+                window,
+                cx,
+            )
+        });
+        let grid = self
+            .interactive_grid(grid, cx)
+            .relative()
+            .children(scrollbar);
         FocusScope::new(&self.focus_scope)
             .root()
             .size_full()
@@ -624,6 +681,24 @@ impl Render for RemoteTerminal {
                     .bg(self.ink.bg)
                     .child(notice.clone())
             }))
+    }
+}
+
+impl RemoteTerminal {
+    fn scroll_thumb(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.send(Command::ScrollTo(offset), cx);
+    }
+
+    fn can_run_action(&self, window: &Window) -> bool {
+        self.focus.is_focused(window) && self.paste.is_none()
+    }
+
+    fn run_terminal_action(&mut self, command: Command, window: &Window, cx: &mut Context<Self>) {
+        if self.can_run_action(window) {
+            self.send(command, cx);
+        } else {
+            cx.propagate();
+        }
     }
 }
 

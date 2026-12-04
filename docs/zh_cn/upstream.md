@@ -2,18 +2,18 @@
 
 简体中文 · [English](../en_us/upstream.md)
 
-Git 基线使用 [ELYTerminal 0.2.7](https://github.com/ELY-Open-Source/ELYTerminal/tree/f62f081f3f2cad6b779a9a9678be513739206933) 的 `f62f081f3f2cad6b779a9a9678be513739206933`。本地 `upstream` 指向公开上游。Loomterm 初始化提交直接继承该提交。
+上游功能与依赖取自 [ELYTerminal 0.2.8](https://github.com/ELY-Open-Source/ELYTerminal/releases/tag/v0.2.8) 的 `e088a7b8d52a07018373a7f3eecfb7f0f949b718`。Loomterm 初始化提交直接继承 0.2.7 的 `f62f081f3f2cad6b779a9a9678be513739206933`。0.2.8 改动按 Client、Daemon 与 Runtime 的职责移植，发布提交不属于 Loomterm 的 Git 祖先。保留 Loomterm 的发布流程、数据目录及本地 Alacritty 修改。上游网站、更新服务及宠物功能不随这次移植启用。
 
 Loomterm 的内部产品版本为 0.0.1，在 Cargo Workspace 中统一声明，由 Client、Daemon 和 Runtime 软件包使用。
 
 | 依赖 | 固定版本或来源 |
 | --- | --- |
-| Ely-GPUI-Components | 0.1.1，`54d80b58ab78619cac552e7f88fa4f3172e39bcd`，首选 UI 组件 |
-| gpui-kit | 0.7.2，`c61937007769b0d09158b4c175368a392489e637`，补充 UI 组件 |
-| GPUI / GPUI Platform | `=0.3.8`，保留 ELY 的平台 Features 和 Patch |
-| Windows GPUI Fork | `0b74ab730f360e83b0aa914c25d95a088e24da4f` |
-| macOS GPUI Fork | `b3e25d5c00b0e97c5c8f2e3fe0c22da16aa293bb` |
-| Linux GPUI Fork | `785b93aef6cf9e71a56dc4212a57315953f0d21a` |
+| Ely-GPUI-Components | 0.2.0，`b1c64203be48be77df70c26ee89efeb66fbca043`，首选 UI 组件 |
+| gpui-kit | 0.11.0，`e97fe438129c5e4ccab504f2e6fafd9a4e396bba`，补充 UI 组件 |
+| GPUI / GPUI Platform | `=0.3.14`，保留 ELY 的平台 Features 和 Patch |
+| Windows GPUI Fork | `6bf3f0f6df98194042cc63ca1f15c23fbc08f8bb` |
+| macOS GPUI Fork | `e43b723425b0f9574cd64ba9428da3e80d2dcbdc` |
+| Linux GPUI Fork | `f2b1f3c3bb843750d585bddf611ff587dc4f55e3` |
 | Alacritty Terminal | 0.26.0，源自 `a322b1b279168222bcad4b211dcdb04315524bcf`，由 `vendor/alacritty_terminal` 提供 |
 | VTE | 0.15.0，`8fa83a9b51cadcad3269e1ef3ab059672d875983` |
 | ConPTY 与 OpenConsole | Microsoft.Windows.Console.ConPTY 1.24.261001001 |
@@ -28,7 +28,7 @@ Alacritty 的本地源码沿用固定 ELY Fork 和 Apache-2.0 许可。Loomterm 
 
 上游 [rust-toolchain.toml](../../rust-toolchain.toml) 固定 Rust 1.95.0。Windows 首选 MSVC，使用 Rust 1.95.0 `x86_64-pc-windows-msvc` 主机工具链、Visual Studio Build Tools 2022 17.14.45、v143 14.44.35207 和 Windows SDK 10.0.26100.0。Cargo Check、Build、Test、Clippy、锁定依赖 Metadata/Tree、格式检查、C/Windows SDK 与 Rust MSVC 最小编译运行探针，以及隔离数据根的原生窗口、ConPTY Shell、Renderer 和正常退出 Smoke 均已通过。测试结果为 520 passed、1 ignored、4 filtered，过滤项会写用户注册表或修改 Explorer/PATH。Clippy 保留一项上游测试辅助函数未使用的 warning。MSVC 正常链接器路径由 `VsDevCmd.bat` 置于 PATH 首位，Git 的同名 `link.exe` 未参与构建。本机无需重启。GNU 仍作为后备，并已有 Rust 1.96.1 Windows GNU 和 MinGW GCC 13.1.0 验证路径。GNU `windres` 对输出目录使用无空格路径或 8.3 别名。
 
-Windows 首选 `x86_64-pc-windows-msvc`。`scripts/loomterm-msvc.ps1` 使用 `vswhere.exe` 定位 Build Tools，并在当前 PowerShell 进程中调用 `VsDevCmd.bat` 初始化 x64 环境；它不会永久修改系统 `PATH`。项目工具链仍由 `rust-toolchain.toml` 固定为 Rust 1.95.0。
+Windows 首选 `x86_64-pc-windows-msvc`。`scripts/loomterm-msvc.ps1` 使用 `vswhere.exe` 定位 Build Tools，并在当前 PowerShell 进程中调用 `VsDevCmd.bat` 初始化 x64 环境。项目工具链由 `rust-toolchain.toml` 固定为 Rust 1.98.1，软件包声明的最低版本为 1.98。
 
 ```powershell
 ./scripts/loomterm-msvc.ps1 -Action All

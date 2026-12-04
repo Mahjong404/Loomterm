@@ -10,8 +10,7 @@ use ely_gpui_component::{
     typography::KbdCombo,
 };
 use gpui::{
-    App, Context, Div, Entity, Keystroke, ParentElement, SharedString, Styled, Subscription,
-    Window, div,
+    Context, Div, Entity, Keystroke, ParentElement, SharedString, Styled, Subscription, Window, div,
 };
 
 use super::{SettingsWindow, set};
@@ -24,15 +23,6 @@ use crate::{
 pub(super) struct Recording {
     name: String,
     _keys: Subscription,
-}
-
-/// A command's words, a session's number among them.
-fn title(command: &Command, cx: &App) -> SharedString {
-    let number = command.number.map(|number| number.to_string());
-    match &number {
-        Some(number) => text(cx, command.label, &[("number", number)]),
-        None => text(cx, command.label, &[]),
-    }
 }
 
 /// Whether a command's words or keys hold every word of `query`.
@@ -59,7 +49,7 @@ impl SettingsWindow {
                 .iter()
                 .filter(|command| {
                     kept(
-                        &title(command, cx),
+                        &command.title(cx),
                         &command.keys(shortcuts, &commands),
                         &query,
                     )
@@ -111,6 +101,44 @@ impl SettingsWindow {
                 this.update(cx, |this, cx| this.record(name.clone(), window, cx));
             }
         });
+        let pin = command.pinnable().then(|| {
+            let pinned = SettingsStore::get(cx).pinned.contains(&name);
+            let name = name.clone();
+            let this = this.clone();
+            IconButton::new(
+                SharedString::from(format!("pin-{name}")),
+                if pinned {
+                    IconName::PinOff
+                } else {
+                    IconName::Pin
+                },
+            )
+            .size(ControlSize::Sm)
+            .variant(ButtonVariant::Ghost)
+            .tooltip(text(
+                cx,
+                if pinned {
+                    "et.keys.unpin"
+                } else {
+                    "et.keys.pin"
+                },
+                &[],
+            ))
+            .on_click(move |_, _, cx| {
+                set(
+                    &this,
+                    format!("toggle pinned command {name}"),
+                    cx,
+                    |settings| {
+                        if settings.pinned.contains(&name) {
+                            settings.pinned.retain(|pinned| pinned != &name);
+                        } else {
+                            settings.pinned.push(name.clone());
+                        }
+                    },
+                );
+            })
+        });
         let own = shortcuts.contains_key(&name).then(|| {
             IconButton::new(
                 SharedString::from(format!("own-{name}")),
@@ -132,8 +160,9 @@ impl SettingsWindow {
             .gap_2()
             .child(shown)
             .child(change)
+            .children(pin)
             .children(own);
-        let row = SettingsRow::new(title(command, cx)).control(control);
+        let row = SettingsRow::new(command.title(cx)).control(control);
         match &self.key_refused {
             Some((refused, why)) if *refused == command.name => row.description(why.clone()),
             _ => row,
@@ -181,7 +210,7 @@ impl SettingsWindow {
         let keys = match stroke.key.as_str() {
             "escape" if bare => return log::info!("settings: {name} keeps its keys"),
             "backspace" | "delete" if bare => Vec::new(),
-            _ => vec![stroke.unparse()],
+            _ => vec![stroke.unparse(crate::menus::OS)],
         };
         let saved = SettingsStore::update(cx, |settings| {
             settings.shortcuts.insert(name.clone(), keys.clone());

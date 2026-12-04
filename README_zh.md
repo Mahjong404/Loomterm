@@ -6,7 +6,7 @@ Loomterm 是面向开发者和 AI 编程工作流的原生终端工作区。当�
 
 ## Windows 构建
 
-使用 Rust 1.95.0 MSVC、Visual Studio 2022 C++ Build Tools 和 Windows SDK。在仓库根目录运行以下命令。
+使用固定的 Rust 1.98.1 MSVC、Visual Studio 2022 C++ Build Tools 和 Windows SDK。在仓库根目录运行以下命令。
 
 ```powershell
 ./scripts/loomterm-msvc.ps1 -Action Build

@@ -50,4 +50,26 @@ Description: Terminal on GPUI and Ely
  and configurable appearance.
 EOF
 (cd "$package" && find usr -type f -exec md5sum {} +) > "$package/DEBIAN/md5sums"
+cat > "$package/DEBIAN/postinst" <<'SCRIPT'
+#!/bin/sh
+set -e
+case "$1" in
+configure|abort-upgrade|abort-deconfigure|abort-remove)
+    update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/loomterm 20
+    ;;
+esac
+SCRIPT
+cat > "$package/DEBIAN/prerm" <<SCRIPT
+#!/bin/sh
+set -e
+case "\$1" in
+remove) update-alternatives --remove x-terminal-emulator /usr/bin/loomterm ;;
+upgrade)
+    if dpkg --compare-versions "\$2" lt "$version"; then
+        update-alternatives --remove x-terminal-emulator /usr/bin/loomterm
+    fi
+    ;;
+esac
+SCRIPT
+chmod 755 "$package/DEBIAN/postinst" "$package/DEBIAN/prerm"
 dpkg-deb --root-owner-group --build "$package" "$out/loomterm_${version}_amd64.deb"

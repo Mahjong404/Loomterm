@@ -24,6 +24,14 @@ pub(super) fn header(workspace: &Entity<Workspace>, cx: &App) -> Menu {
 }
 
 impl Workspace {
+    pub fn name_shown(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(session) = self.sessions.get_mut(self.active) {
+            session.name = name;
+            self.retitle(window);
+            cx.notify();
+        }
+    }
+
     /// Renames the session shown in its row, showing the sessions column first.
     fn rename_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !SettingsStore::get(cx).show_sessions {

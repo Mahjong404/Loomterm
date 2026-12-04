@@ -10,6 +10,7 @@ use loomterm_runtime::term::{ConfigUpdate, Launch, RuntimeConfig, TerminalPalett
 
 use super::{Registry, Terminal};
 use crate::protocol::{Config, Cursor, GridSize, MAX_FRAME, Palette, TerminalStatus};
+use crate::surface::SurfacePoint;
 
 const MAX_COLUMNS: u16 = 512;
 const MAX_ROWS: u16 = 256;
@@ -153,6 +154,36 @@ impl Registry {
             "Input must contain between 1 and {MAX_INPUT_BYTES} bytes"
         );
         self.enqueue(id, bytes)
+    }
+
+    pub(crate) fn read_selection(
+        &self,
+        id: &str,
+        grid_epoch: u64,
+        start: SurfacePoint,
+        end: SurfacePoint,
+    ) -> anyhow::Result<String> {
+        let terminal = self.running(id)?;
+        let term = terminal.pty.term.lock();
+        let (start, end) = (Point::from(start), Point::from(end));
+        ensure!(
+            grid_epoch == terminal.activity.grid_epoch()
+                && start <= end
+                && start.line >= term.topmost_line()
+                && end.line <= term.bottommost_line()
+                && start.column < term.columns()
+                && end.column < term.columns(),
+            "Terminal content changed before copying"
+        );
+        let limit = MAX_FRAME - 1024;
+        // Reserve room for one more UTF-8 character to detect truncation.
+        let text = term.bounds_to_string_limited(start, end, limit + 4);
+        drop(term);
+        ensure!(
+            text.len() <= limit && serde_json::to_vec(&text)?.len() <= limit,
+            "The selection exceeds the copy limit. Select a shorter range."
+        );
+        Ok(text)
     }
 
     pub(crate) fn tail(&self, id: &str, lines: Option<usize>) -> anyhow::Result<String> {

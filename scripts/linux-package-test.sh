@@ -144,6 +144,7 @@ case $package in
         sha256sum -c "$work/settings.sha256"
         apt-get install -y --no-install-recommends "$package"
         [ "$(dpkg-query -W -f='${Version}' loomterm)" = "$version" ] || fail "target version was not installed"
+        update-alternatives --list x-terminal-emulator | grep -Fx /usr/bin/loomterm >/dev/null || fail "missing terminal alternative"
         echo "PASSED: DEB metadata-only upgrade fixture, $older_version to $version"
         ;;
     *.rpm) dnf install -y --setopt=install_weak_deps=False --setopt=tsflags='' "$package" ;;
@@ -169,7 +170,12 @@ esac
 payload ""
 sha256sum -c "$work/settings.sha256"
 case $package in
-    *.deb) apt-get remove -y loomterm ;;
+    *.deb)
+        apt-get remove -y loomterm
+        if update-alternatives --list x-terminal-emulator 2>/dev/null | grep -Fxq /usr/bin/loomterm; then
+            fail "terminal alternative remains after removal"
+        fi
+        ;;
     *.rpm) dnf remove -y loomterm ;;
 esac
 [ ! -e /usr/bin/loomterm ] || fail "executable remains after removal"

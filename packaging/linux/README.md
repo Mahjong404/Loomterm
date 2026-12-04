@@ -2,7 +2,7 @@
 
 The Linux release builds the same x86_64 Client and Daemon executables for
 the tarball, DEB, AppImage and RPM.
-The Docker builder uses Ubuntu 22.04 and Rust 1.95.0, the toolchain pinned by
+The Docker builder uses Ubuntu 22.04 and Rust 1.98.1, the toolchain pinned by
 `rust-toolchain.toml`. The build baseline is glibc 2.35; a package does not make
 a newer binary compatible with an older glibc.
 

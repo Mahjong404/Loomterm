@@ -2,7 +2,7 @@
 name = "loomterm-runtime"
 version.workspace = true
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.98"
 license = "MIT"
 description = "Loomterm's terminal engine and PTY runtime"
 publish = false

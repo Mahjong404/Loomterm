@@ -29,7 +29,7 @@ use super::{
     frame::frame,
     graphics::{Pictures, runs},
     ink::Ink,
-    input::{self, Clear, Find, Held, NextPrompt, PreviousPrompt, Went},
+    input::{self, Clear, Find, Held, NextPrompt, PreviousPrompt, ResetInputModes, Went},
     mouse::MouseMode,
     paint,
     pointer::Pointer,
@@ -391,6 +391,14 @@ impl Render for TerminalView {
             .on_action(cx.listener(|view, _: &SelectAll, _, cx| view.select_all(cx)))
             .on_action(cx.listener(|view, _: &Find, window, cx| view.find(window, cx)))
             .on_action(cx.listener(|view, _: &Clear, _, cx| view.clear(cx)))
+            .on_action(cx.listener(|view, _: &ResetInputModes, _, _| {
+                if let Err(error) = view.pty.reset_input_modes() {
+                    log::warn!(
+                        "terminal {}: input mode reset failed: {error}",
+                        view.pty.pid
+                    );
+                }
+            }))
             .on_action(
                 cx.listener(|view, _: &PreviousPrompt, _, cx| view.scroll_to_prompt(true, cx)),
             )
@@ -402,7 +410,7 @@ impl Render for TerminalView {
                 view.pointer.hover = hovered.then(|| window.mouse_position());
                 cx.notify();
             }))
-            .on_scroll_wheel(cx.listener(Self::wheel))
+            .on_scroll(cx.listener(Self::wheel))
             .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| view.drop_paths(paths, cx)))
             .on_drop(cx.listener(|view, drag: &TreeDrag, _, cx| view.dragged(drag, cx)))
             .size_full()
@@ -454,7 +462,13 @@ impl Render for TerminalView {
             .relative()
             .size_full()
             .child(root)
-            .children(scrollbar::bar(span, window, cx))
+            .children(scrollbar::bar(
+                span,
+                self.focus.clone(),
+                Self::scroll_thumb,
+                window,
+                cx,
+            ))
             .child(canvas(
                 |_, _, _| {},
                 move |_, _, window, cx| super::pointer::follow_drag(&this, window, cx),

@@ -531,6 +531,15 @@ fn serve<'scope>(
                     Ok(text) => Reply::Text { text },
                     Err(cause) => error(format!("{cause:#}")),
                 },
+                Request::ReadSelection {
+                    terminal,
+                    grid_epoch,
+                    start,
+                    end,
+                } => match registry.read_selection(&terminal, grid_epoch, start, end) {
+                    Ok(text) => Reply::Text { text },
+                    Err(cause) => error(format!("{cause:#}")),
+                },
                 Request::InputModes { terminal } => match registry.input_modes(&terminal) {
                     Ok((modes, win32)) => Reply::InputModes { modes, win32 },
                     Err(cause) => error(format!("{cause:#}")),
@@ -576,6 +585,30 @@ fn serve<'scope>(
                     gui: token,
                 } => gui_control(gui.as_ref(), token.as_deref(), || {
                     registry.scroll(&terminal, lines)
+                }),
+                Request::ScrollTo {
+                    terminal,
+                    offset,
+                    gui: token,
+                } => gui_control(gui.as_ref(), token.as_deref(), || {
+                    registry.scroll_to(&terminal, offset)
+                }),
+                Request::ResetInputModes {
+                    terminal,
+                    gui: token,
+                } => gui_control(gui.as_ref(), token.as_deref(), || {
+                    registry.reset_input_modes(&terminal)
+                }),
+                Request::Clear {
+                    terminal,
+                    gui: token,
+                } => gui_control(gui.as_ref(), token.as_deref(), || registry.clear(&terminal)),
+                Request::JumpPrompt {
+                    terminal,
+                    up,
+                    gui: token,
+                } => gui_control(gui.as_ref(), token.as_deref(), || {
+                    registry.jump_prompt(&terminal, up)
                 }),
                 Request::GuiAttach { .. } if stopping => error("Daemon is stopping"),
                 Request::Search {

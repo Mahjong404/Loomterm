@@ -32,6 +32,10 @@ pub(crate) struct Modes {
 }
 
 impl Modes {
+    pub(super) fn ground(&self) -> bool {
+        self.state == Csi::Ground
+    }
+
     /// The mode after `bytes`, when they changed it.
     pub fn feed(&mut self, bytes: &[u8]) -> Option<MouseMode> {
         let was = self.mode;

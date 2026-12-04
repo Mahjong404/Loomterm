@@ -6,7 +6,7 @@ Loomterm is a native terminal workspace for developers and AI coding workflows. 
 
 ## Build on Windows
 
-Use Rust 1.95.0 MSVC, Visual Studio 2022 C++ Build Tools, and a Windows SDK. Run these commands from the repository root.
+Use the pinned Rust 1.98.1 MSVC toolchain, Visual Studio 2022 C++ Build Tools, and a Windows SDK. Run these commands from the repository root.
 
 ```powershell
 ./scripts/loomterm-msvc.ps1 -Action Build

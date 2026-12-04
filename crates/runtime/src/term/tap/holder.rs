@@ -1,4 +1,79 @@
-use super::{Holder, marks::Click};
+use super::{
+    Holder,
+    marks::{self, Click, Mark},
+};
+
+#[derive(Default)]
+pub(super) struct Shell {
+    pub(super) named: bool,
+    pub(super) started: bool,
+    pub(super) login: bool,
+    ran: bool,
+}
+
+impl Shell {
+    pub(super) fn mark(
+        &mut self,
+        mark: Mark,
+        body: &[u8],
+        pid: u32,
+        holder: &dyn Fn() -> Option<i32>,
+        prompts: &dyn Fn(Option<i32>, Click) -> bool,
+    ) -> (Holder, Option<bool>) {
+        match mark {
+            Mark::Prompt(_) if marks::named(body) => {
+                self.named |= holder().is_some_and(|group| self.owns_group(group, pid));
+                (Holder::Shell, None)
+            }
+            Mark::Prompt(click) => (prompter(click, holder(), pid, self.named, prompts), None),
+            Mark::Output => {
+                self.ran = true;
+                (Holder::Unknown, None)
+            }
+            Mark::Done(_) => {
+                let tagged = marks::ours(body);
+                let group = holder();
+                let own =
+                    self.started && (tagged || !self.named) && self.own_prompt(group, pid, tagged);
+                let ends = own && std::mem::take(&mut self.ran);
+                // Preserve the holder reported for command completion separately from reset ownership.
+                (Holder::Unknown, Some(ends))
+            }
+            Mark::Input => (Holder::Unknown, None),
+        }
+    }
+
+    fn owns_group(&self, group: i32, pid: u32) -> bool {
+        if u32::try_from(group) == Ok(pid) {
+            return true;
+        }
+        #[cfg(target_os = "macos")]
+        if self.login {
+            return crate::term::unix::parent(group)
+                .ok()
+                .and_then(|parent| u32::try_from(parent).ok())
+                == Some(pid);
+        }
+        false
+    }
+
+    #[cfg(unix)]
+    fn own_prompt(&self, group: Option<i32>, pid: u32, _tagged: bool) -> bool {
+        group.is_some_and(|group| {
+            self.owns_group(group, pid)
+                && leader(group, pid).is_some_and(|exe| interactive(group, &exe, pid))
+        })
+    }
+
+    #[cfg(windows)]
+    fn own_prompt(&self, _group: Option<i32>, pid: u32, tagged: bool) -> bool {
+        // Windows has no foreground process group. A live child makes ownership ambiguous.
+        let Some((only, name)) = leaf(pid).filter(|(only, _)| *only == pid) else {
+            return false;
+        };
+        tagged || interactive_process(only, &name)
+    }
+}
 
 /// The process group that holds the terminal now, by `master`.
 #[cfg(unix)]
@@ -53,7 +128,18 @@ pub(super) fn prompts(group: i32, click: Click, pid: u32) -> bool {
             }
         };
     }
-    let Some(options) = shell::options(&exe) else {
+    interactive(group, &exe, pid)
+        && ((click != Click::Arrows && shell::clicks(&exe))
+            || unix::lone(group).unwrap_or_else(|error| {
+                log::warn!("pty {pid}: group {group}'s processes do not read: {error}");
+                false
+            }))
+}
+
+#[cfg(unix)]
+fn interactive(group: i32, exe: &std::path::Path, pid: u32) -> bool {
+    use crate::term::{shell, unix};
+    let Some(options) = shell::options(exe) else {
         return false;
     };
     let interactive = match unix::args(group) {
@@ -72,42 +158,47 @@ pub(super) fn prompts(group: i32, click: Click, pid: u32) -> bool {
         }
     };
     // An exec between the two reads mixes two programs.
-    if interactive && leader(group, pid).as_ref() != Some(&exe) {
+    if interactive && leader(group, pid).as_deref() != Some(exe) {
         log::debug!("pty {pid}: group {group} left {exe:?} mid-read");
         return false;
     }
-    // fish and nu mark their own lines and fork no copy.
     interactive
-        && ((click != Click::Arrows && shell::clicks(&exe))
-            || unix::lone(group).unwrap_or_else(|error| {
-                log::warn!("pty {pid}: group {group}'s processes do not read: {error}");
-                false
-            }))
 }
 
 /// Whether an interactive shell, the one leaf under the session's, drew it.
 #[cfg(windows)]
 pub(super) fn nested(pid: u32) -> bool {
-    use crate::term::{procs, shell};
+    leaf(pid).is_some_and(|(leaf, name)| leaf != pid && interactive_process(leaf, &name))
+}
+
+#[cfg(windows)]
+fn leaf(pid: u32) -> Option<(u32, String)> {
+    use crate::term::procs;
     let processes = match procs::processes() {
         Ok(processes) => processes,
         Err(error) => {
             log::warn!("pty {pid}: the processes do not read: {error}");
-            return false;
+            return None;
         }
     };
     let [leaf] = leaves(&processes, pid, &procs::started)[..] else {
+        return None;
+    };
+    let (_, _, name) = processes.into_iter().find(|(id, ..)| *id == leaf)?;
+    Some((leaf, name))
+}
+
+#[cfg(windows)]
+fn interactive_process(pid: u32, name: &str) -> bool {
+    use crate::term::{procs, shell};
+    let Some(options) = shell::options(name.as_ref()) else {
         return false;
     };
-    let name = processes.iter().find(|(id, ..)| *id == leaf);
-    let Some(options) = name.and_then(|(_, _, name)| shell::options(name.as_ref())) else {
-        return false;
-    };
-    match procs::launch(leaf) {
-        Ok((args, _)) if leaf != pid && !args.is_empty() => options.interactive(&args[1..]),
+    match procs::launch(pid) {
+        Ok((args, _)) if !args.is_empty() => options.interactive(&args[1..]),
         Ok(_) => false,
         Err(error) => {
-            log::debug!("pty {pid}: process {leaf}'s arguments do not read: {error}");
+            log::debug!("pty {pid}: the process arguments do not read: {error}");
             false
         }
     }

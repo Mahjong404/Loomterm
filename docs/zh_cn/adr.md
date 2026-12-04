@@ -12,6 +12,8 @@ Loomterm 需要保留成熟的终端交互、GPU 绘制和 Windows 系统集成�
 
 以 Ely-GPUI-Components 为主，gpui-kit 作为补充。预验证以 GPUI 0.3.8 在同一 Window 绘制两套组件和真实终端，验证了浮层和焦点归还。Kit 0.7.2 与固定 GPUI 版本兼容，保留平台 Fork 可沿用 DirectWrite、混合剪贴板和窗口修复。采用 Kit 组件时再接入必要的资产与主题。[依赖边界](upstream.md)
 
+从 0.2.8 移植功能时，Ely 和 Kit 同步采用 GPUI 0.3.14。命令面板复用快捷键 Action，终端命令和 Shell 模式重置留在 Daemon Runtime。独立记录上游发布 SHA，以便后续按已移植版本计算差异。[上游与版本](upstream.md)
+
 ### Windows 以 MSVC 为首选
 
 Windows 原生开发采用 Rust 1.95.0 MSVC 及 Visual Studio Build Tools。锁定依赖、原生构建与启动已验证该路径。保留 GNU/MinGW 作为后备。[构建与验证](upstream.md#验证)

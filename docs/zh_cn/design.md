@@ -85,7 +85,7 @@ Workspace 与既有界面共用主题、Settings 和窗口初始化。侧栏复�
 
 集成候选要求配套发布的 Client 和 Daemon 在连接时通过 `Hello` 核对协议版本。遇到旧 Daemon 时启动报告版本不匹配，现有实例继续运行。Windows NSIS、Linux 打包脚本和 macOS App Bundle 均从同一批构建收集两个可执行文件。
 
-Windows 打包候选包含 `loomterm-handoff.exe` 和同架构的 OpenConsole COM 代理。显式设置默认 Terminal 时记录并替换当前用户选择，恢复操作只撤回本安装目录拥有的注册。Daemon 在向调用方交回管道前接管 ConPTY 并绑定 Terminal。接收的进程、句柄和对应 Pane 不写入持久化数据。受控原生测试覆盖类注册、参数拒绝、Runtime 归属和回收。系统发起的冷启动、跨进程封送、Launcher 提前退出、ARM64 代理及活动 GUI 激活仍需在隔离 Windows 用户会话验收。
+Windows 打包候选包含 `loomterm-handoff.exe` 和同架构的 OpenConsole COM 代理。显式设置默认 Terminal 时记录并替换当前用户选择，恢复操作只撤回本安装目录拥有的注册。Daemon 在向调用方交回管道前接管 ConPTY 并绑定 Terminal。接收的进程、句柄和对应 Pane 不写入持久化数据。受控原生测试覆盖类注册、参数拒绝、Runtime 归属和回收。Windows x64 和 ARM64 的隔离系统会话通过 COM 冷启动、跨进程封送、已有 Daemon、活动 GUI 激活及注册恢复验证。Launcher 提前退出仍待专项复核。[Windows 系统 Handoff 验证](https://github.com/Mahjong404/Loomterm/actions/runs/47186112332)
 
 集成候选默认打开 Daemon Workspace，复用已有目录和 `-e` 参数创建 Daemon 所有的 Tab。Windows 原生验证覆盖带空格的目录、显式启动和已有 Tab 共存。保留 `--embedded` 对照入口。真实系统关联及 macOS 打开目录仍待平台验证。
 
@@ -95,13 +95,14 @@ Windows 打包候选包含 `loomterm-handoff.exe` 和同架构的 OpenConsole CO
 
 ## 第二阶段收尾与阶段间整备
 
-2F 和 2G 完成合并后，按以下顺序开展整备。五项完成前不进入第三阶段。
+2F 和 2G 已合入主线。
 
-1. 本轮在独立 PR 中接入 ELYTerminal v0.2.8，同步升级工具链和 GPUI 依赖。以发布提交 `e088a7b8d52a07018373a7f3eecfb7f0f949b718` 为基准，将上游功能迁移至对应的 Client、Daemon 和 Runtime 层。[上游发布](https://github.com/ELY-Open-Source/ELYTerminal/releases/tag/v0.2.8)
-2. 整理中英文正式工程文档及上游参考，核对源码、决策、链接和版本。
-3. 在独立 Session 依照本地 `docs/clear.md` 执行工程清理，保留有效分支、证据、基线和用户数据。
-4. 安排独立 Reviewer 全面审计第二阶段源码和架构，核实生命周期、并发、持久化、桌面服务、算法、资源和兼容性问题。
-5. 前四项完成后，在独立 Session 与用户规划后续阶段，并设计上游兼容及版本更新策略。
+本轮独立接入 0.2.8，内部候选须通过 Windows 桌面交互审查。随后按以下顺序开展整备，完成后再进入第三阶段。[上游版本与依赖](upstream.md)
+
+1. 整理中英文正式工程文档及上游参考，核对源码、决策、链接和版本。
+2. 在独立 Session 依照本地 `docs/clear.md` 执行工程清理，保留有效分支、证据、基线和用户数据。
+3. 安排独立 Reviewer 全面审计第二阶段源码和架构，核实生命周期、并发、持久化、桌面服务、算法、资源和兼容性问题。
+4. 在独立 Session 与用户规划后续阶段，并设计上游兼容及版本更新策略。
 
 ## 当前待定设计
 

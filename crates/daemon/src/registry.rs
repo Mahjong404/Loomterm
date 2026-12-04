@@ -178,10 +178,11 @@ impl Registry {
         };
         terminal.pty.graphics().tick_visible(Instant::now());
         let surface = Surface::capture_pty_with(&terminal.pty, |term, header| {
+            header.grid_epoch = terminal.activity.grid_epoch();
             header.search = terminal
                 .search
                 .as_mut()
-                .map(|search| Box::new(search.visible(term, terminal.activity.grid_epoch())));
+                .map(|search| Box::new(search.visible(term, header.grid_epoch)));
         })?;
         self.surfaces.publish(id, since, surface)
     }
@@ -221,6 +222,63 @@ impl Registry {
             .lock()
             .scroll_display(Scroll::Delta(lines.clamp(-100_000, 100_000)));
         terminal.activity.mark();
+        Ok(())
+    }
+
+    pub(crate) fn reset_input_modes(&self, id: &str) -> anyhow::Result<()> {
+        let terminal = self
+            .terminals
+            .get(&self.terminal_id(id)?)
+            .context("Unknown active Terminal ID")?;
+        ensure!(!terminal.stopping, "Terminal is stopping");
+        terminal
+            .pty
+            .reset_input_modes()
+            .context("Reset Terminal input modes")
+    }
+
+    pub(crate) fn scroll_to(&self, id: &str, offset: usize) -> anyhow::Result<()> {
+        let terminal = self
+            .terminals
+            .get(&self.terminal_id(id)?)
+            .context("Unknown active Terminal ID")?;
+        ensure!(!terminal.stopping, "Terminal is stopping");
+        let mut term = terminal.pty.term.lock();
+        let grid = term.grid();
+        let delta = offset.min(grid.history_size()) as i32 - grid.display_offset() as i32;
+        term.scroll_display(Scroll::Delta(delta));
+        terminal.activity.mark();
+        Ok(())
+    }
+
+    pub(crate) fn clear(&self, id: &str) -> anyhow::Result<()> {
+        let terminal = self
+            .terminals
+            .get(&self.terminal_id(id)?)
+            .context("Unknown active Terminal ID")?;
+        ensure!(!terminal.stopping, "Terminal is stopping");
+        let reading = terminal
+            .pty
+            .with_metadata(|metadata| metadata.shell != loomterm_runtime::term::pty::Shell::Busy);
+        let mut term = terminal.pty.term.lock();
+        if loomterm_runtime::term::clear::history(&mut term, reading).is_some() {
+            terminal.activity.grid_changed();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn jump_prompt(&self, id: &str, up: bool) -> anyhow::Result<()> {
+        let terminal = self
+            .terminals
+            .get(&self.terminal_id(id)?)
+            .context("Unknown active Terminal ID")?;
+        ensure!(!terminal.stopping, "Terminal is stopping");
+        let mut term = terminal.pty.term.lock();
+        if let Some(offset) = loomterm_runtime::term::prompts::jump(&term, up) {
+            let current = term.grid().display_offset();
+            term.scroll_display(Scroll::Delta(offset as i32 - current as i32));
+            terminal.activity.mark();
+        }
         Ok(())
     }
 

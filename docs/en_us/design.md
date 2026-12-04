@@ -85,7 +85,7 @@ The Workspace shares theme, Settings, and window initialization with the existin
 
 The integration candidate uses `Hello` to verify the protocol version of the paired Client and Daemon during connection. Startup reports an incompatible version and leaves the running instance intact. Windows NSIS, the Linux packaging scripts, and the macOS App Bundle stage both executables from the same build.
 
-The Windows package includes `loomterm-handoff.exe` and the matching OpenConsole COM proxy. Explicit default-Terminal setup records and replaces the user's current selection. Restoration removes registrations owned by that installation. The Daemon adopts ConPTY and binds the Terminal before returning pipes to the caller. The persisted workspace excludes the adopted process, its handles, and its Pane. Controlled native tests cover class registration, argument rejection, Runtime ownership, and cleanup. System-triggered cold startup, cross-process marshaling, early launcher exit, the ARM64 proxy, and activation of an existing GUI still require verification in an isolated Windows user session.
+The Windows package includes `loomterm-handoff.exe` and the matching OpenConsole COM proxy. Explicit default-Terminal setup records and replaces the user's current selection. Restoration removes registrations owned by that installation. The Daemon adopts ConPTY and binds the Terminal before returning pipes to the caller. The persisted workspace excludes the adopted process, its handles, and its Pane. Controlled native tests cover class registration, argument rejection, Runtime ownership, and cleanup. Isolated Windows x64 and ARM64 system sessions verified COM cold start, cross-process marshaling, Daemon reuse, activation of the current GUI, and restoration of registrations. Early launcher exit remains open for targeted verification. [Windows system handoff verification](https://github.com/Mahjong404/Loomterm/actions/runs/47186112332)
 
 The integration candidate opens the Daemon Workspace by default and uses the existing directory and `-e` arguments to create Daemon-owned Tabs. Windows verification covers a directory with spaces, an explicit program, and the existing Tabs. The shell-owning Embedded path remains available through `--embedded` for comparison. Real system associations and macOS folder opens still need platform verification.
 
@@ -95,13 +95,14 @@ The first internal product version is 0.0.1. Windows EXE metadata and package sc
 
 ## Stage 2 closeout and preparation
 
-After 2F and 2G merge, complete the following in order before starting Stage 3.
+Stages 2F and 2G have merged.
 
-1. Integrate ELYTerminal v0.2.8 and its toolchain and GPUI dependency upgrades in a dedicated PR in the current session. Use release commit `e088a7b8d52a07018373a7f3eecfb7f0f949b718` and adapt upstream changes to the corresponding Client, Daemon, and Runtime layers. [Upstream release](https://github.com/ELY-Open-Source/ELYTerminal/releases/tag/v0.2.8)
-2. Consolidate the bilingual engineering documentation and upstream references. Verify source references, decisions, links, and versions.
-3. Use a separate session and the local `docs/clear.md` procedure for project cleanup. Preserve active branches, evidence, baselines, and user data.
-4. Assign independent reviewers to audit Stage 2 code and architecture, including lifecycle, concurrency, persistence, desktop services, algorithms, resource use, and compatibility.
-5. After the preceding four tasks, plan future stages with the user in a dedicated session and design the upstream compatibility and version update strategy.
+The 0.2.8 integration has its own review. The internal candidate requires interactive Windows desktop acceptance. Complete the following preparation in order before starting Stage 3. [Upstream versions and dependencies](upstream.md)
+
+1. Consolidate the bilingual engineering documentation and upstream references. Verify source references, decisions, links, and versions.
+2. Use a separate session and the local `docs/clear.md` procedure for project cleanup. Preserve active branches, evidence, baselines, and user data.
+3. Assign independent reviewers to audit Stage 2 code and architecture, including lifecycle, concurrency, persistence, desktop services, algorithms, resource use, and compatibility.
+4. Plan future stages with the user in a dedicated session and design the upstream compatibility and version update strategy.
 
 ## Open implementation decisions
 
