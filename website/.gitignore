@@ -1,5 +1,0 @@
-node_modules/
-dist/
-.wrangler/
-swarm/target/
-src/swarm.wasm

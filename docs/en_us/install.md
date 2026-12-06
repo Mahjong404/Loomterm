@@ -1,98 +1,37 @@
-# Linux
+# Install Loomterm
 
-English / [中文](../zh_cn/install.md)
+[简体中文](../zh_cn/install.md) · English
 
-Replace `VERSION` with the release's version. Linux builds need glibc 2.35 or
-later, an X11 or Wayland desktop and working graphics drivers. Native packages
-install the runtime libraries, desktop entry and icon through the package manager.
-The formats below can be built with `scripts/linux-packages.sh`. Use the assets
-actually listed for your selected release; packaging CI artifacts are separate
-downloads.
+Choose an asset for your OS and architecture from [GitHub Releases](https://github.com/Mahjong404/Loomterm/releases). Each release lists its available packages and SHA-256 checksums. Keep the Client and Daemon from the same package.
 
-On Ubuntu 22.04, Ubuntu 24.04 or Debian 12:
+## Windows
 
-```sh
-sudo apt install ./elyterminal_VERSION_amd64.deb
-```
+Extract the entire ZIP and run `loomterm.exe`. Keep `loomterm-daemon.exe`, `loomterm-handoff.exe`, `conpty.dll`, `OpenConsole.exe`, and `OpenConsoleProxy.dll` beside it. The ZIP runs under a standard account and uses the current user's data directories for settings and layouts. If the release offers an installer, use the setup executable for your architecture. Windows default Terminal selection is a separate option in Settings.
 
-On Fedora 43:
-
-```sh
-sudo dnf install ./elyterminal-VERSION-1.x86_64.rpm
-```
-
-Install a newer package the same way to update. To remove it, use
-`sudo apt remove elyterminal` or `sudo dnf remove elyterminal`.
-Package operations leave `~/.config/ELYTerminal` alone.
-
-The AppImage runs without a system installation:
-
-```sh
-chmod +x ELYTerminal-VERSION-linux-x86_64.AppImage
-./ELYTerminal-VERSION-linux-x86_64.AppImage
-```
-
-It bundles the keyboard libraries, but uses the host's glibc, X11/Wayland and
-graphics libraries, and installed fonts. Install `git`, `curl` and `xdg-utils`
-on the host for Git, update checks and desktop links. Without FUSE, run
-`./ELYTerminal-VERSION-linux-x86_64.AppImage --appimage-extract-and-run`.
-Replace the file to update; delete it to uninstall. Other distributions and
-Wayland desktops need testing with their own graphics stack.
-
-The tarball remains available. Install libxkbcommon, libxkbcommon-x11, libxcb,
-the desktop's runtime libraries and the tools above first:
-
-```sh
-tar -xzf ELYTerminal-VERSION-linux-x86_64.tar.gz
-cd ELYTerminal-VERSION-linux-x86_64
-install -Dm755 elyterminal -t ~/.local/bin
-install -Dm644 com.zacharyzhang.elyterminal.desktop -t ~/.local/share/applications
-install -Dm644 com.zacharyzhang.elyterminal.svg -t ~/.local/share/icons/hicolor/scalable/apps
-install -Dm644 elyterminal.1.gz -t ~/.local/share/man/man1
-```
-
-The desktop entry runs `elyterminal`, so `~/.local/bin` must be on `PATH`.
-Repeat these commands with a newer tarball to update. To uninstall, remove
-the four installed files; settings stay in the config folder.
-
-# Windows
-
-Windows 10 or later, x86_64, or Windows 11 on ARM64. Run
-`ELYTerminal-VERSION-windows-x86_64-setup.exe`, or `-windows-aarch64-setup.exe`: it installs for your account alone, under
-`%LOCALAPPDATA%\Programs\ELYTerminal` unless you choose elsewhere, adds a Start menu entry, and uninstalls from Settings › Apps, your settings kept. Or unzip
-`ELYTerminal-VERSION-windows-x86_64.zip`, or `-windows-aarch64.zip`, anywhere and run `elyterminal.exe`; keep `conpty.dll`, `OpenConsole.exe` and `OpenConsoleProxy.dll`
-beside it. Settings › Terminal › Explorer menu adds Open in ELYTerminal to a
-folder's right-click menu. With winget, once Microsoft's catalog holds it:
+To check the download in PowerShell, compare this result with the published SHA-256.
 
 ```powershell
-winget install ELYOpenSource.ELYTerminal
+Get-FileHash -Algorithm SHA256 -LiteralPath 'Loomterm-0.0.1-windows-x86_64.zip'
 ```
 
-The build is not code-signed, so two different Windows guards may speak:
+## Linux
 
-- **SmartScreen**, "Windows protected your PC", judges a download by its
-  reputation, not its contents. Check the file's SHA-256 against the release
-  page (`Get-FileHash FILE`), then press More info, then Run anyway.
-- **Microsoft Defender**, a detection such as `Trojan:Script/Wacatac.C!ml`,
-  is a malware verdict. The `!ml` names a machine-learning guess, which often
-  goes away after a definitions update. Do not turn off protection or add an
-  exclusion. In a PowerShell run as administrator, update Defender
-  (`Update-MpSignature`), download again, check the SHA-256, and scan it
-  (`& "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File FILE`). If it is
-  still flagged, report it as a false positive at
-  <https://www.microsoft.com/wdsi/filesubmission> and open an issue with the
-  detection name, the definitions version and the hash.
+Use a package your release and distribution support. Install DEB or RPM through the package manager, make the AppImage executable, or extract a tarball and run it with its companion files in place. Linux release builds require glibc 2.35 or later and a working X11 or Wayland desktop. See [Linux packaging](../../packaging/linux/README.md) for build and runtime dependencies.
 
-The zip holds only `elyterminal.exe`, `LICENSE-conpty`, and Microsoft's signed
-`conpty.dll` and `OpenConsole.exe` from NuGet's
-`Microsoft.Windows.Console.ConPTY`, and `OpenConsoleProxy.dll` from Windows
-Terminal 1.25.3131.0's MIT zips.
+```sh
+sudo apt install ./loomterm_VERSION_amd64.deb
+sudo dnf install ./loomterm-VERSION-1.x86_64.rpm
+chmod +x Loomterm-VERSION-linux-x86_64.AppImage
+```
 
-# A start that fails
+Use the command for your package and substitute the published filename. The DEB registers a candidate for `x-terminal-emulator`.
 
-A start that fails, a settings file it cannot read among them, shows the error
-in a dialog and quits when you answer it. A settings file a newer version wrote
-stops an older one, and the dialog names the field the older one does not know.
-To go back, remove that field from `settings.json`, or move the file away to
-start from the defaults. The file lies in `~/Library/Application Support/ELYTerminal`
-on macOS, `%APPDATA%\ELYTerminal` on Windows and `$XDG_CONFIG_HOME/ELYTerminal` on Linux, `~/.config/ELYTerminal` while that is unset.
+## macOS
+
+When a release supplies a disk image, open the DMG, drag `Loomterm.app` to Applications, and open it. The app bundles both the Client and the Daemon. See the release notes for the signing and notarization status of that build.
+
+## Update and uninstall
+
+Finish active work Terminals and let the Daemon exit before replacing the full application directory or installing an update. Closing the GUI leaves work Terminals running. If a new Client reports an incompatible background service, use the previous version to finish work in that instance.
+
+Uninstall through the original installation method. For a ZIP, tarball or AppImage, remove the program files. Updates and uninstallers generally retain user settings and layout. The default configuration directories are `%APPDATA%\Loomterm` on Windows, `~/Library/Application Support/Loomterm` on macOS, and `${XDG_CONFIG_HOME:-~/.config}/Loomterm` on Linux. Preserve any file named in a startup read or format error before troubleshooting.

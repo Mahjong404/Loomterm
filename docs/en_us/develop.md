@@ -1,16 +1,45 @@
-# Development
+# Develop Loomterm
 
-English / [中文](../zh_cn/develop.md)
+[简体中文](../zh_cn/develop.md) · English
 
-Each platform's script builds its release in `target/release`: on macOS, `scripts/mac-app.sh` builds `ELYTerminal.app`, with its icon, and a disk image of it; on Windows, `scripts/windows-zip.ps1` zips `elyterminal.exe`, its icon inside, with Microsoft's `conpty.dll`, `OpenConsole.exe`, `OpenConsoleProxy.dll` and their license; on Linux, `scripts/linux-packages.sh` builds once in Docker on Ubuntu 22.04 and packs the same binary as tar.gz, DEB, AppImage and RPM. `scripts/linux-tar.sh` still builds the tarball on its own. [Linux packaging](../../packaging/linux/README.md) covers individual scripts, validation and release uploads.
+Use the Rust version pinned in [rust-toolchain.toml](../../rust-toolchain.toml) and dependencies in `Cargo.lock`. Read the [engineering rules](../../AGENTS.md) and [Architecture](architecture.md) before editing.
 
-On Linux, install the libraries gpui links first. On Debian and Ubuntu:
+## Build and check
+
+Prefer MSVC on Windows. Install Visual Studio 2022 C++ Build Tools and a Windows SDK, and have PowerShell 7 available for shell tests. The script uses `vswhere.exe` to locate Build Tools and initializes its developer environment in the current PowerShell process.
+
+```powershell
+cargo fmt --all -- --check
+./scripts/loomterm-msvc.ps1 -Action All
+python scripts/loomterm-smoke.py 'target/msvc/x86_64-pc-windows-msvc/debug/loomterm.exe' "$env:TEMP/loomterm-msvc-smoke"
+```
+
+The same script supports `Metadata`, `Check`, `Build`, `Test`, and `Clippy` actions, and accepts `-RustBin` to select a toolchain. Set `LOOMTERM_TEST_POWERSHELL` to an absolute PowerShell 7 path for native shell integration tests. Run `cargo test --locked -p loomterm-runtime` for Runtime-only tests. The Windows GNU fallback uses MinGW and the pinned Rust toolchain. See [loomterm-windows.ps1](../../scripts/loomterm-windows.ps1).
+
+Use `scripts/check.sh` on macOS and Linux. On Linux, install X11 and Wayland, Fontconfig, and FreeType development libraries. The platform workflow also lists its shell and native test dependencies. On Debian or Ubuntu, run:
 
 ```sh
 sudo apt-get install pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
   libxcb1-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
+./scripts/check.sh
 ```
 
-The app writes its log to stderr, its own info lines and Ely's. `RUST_LOG=elyterminal=debug,ely_gpui_component=info` writes more; `trace` logs each paint. A Windows release build opens no console: `elyterminal.exe 2> log.txt` keeps its log.
+Filter logs with `RUST_LOG=loomterm=debug,ely_gpui_component=info`. Redirect stderr to capture logs from the Windows release GUI.
 
-`scripts/check.sh` runs Rustfmt, strict Clippy, serial tests, and a build. On Windows, use `scripts/loomterm-msvc.ps1` for local checks. Build changes on ready PRs run on hosted multi-platform CI. See [AGENTS.md](../../AGENTS.md) for the commit and review workflow.
+## Native checks
+
+Set an absolute `LOOMTERM_ROOT` to isolate configuration, data, cache, and the Daemon endpoint. The `loomterm-smoke.py` script checks the in-process reference entry point. For the default Client–Daemon path, run this command with `RELEASE_BIN_DIR` set to the extracted package directory.
+
+```powershell
+python scripts/remote-windows-smoke.py RELEASE_BIN_DIR --production --default
+```
+
+For Windows Handoff changes, run the [Handoff smoke script](../../scripts/windows-handoff-smoke.ps1) in an isolated test account. Verify registration and restoration, cold start, routing to an existing Daemon, and GUI activation. For user-visible changes, check the isolated build on the user's Windows desktop, including the affected keyboard, mouse, IME, or window interactions.
+
+## Package and contribute
+
+- On Windows, run `scripts/windows-zip.ps1` to build a complete ZIP. Then run `scripts/windows-installer.ps1` if you need an NSIS installer. Build both for the same target and with matching runtime files.
+- On Linux x64, the [packaging scripts](../../packaging/linux/README.md) create a DEB, RPM, AppImage, and tarball from one build.
+- On macOS, `scripts/mac-app.sh` builds an app bundle and DMG, with ad hoc signing by default.
+
+Deliver feature branches through pull requests and Squash and Merge. Ready PRs with build changes run four-platform CI. Documentation PRs run lightweight checks. See the [project record policy](../README.md#project-records) and [AGENTS.md](../../AGENTS.md).

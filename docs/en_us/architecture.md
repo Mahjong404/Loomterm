@@ -1,7 +1,5 @@
 # Loomterm architecture
 
-> This is the adopted architecture, based on the decisions of November 28, 2026. The current source tree runs the inherited ELYTerminal Runtime and native UI in-process. See the [implementation design](design.md) for feature sequencing and open engineering choices.
-
 [简体中文](../zh_cn/architecture.md) · English
 
 ## 1. Product scope
@@ -18,7 +16,7 @@ Use GPUI and GPUI Platform 0.3.14 with ELY's Windows, macOS, and Linux forks. El
 
 Adopt the features and dependency pins from ELYTerminal 0.2.8. Use the pinned Alacritty Terminal 0.26.0 and VTE 0.15.0 forks, ELY's Unix PTY, Microsoft ConPTY 1.24.261001001, and existing shell integration. Adapt ELY's Frame, Paint, Glyph, fonts, and graphics renderer to the Client data source. Loomterm owns its process lifecycle, local IPC, and data contracts. [Pins, platform patches, and licensing](upstream.md)
 
-The product name and the per-platform config, data, and cache directories use `Loomterm`. The directories carry Loomterm's data format. Windows development uses Rust 1.98.1 `x86_64-pc-windows-msvc`, with GNU/MinGW retained as a fallback. [Build validation](upstream.md#validation)
+The product name and the per-platform config, data, and cache directories use `Loomterm`. The directories carry Loomterm's data format. Windows development uses Rust 1.98.1 `x86_64-pc-windows-msvc`, with GNU/MinGW retained as a fallback. [Build validation](develop.md#build-and-check)
 
 ## 3. System structure
 
@@ -91,7 +89,7 @@ The headless Runtime in the Daemon handles PTY I/O, VT parsing, shell and Agent 
 
 ## 6. Runtime and rendering
 
-In the current in-process implementation, TerminalView holds the Runtime's `Pty` control entry point. It consumes events, handles desktop notifications, drives animation, and paints. The Runtime Worker exclusively owns the Alacritty EventLoop, parser state, history maintenance schedule, and raw PTY. Grid, image, and event receiver references may outlive the raw PTY.
+The default Client builds rendering state from Daemon Surface data and metadata. The Runtime Worker owns the Alacritty EventLoop, parser state, history maintenance schedule, and raw PTY. Grid, image, and event receiver references may outlive the raw PTY. The `--embedded` entry point remains for in-process comparisons.
 
 Headless callers use the independent `loomterm-runtime` package to prepare shell integration, launch and control `Pty`, and read the grid, metadata, logical images, and exit outcome. Image pixels, animation frames, and placements belong to the Runtime's logical state. For remote sessions, the Daemon advances animations on deadlines for the active viewport and catches up from elapsed time on reattach. The Client creates GPUI RenderImages and GPU caches. It also handles the system clipboard, desktop notifications, and user consent.
 
@@ -111,7 +109,7 @@ The Runtime updates metadata in byte-stream order when `Tapped` recognizes a com
 
 Metadata can be visible before the corresponding bytes reach the grid. Each read has its own synchronization boundary. The nested lock order is Term, Metadata, then Worker. Desktop notifications and external queries run outside these locks. The Client refreshes display values once per batch while handling notification requests and their event-time payloads in order. Workspace retains user-defined names and the Files browsing location. Herdr updates keep their external origin and reject stale results using the shell report count.
 
-An explicit stop request is idempotent and prevents further input or platform resize submissions. The Worker preserves natural process status and distinguishes stop and failure. It publishes completion after the EventLoop and raw PTY have been released. The caller releases the Term and graphics locks before waiting with a deadline and joining the Worker. Dropping the View only requests stop. Normal app quit and restart wait in the background. Direct system termination is subject to platform shutdown deadlines.
+An explicit stop request is idempotent and prevents further input or platform resize submissions. The Worker preserves natural process status and distinguishes stop and failure. It publishes completion after the EventLoop and raw PTY have been released. The caller releases the Term and graphics locks before waiting with a deadline and joining the Worker. The default Client releases its GUI lease on close. The separate in-process entry point requests stop when its View drops.
 
 Windows continues draining output during HPCON closure. For a session it created, the Runtime resolves the work process exit before joining the pipe threads. If the root process remains after the console closes, the Runtime terminates it through the original process handle. Handoff waits for the console server, while the launcher describes the session. Unix closes the foreground inspection copy before hanging up and closing the master, then ends and reaps a work process still running after a short grace period. Independently detached child processes retain their OS-defined lifetimes.
 
@@ -127,7 +125,7 @@ Frame mixes GPUI color types, Alacritty types, and local highlights. The wire re
 
 ## 7. Daemon lifecycle
 
-The Daemon is a per-user background process with its own start and stop lifecycle. The Client finds and verifies the same-user product instance and starts it on demand when needed. Normal and portable use require only launching Loomterm, with no administrator privileges, system service, login entry, or prestarted Daemon. Any future optional login startup uses the same connection contract.
+The Daemon is a per-user background process with its own start and stop lifecycle. The Client verifies the instance through the same-user product endpoint and starts it on demand. Launching Loomterm as a standard user provides the full Client–Daemon path. Any future optional login startup uses the same connection contract.
 
 | Condition | Behavior |
 | --- | --- |
@@ -136,7 +134,7 @@ The Daemon is a per-user background process with its own start and stop lifecycl
 | GUI reopens | Reconnect and restore live work Terminals and layout. |
 | User explicitly closes a Pane or Tab | Close the contained work Terminals, with existing confirmation where applicable. |
 | Any Terminal, background task, or Client remains | Daemon stays up. |
-| Terminals, tasks, and Clients are all absent | The lifecycle implementation defaults to a 60-second idle timeout, cancelled when activity resumes. |
+| Terminals, tasks, and Clients are all absent | A 60-second idle timeout applies, cancelled when activity resumes. |
 | Explicit Daemon stop | Shut down the runtime and reclaim work resources in order. |
 | Daemon or OS restarts | Restore layout, configuration, and launch data. |
 | Daemon crashes | Report failure. Identify any subsequent Daemon as a separate instance. Live process recovery is unguaranteed. |
@@ -148,16 +146,16 @@ Windows uses a local named pipe restricted to the current user SID. The first pi
 The remote GUI detaches on normal exit. Explicit Daemon stop reclaims work resources in order. Recovery has three layers.
 
 - **Connection recovery** reattaches to a live Daemon and Terminal with their original process, grid, history, and Runtime state.
-- **Work environment recovery** uses persisted Workspace, Tab, Pane, split, group, launch configuration, and working directory data to restore the layout and launch entry points in a new Daemon. Stage 2F provides the foundation.
+- **Work environment recovery** uses persisted Workspace, Tab, Pane, split, group, launch configuration, and working directory data to restore the layout and launch entry points in a new Daemon. Opening a restored Pane explicitly starts a new Terminal.
 - **Task recovery** is follow-up work for native Agent resume, recoverable sessions, context, and progress, along with Terminal History recovery. Restoring content and history cannot restore the prior OS process. Tasks with side effects require a user action or an explicitly authorized recovery flow.
 
 ## 8. Client, windows, and input
 
 The Commands palette and pinned buttons dispatch the focused Pane's keyboard actions. The Daemon's Runtime clears history, scrolls, and resets input modes. Shell integration resets input modes at command completion for supported interactive shells, including while the GUI is detached.
 
-One GUI Client is active with one main window and optional Settings, Reader, or Diff windows. Route duplicate launches through a defined single-instance path, with activation of the existing window as the preferred behavior. CLI calls and event subscribers leave the GUI slot available. The Daemon orders input and mutations per Terminal to avoid byte interleaving. Callers must specify the intended target and have authorization for semantic actions. The active GUI supplies dimensions. CLI control retains the current size.
+Each Daemon accepts one active GUI lease. The Client owns the main window and auxiliary windows such as Settings. A duplicate launch can activate the existing window. CLI calls and event subscribers are independent of the GUI lease. The Daemon orders input and mutations per Terminal. The active GUI supplies dimensions.
 
-Reuse ELYTerminal's three-column layout for Tabs and Groups, Terminal and splits, and Files or Git. Retain settings, themes, and platform integration. Preflight exercised the two component libraries, overlays, and focus within one native GPUI window.
+The native window uses ELYTerminal's three-column layout for Tabs and Groups, Terminals and splits, and Files or Git.
 
 ## 9. IPC, Control CLI, and Events
 
@@ -167,47 +165,26 @@ Methods cover start, status, stop, Terminal creation, list, inspect, close, inpu
 
 Events use a bounded journal and an instance-scoped monotonic cursor. The journal retains 256 entries and serves at most eight per page. Lifecycle notices are ordered. Metadata and Surface events signal that clients can read current state. When a cursor expires, clients read the current list and state and resume from the new cursor. Long polls can occupy at most two of eight connection slots.
 
-Enforce per-user and product-instance identity, request validation, and bounds on frames, queues, images, and resources. Keep PTY drain independent of GUI and slow CLI clients. Preserve reliable delivery or explicit errors for input and lifecycle controls. Use stable object identities, state revisions, reconnect, and full snapshots. Begin with bounded full snapshots and evaluate deltas, scroll patches, and blob deduplication against measurements.
+IPC validates identity, frame length, and request targets, and bounds queues, images, and history reads. The Daemon queues input per Terminal and returns an error when it cannot accept more. PTY drain runs independently of rendering and CLI reads.
 
-The CLI supports Daemon control, necessary Tab, Group, Pane, and Terminal management, input/output, and events for Agents. With the GUI closed, CLI and Agent callers can create work Terminals that a later GUI connection discovers. Commands, arguments, permissions, output, and error shapes are open. Future interactive single-Terminal Attach and abbreviated commands are tracked in [TODO](todo.md).
+`loomterm ctl` accesses the same-user Daemon when command-line control is enabled in Settings. The `loomterm-daemon` control entry point can create work Terminals with the GUI closed. A later GUI connection discovers those Terminals. Future interactive Attach and abbreviated commands are tracked in [TODO](todo.md).
 
-The Daemon captures the visible viewport under the Term lock, then compares rows, encodes pages and sends them after releasing the lock. Pages identify the instance, Terminal and capture revision. The native Client updates its render cache after validating all pages. Lease renewal and ordered input run separately from page reads. Releasing the single GUI lease leaves work Terminals in the Registry.
+The Daemon captures the visible viewport under the Term lock and releases it before comparing rows and encoding. Surface supports full snapshots and row deltas. Each page identifies the Daemon instance, Terminal, and capture revision. The Client updates its render cache after validating all pages. A single GUI lease tracks the visible set and keyboard focus separately. Image pages, lease renewal, and ordered input run independently of text pages.
 
 On Windows the Daemon tries to retain a handle to the Named Pipe peer when granting a GUI lease. A fresh attach can reclaim the lease once that handle confirms the old process exited. Lease expiry applies when process identity is unavailable. This check requires no background polling.
 
 ## 10. Persistence and system integration
 
-Detach preserves running work. Across Daemon restarts, persist Tabs, Groups, Split Layout, configuration, and launch data such as program and directory. Process and terminal history recovery are outside this contract. Restore only configured launch information and keep one writer. Choose the storage format and atomic write and restore strategies after evaluating existing ELY save and settings code.
+The Daemon is the sole writer of shared Workspace layout, using atomic snapshot replacement. A reconnect uses the Terminals in the live Daemon. Across restarts, restore layout, configuration, and launch data. Explicitly opening a Pane creates its new Terminal. The Client persists presentation settings independently. Task context, process, and history recovery remain future work.
 
 Windows users can explicitly select Loomterm as the default Terminal. The COM activation entry point can start the user Daemon, and a running Daemon receives subsequent requests directly. The Daemon owns the adopted ConPTY and Terminal Runtime, adds the session to the Workspace, and returns its pipes to the caller. The active GUI receives an activation event. When no GUI is running, the Daemon starts the paired Client. Verify the default selection and cross-process activation in an isolated Windows user session.
 
 ## 11. Extensions and migration
 
-Retain Files, Git, Diff, Settings, and shell integration. Extend Agent features from existing OSC reporting, process discovery, and shell integration. Reader, Previewer, and plugins are future directions. Design interfaces when their features require them. Evaluate old Loomterm's startup locking, product paths, lifecycle, IPC and Surface algorithms, Agent detection, Reader Core, and native test cases against the new ownership model and licenses. [Future features](todo.md) · [Implementation design](design.md)
+Retain Files, Git, Diff, Settings, and shell integration. Extend Agent features from existing OSC reporting, process discovery, and shell integration. Reader, Previewer, and plugins are future directions. Design interfaces when their features require them. Evaluate old Loomterm's startup locking, product paths, lifecycle, IPC and Surface algorithms, Agent detection, Reader Core, and native test cases against the new ownership model and licenses. [Future features](todo.md) · [Active design](design.md)
 
-## 12. Acceptance constraints
+## 12. Source entry points
 
-- A work Terminal has one authoritative owner. Detach preserves the work process and terminal state.
-- Regress inherited native behavior before and after extraction, especially IME, input, wide characters, scrolling, search, clipboard, Kitty, Split Layout, Shell Integration, and default-terminal support.
-- Headless Runtime parses output, handles required queries and process exit, and exposes observable CPU, memory, IPC, history, image, and queue bounds.
-- Demonstrate end-to-end correctness before optimizing. Use native evidence for native acceptance.
-- Preserve pinned sources, provenance, licenses, and acceptance evidence. Release, system default changes, and history migration follow their respective authorization scope.
-
-## 13. Current implementation and open work
-
-`loomterm-runtime` is a standalone Cargo library. It provides PTY ownership, launch and configuration, shell integration, metadata, history maintenance, and logical graphics. Its build script stages the target's bundled ConPTY files. The GUI and Daemon share this Runtime. GPUI, Ely components, GPU textures, and system clipboard integration belong to the Client. CI checks the Runtime dependency closure independently.
-
-| Preflight evidence | Result |
-| --- | --- |
-| Same-window GUI, Daemon lifecycle, and minimal cross-process Surface (V01, V04, V05) | Passed within POC scope. |
-| Original application, full headless extraction, and system default-terminal Handoff (V02, V03, V06) | The independent MSVC baseline subsequently passed native build, tests, and smoke. Full Runtime extraction, physical Windows input and complete desktop interactions, and real system Handoff are assigned to the relevant features. |
-| macOS and Linux | Static review. Native regressions are pending. |
-
-Physical crate boundaries, Runtime concurrency, endpoint and protocol details, resource limits, timeouts, and persistence formats follow implementation evidence. [Implementation design](design.md) · [Windows baseline](upstream.md#validation)
-
-## 14. Source references
-
-- [Pinned ELYTerminal tree](https://github.com/ELY-Open-Source/ELYTerminal/tree/f62f081f3f2cad6b779a9a9678be513739206933) · [Upstream product design](https://github.com/ELY-Open-Source/ELYTerminal/blob/f62f081f3f2cad6b779a9a9678be513739206933/PRD.md)
-- [Cargo manifest](../../Cargo.toml) · [Pty](../../src/term/pty.rs) · [TerminalView](../../src/term/view.rs) · [Event handling](../../src/term/view/events.rs) · [Frame](../../src/term/frame.rs) · [Graphics](../../src/term/graphics)
-- [Session model](../../src/sessions.rs) · [Groups](../../src/workspace/groups.rs) · [Persistence](../../src/sessions/saved.rs) · [Control](../../src/control.rs) · [Windows Handoff](../../src/defterm.rs)
-- [Ely-GPUI-Components](https://github.com/ELY-Open-Source/Ely-GPUI-Components/tree/54d80b58ab78619cac552e7f88fa4f3172e39bcd) · [gpui-kit documentation](https://gpui-kit.com/docs/) · [Legacy Window draft PR](https://github.com/Mahjong404/Loomterm/pull/1)
+- [Default entry point](../../src/main.rs) · [Native Workspace](../../src/remote_gui/workspace.rs) · [Settings](../../src/settings)
+- [Daemon](../../crates/daemon/src/lib.rs) · [Workspace and persistence](../../crates/daemon/src/workspace.rs) · [Protocol](../../crates/daemon/src/protocol.rs) · [Surface](../../crates/daemon/src/surface)
+- [Runtime](../../crates/runtime/src/term/pty.rs) · [Client renderer](../../src/term/frame.rs) · [Windows Handoff](../../crates/daemon/src/handoff.rs)
