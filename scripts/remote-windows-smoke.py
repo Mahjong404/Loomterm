@@ -67,7 +67,7 @@ def smoke(bins, host, root):
     if host is not None:
         env["LOOMTERM_TEST_SUPERVISED_DAEMON_ROOT"] = str(root)
     if measure or multipane:
-        env["RUST_LOG"] = "info,elyterminal::term::paint=trace"
+        env["RUST_LOG"] = "info,loomterm::term::paint=trace"
     options = dict(cwd=root, env=env, creationflags=sp.CREATE_NO_WINDOW)
     daemon = bins / "loomterm-daemon.exe"
     windows = []

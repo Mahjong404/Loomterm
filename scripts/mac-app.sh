@@ -22,10 +22,13 @@ app=$out/Loomterm.app
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cargo run --release --locked --quiet --example icons -- \
-  iconset assets/icons/elyterminal-macos.svg "$work/Loomterm.iconset"
+  iconset assets/icons/loomterm-macos.svg "$work/Loomterm.iconset"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$out/loomterm" "$out/loomterm-daemon" "$app/Contents/MacOS/"
+cp LICENSE "$app/Contents/Resources/LICENSE"
+host=$(rustc -vV | sed -n 's/^host: //p')
+python3 scripts/release-licenses.py "$host" "$app/Contents/Resources/THIRD-PARTY-LICENSES.txt"
 iconutil -c icns "$work/Loomterm.iconset" -o "$app/Contents/Resources/Loomterm.icns"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

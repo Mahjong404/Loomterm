@@ -62,6 +62,7 @@ payload() {
     desktop-file-validate "$desktop"
     [ -s "$root/usr/share/icons/hicolor/scalable/apps/$app_id.svg" ] || fail "missing icon"
     [ -s "$root/usr/share/doc/loomterm/copyright" ] || fail "missing license"
+    [ -s "$root/usr/share/doc/loomterm/THIRD-PARTY-LICENSES.txt" ] || fail "missing dependency license notices"
     [ -s "$root/usr/share/man/man1/loomterm.1.gz" ] || fail "missing manual page"
     grep -q 'MIT License' "$root/usr/share/doc/loomterm/copyright" || fail "missing MIT license text"
     grep -q 'SunSoft' "$root/usr/share/doc/loomterm/libX11-lcUniConv" || fail "missing libX11's notice for the decoder's tables"

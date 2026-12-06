@@ -25,7 +25,7 @@ impl Workspace {
             .flat_map(|session| &session.panes)
             .map(|pane| &pane.terminal)
             .find(|terminal| terminal.read(cx).pid() == pid)
-            .with_context(|| format!("no session {pid}; `elyterminal ctl sessions` lists them"))?
+            .with_context(|| format!("no session {pid}; `loomterm ctl sessions` lists them"))?
             .clone();
         match (verb.as_str(), rest) {
             ("read", []) => Ok(terminal.read(cx).tail(None) + "\n"),

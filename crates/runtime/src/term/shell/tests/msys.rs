@@ -16,11 +16,11 @@ fn under_msys2_fish_reports_its_folder_as_cygpath_names_it_once_a_folder() {
     let mut run = Run::with(
         &installed("fish"),
         &[],
-        vec![("ELY_CYGPATH".into(), cygpath)],
+        vec![("LOOMTERM_CYGPATH".into(), cygpath)],
     );
     let start = Path::new("/C:").join(run.start.strip_prefix("/").expect("a full path"));
     run.until("the folder", |run| run.folders.contains(&start));
-    run.send("set -q ELY_CYGPATH; or echo ELY-GO''NE");
+    run.send("set -q LOOMTERM_CYGPATH; or echo ELY-GO''NE");
     run.until("the variable gone", |run| run.shows("ELY-GONE"));
     run.send("cd in*");
     run.until("inner folder", |run| {

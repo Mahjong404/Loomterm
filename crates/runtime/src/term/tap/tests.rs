@@ -527,17 +527,11 @@ fn only_the_session_s_own_named_prompt_names_its_shell() {
         }
     };
     // A nested zsh names its prompts in its own group.
-    assert_eq!(
-        prompt(b"133;A;aid=elyterminal", 20, &mut shell),
-        Holder::Shell
-    );
+    assert_eq!(prompt(b"133;A;aid=loomterm", 20, &mut shell), Holder::Shell);
     assert!(!shell.named);
     // Back in fish, its unnamed prompt is the shell's.
     assert_eq!(prompt(b"133;A", 10, &mut shell), Holder::Shell);
-    assert_eq!(
-        prompt(b"133;A;aid=elyterminal", 10, &mut shell),
-        Holder::Shell
-    );
+    assert_eq!(prompt(b"133;A;aid=loomterm", 10, &mut shell), Holder::Shell);
     assert!(shell.named);
     assert_eq!(prompt(b"133;A", 10, &mut shell), Holder::Unknown);
 }

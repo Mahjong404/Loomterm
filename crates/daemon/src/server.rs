@@ -125,7 +125,7 @@ fn run_daemon(
     let registry = Registry::new(
         instance.id.clone(),
         listener.wake_handle(),
-        root.join("shell-integration"),
+        root.join(loomterm_runtime::term::shell::DIRECTORY),
     );
     let workspace = crate::workspace::Workspace::load(root);
     thread::scope(|scope| {

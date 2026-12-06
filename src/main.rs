@@ -3,7 +3,9 @@
 
 use anyhow::Context as _;
 use ely_gpui_component::Assets;
-use elyterminal::{
+use futures::StreamExt as _;
+use gpui::App;
+use loomterm::{
     app,
     sessions::{
         Program,
@@ -13,8 +15,6 @@ use elyterminal::{
     term::shell::{Start, command, launch},
     workspace::Keeps,
 };
-use futures::StreamExt as _;
-use gpui::App;
 
 /// A Linux app with no display server fails at start instead of running headless.
 #[cfg(target_os = "linux")]
@@ -33,23 +33,23 @@ fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
     let workspace_flag = mode.as_deref() == Some(std::ffi::OsStr::new("--workspace"));
     let embedded = mode.as_deref() == Some(std::ffi::OsStr::new("--embedded"));
     if mode.as_deref() == Some(std::ffi::OsStr::new("--remote")) {
-        let root = elyterminal::remote_gui::state_dir(std::env::args_os().skip(2))?;
-        return elyterminal::remote_gui::open(root, cx);
+        let root = loomterm::remote_gui::state_dir(std::env::args_os().skip(2))?;
+        return loomterm::remote_gui::open(root, cx);
     }
     #[cfg(windows)]
     if app::args::embedded(std::env::args_os().skip(1)) {
         anyhow::ensure!(
-            elyterminal::product::UPSTREAM_SERVICES_ENABLED,
+            loomterm::product::UPSTREAM_SERVICES_ENABLED,
             "Windows terminal handoff is disabled in this baseline"
         );
         log::info!("app: COM started this copy for a console session");
         app::start(cx)?;
-        elyterminal::defterm::listen(cx)?;
+        loomterm::defterm::listen(cx)?;
         return wait_for_handoff(cx);
     }
     let (root, mut asked) = if !embedded {
         let args = std::env::args_os().skip(1 + usize::from(workspace_flag));
-        let (root, asked) = elyterminal::remote_gui::workspace_args(args)?;
+        let (root, asked) = loomterm::remote_gui::workspace_args(args)?;
         (Some(root), asked)
     } else {
         (None, app::args::parse(std::env::args_os().skip(2))?)
@@ -65,12 +65,12 @@ fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
         }
     }
     if let Some(root) = root {
-        return elyterminal::remote_gui::open_workspace(root, asked, cx);
+        return loomterm::remote_gui::open_workspace(root, asked, cx);
     }
     app::start(cx)?;
     #[cfg(windows)]
-    if elyterminal::product::UPSTREAM_SERVICES_ENABLED
-        && let Err(error) = elyterminal::defterm::listen(cx)
+    if loomterm::product::UPSTREAM_SERVICES_ENABLED
+        && let Err(error) = loomterm::defterm::listen(cx)
     {
         log::error!("{error:#}");
     }
@@ -183,11 +183,11 @@ fn wait_for_handoff(cx: &mut App) -> anyhow::Result<()> {
 }
 
 fn main() {
-    if let Some(code) = elyterminal::control::command_line() {
+    if let Some(code) = loomterm::control::command_line() {
         std::process::exit(code);
     }
     env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("elyterminal=info,ely_gpui_component=info"),
+        env_logger::Env::default().default_filter_or("loomterm=info,ely_gpui_component=info"),
     )
     .init();
     let application = application().with_assets(Assets);
@@ -218,7 +218,7 @@ fn main() {
             futures::pin_mut!(later);
             while let Some(url) = later.next().await {
                 if let Err(error) = cx.update(|cx| {
-                    elyterminal::remote_gui::open_dropped_folder(&url, cx)
+                    loomterm::remote_gui::open_dropped_folder(&url, cx)
                         .unwrap_or_else(|| app::dropped(&url, cx))
                 }) {
                     log::error!("{error:#}");

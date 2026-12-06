@@ -45,7 +45,7 @@ use toggles::column_toggle;
 use widths::{Dragged, Side};
 
 actions!(
-    elyterminal,
+    loomterm,
     [
         ToggleSessions,
         TogglePanel,
@@ -63,12 +63,12 @@ actions!(
 
 /// Swaps the shown pane with its neighbor toward a side, as Windows Terminal's `swapPane`.
 #[derive(Clone, Debug, PartialEq, Action)]
-#[action(namespace = elyterminal, no_json)]
+#[action(namespace = loomterm, no_json)]
 pub struct MovePane(pub crate::sessions::Toward);
 
 /// Shows the session at this place, from 0; past the last one, the key goes on to the program.
 #[derive(Clone, Debug, PartialEq, Action)]
-#[action(namespace = elyterminal, no_json)]
+#[action(namespace = loomterm, no_json)]
 pub struct SelectSession(pub usize);
 
 /// The key context of the main window's content.

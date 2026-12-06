@@ -12,7 +12,7 @@ use super::{
 };
 
 actions!(
-    elyterminal,
+    loomterm,
     [
         Find,
         FindNewer,

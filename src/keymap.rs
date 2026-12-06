@@ -444,7 +444,7 @@ pub fn check(shortcuts: &Shortcuts) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The bindings Ely made before ELYTerminal's own.
+/// The bindings Ely made before Loomterm's own.
 struct Base(Vec<KeyBinding>);
 
 impl Global for Base {}

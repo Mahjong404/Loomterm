@@ -28,7 +28,7 @@ fn the_scripts_wsl_runs_end_lines_as_unix_shells_read_them() {
 
 #[test]
 fn wsl_starts_in_its_own_home_or_in_the_windows_folder_given() {
-    let dir = std::env::temp_dir().join("elyterminal-wsl-launch");
+    let dir = std::env::temp_dir().join("loomterm-wsl-launch");
     let home = launch("wsl", &[], Start::Home, &dir).expect("a launch");
     let (_, args) = home.program.expect("wsl");
     assert_eq!(args[..3], ["--cd", "~", "-e"]);
@@ -48,7 +48,7 @@ fn wsl_starts_in_its_own_home_or_in_the_windows_folder_given() {
 
 #[test]
 fn a_wsl_profile_starts_its_distribution_where_it_can() {
-    let dir = std::env::temp_dir().join("elyterminal-wsl-profile");
+    let dir = std::env::temp_dir().join("loomterm-wsl-profile");
     let ubuntu = ["-d".to_string(), "Ubuntu".to_string()];
     let start = |start: Start| {
         let launch = launch("wsl", &ubuntu, start, &dir).expect("a launch");
@@ -87,28 +87,28 @@ fn a_wsl_profile_starts_its_distribution_where_it_can() {
 fn cd_takes_git_bash_s_drive_paths() {
     let (_, text) = SCRIPTS
         .iter()
-        .find(|(name, _)| *name == "pwsh/elyterminal.ps1")
+        .find(|(name, _)| *name == "pwsh/loomterm.ps1")
         .expect("the PowerShell script");
-    let script = std::env::temp_dir().join(format!("elyterminal-cd-{}.ps1", std::process::id()));
+    let script = std::env::temp_dir().join(format!("loomterm-cd-{}.ps1", std::process::id()));
     std::fs::write(&script, text).expect("the script");
     // Only a whole `cd /x` line naming nothing here changes.
     let body = format!(
         "Import-Module PSReadLine; . '{}'; \
-         ElyDrivePath 'cd /c/Windows/System32'; ElyDrivePath 'cd /C'; ElyDrivePath 'cd /c/Windows; ls'; \
+         LoomtermDrivePath 'cd /c/Windows/System32'; LoomtermDrivePath 'cd /C'; LoomtermDrivePath 'cd /c/Windows; ls'; \
          $free = [char[]](70..89) | Where-Object {{ -not (Test-Path \"$($_):\\\") }} | Select-Object -First 1; \
-         if ((ElyDrivePath \"cd /$free\") -eq \"cd /$free\") {{ 'no drive: kept' }}; \
-         $root = New-Item -ItemType Directory -Force \"$env:TEMP\\ely-cd-$PID\\c\\project\"; \
-         New-PSDrive -Name ElyCd -PSProvider FileSystem -Root $root.Parent.Parent.FullName | Out-Null; \
-         Set-Location ElyCd:\\; ElyDrivePath 'cd /c/proj*'; Set-Location C:\\; \
+         if ((LoomtermDrivePath \"cd /$free\") -eq \"cd /$free\") {{ 'no drive: kept' }}; \
+         $root = New-Item -ItemType Directory -Force \"$env:TEMP\\loomterm-cd-$PID\\c\\project\"; \
+         New-PSDrive -Name LoomtermCd -PSProvider FileSystem -Root $root.Parent.Parent.FullName | Out-Null; \
+         Set-Location LoomtermCd:\\; LoomtermDrivePath 'cd /c/proj*'; Set-Location C:\\; \
          Remove-Item -Recurse -Force $root.Parent.Parent.FullName; \
          Set-Alias -Name cd -Value Push-Location -Option AllScope -Scope Global -Force; \
-         ElyDrivePath 'cd /c/Windows'; \
+         LoomtermDrivePath 'cd /c/Windows'; \
          Set-Alias -Name cd -Value Set-Location -Option AllScope -Scope Global -Force; \
-         ElyDrivePath \"cd`n/c/Windows\"; $q = 'cd /c/\u{201c}Windows\u{201d}'; if ((ElyDrivePath $q) -eq $q) {{ 'curly: kept' }}; \
-         function global:Set-Location {{ }}; ElyDrivePath 'cd /c/Windows'; Remove-Item function:Set-Location; \
+         LoomtermDrivePath \"cd`n/c/Windows\"; $q = 'cd /c/\u{201c}Windows\u{201d}'; if ((LoomtermDrivePath $q) -eq $q) {{ 'curly: kept' }}; \
+         function global:Set-Location {{ }}; LoomtermDrivePath 'cd /c/Windows'; Remove-Item function:Set-Location; \
          New-PSDrive -Name I -PSProvider FileSystem -Root $env:TEMP | Out-Null; \
-         [Threading.Thread]::CurrentThread.CurrentCulture = 'tr-TR'; ElyDrivePath 'cd /i'; \
-         $global:ElyReadLine = {{ 'cd /c/Windows' }}; $typed = PSConsoleHostReadLine; \"run: $typed\"",
+         [Threading.Thread]::CurrentThread.CurrentCulture = 'tr-TR'; LoomtermDrivePath 'cd /i'; \
+         $global:LoomtermReadLine = {{ 'cd /c/Windows' }}; $typed = PSConsoleHostReadLine; \"run: $typed\"",
         script.display()
     );
     let out = std::process::Command::new("powershell.exe")
@@ -134,7 +134,7 @@ fn cd_takes_git_bash_s_drive_paths() {
             "cd /c/Windows",
             r"cd I:\",
             // The hook marks the command's start first.
-            "\u{1b}]133;C;aid=elyterminal\u{7}run: cd C:\\Windows",
+            "\u{1b}]133;C;aid=loomterm\u{7}run: cd C:\\Windows",
         ],
         "{}",
         String::from_utf8_lossy(&out.stderr)
@@ -143,7 +143,7 @@ fn cd_takes_git_bash_s_drive_paths() {
 
 #[test]
 fn a_program_in_windowsapps_is_not_an_alias_by_name_alone() {
-    let root = std::env::temp_dir().join(format!("elyterminal-shells-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("loomterm-shells-{}", std::process::id()));
     let folders = ["WindowsApps", "Tools;PS7", "System32"].map(|name| root.join(name));
     for (folder, file) in folders
         .iter()
@@ -169,7 +169,7 @@ fn the_current_executable_is_not_an_app_execution_alias() {
 
 #[test]
 fn git_bash_is_known_by_its_sh_in_bin_beside_usr_bin_bash() {
-    let root = std::env::temp_dir().join(format!("elyterminal-git-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("loomterm-git-{}", std::process::id()));
     let file = |path: &str| {
         let path = root.join(path);
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
@@ -217,7 +217,7 @@ fn git_bash_s_sh_reports_its_folder_as_windows_names_it() {
         .ancestors()
         .nth(3)
         .expect("Git's folder");
-    let root = std::env::temp_dir().join(format!("elyterminal-gitbash-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("loomterm-gitbash-{}", std::process::id()));
     let (dir, start) = (root.join("integration"), root.join("start here"));
     std::fs::create_dir_all(start.join("in ner")).expect("the folders");
     install(&dir).expect("the scripts");
@@ -256,11 +256,12 @@ fn git_bash_s_sh_reports_its_folder_as_windows_names_it() {
 }
 
 #[test]
-#[ignore = "needs MSYS2's fish, which ELY_MSYS_FISH names"]
+#[ignore = "needs MSYS2's fish, which LOOMTERM_MSYS_FISH names"]
 fn msys2_fish_loads_its_script_and_reports_its_folder_as_windows_names_it() {
-    let fish = std::env::var("ELY_MSYS_FISH").expect("ELY_MSYS_FISH names MSYS2's fish.exe");
+    let fish =
+        std::env::var("LOOMTERM_MSYS_FISH").expect("LOOMTERM_MSYS_FISH names MSYS2's fish.exe");
     // A space and letters past ASCII, as a user's folder may hold.
-    let name = format!("elyterminal-msys é 中 {}", std::process::id());
+    let name = format!("loomterm-msys é 中 {}", std::process::id());
     let root = std::env::temp_dir().join(name);
     let (dir, start) = (root.join("integration"), root.join("start here"));
     std::fs::create_dir_all(start.join("in ner")).expect("the folders");
@@ -325,7 +326,7 @@ fn typed(pty: &crate::term::Pty, events: &mut Events, line: &str) -> std::path::
 
 #[test]
 fn cmd_marks_its_prompts_and_reports_its_folder() {
-    let root = std::env::temp_dir().join(format!("elyterminal-cmd-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("loomterm-cmd-{}", std::process::id()));
     let (dir, start) = (root.join("integration"), root.join("start"));
     std::fs::create_dir_all(&start).expect("the folders");
     install(&dir).expect("the scripts");
@@ -355,7 +356,7 @@ fn cmd_marks_its_prompts_and_reports_its_folder() {
 
 #[test]
 fn a_bare_cmd_typed_in_powershell_marks_its_prompts() {
-    let root = std::env::temp_dir().join(format!("elyterminal-pscmd-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("loomterm-pscmd-{}", std::process::id()));
     let (dir, start) = (root.join("integration"), root.join("start"));
     std::fs::create_dir_all(&start).expect("the folders");
     install(&dir).expect("the scripts");
@@ -365,17 +366,17 @@ fn a_bare_cmd_typed_in_powershell_marks_its_prompts() {
         found.expect("the prompt").1.clone()
     };
     assert!(
-        !given(&launch, "ELY_CMD_PROMPT").contains("aid="),
+        !given(&launch, "LOOMTERM_CMD_PROMPT").contains("aid="),
         "a nested cmd's is a program's"
     );
     let own = super::launch("cmd", &[], start.clone(), &dir).expect("a cmd launch");
     assert!(
-        given(&own, "PROMPT").contains("aid=elyterminal"),
+        given(&own, "PROMPT").contains("aid=loomterm"),
         "a cmd session's is the shell's"
     );
     // A user's prompt cmd would run, parsed as a command.
     let hostile = super::cmd::prompt(Some("$P & echo INJECTED & rem $G"), false);
-    launch.env.push(("ELY_CMD_PROMPT".into(), hostile));
+    launch.env.push(("LOOMTERM_CMD_PROMPT".into(), hostile));
     let (pty, mut events) = spawn(
         &launch,
         (80, 24),
@@ -421,19 +422,19 @@ fn a_bare_cmd_typed_in_powershell_marks_its_prompts() {
 fn only_a_bare_cmd_typed_takes_the_marked_prompt() {
     let (_, text) = SCRIPTS
         .iter()
-        .find(|(name, _)| *name == "pwsh/elyterminal.ps1")
+        .find(|(name, _)| *name == "pwsh/loomterm.ps1")
         .expect("the PowerShell script");
-    let script = std::env::temp_dir().join(format!("elyterminal-cmd-{}.ps1", std::process::id()));
+    let script = std::env::temp_dir().join(format!("loomterm-cmd-{}.ps1", std::process::id()));
     std::fs::write(&script, text).expect("the script");
     let body = format!(
-        "Import-Module PSReadLine; . '{}'; Set-StrictMode -Version Latest; ElyCmdBack; 'strict: ok'; \
+        "Import-Module PSReadLine; . '{}'; Set-StrictMode -Version Latest; LoomtermCmdBack; 'strict: ok'; \
          $env:PROMPT = 'USER'; \
-         ElyCmd 'cmd'; \"p=$env:PROMPT\"; $env:ELY_CMD_PROMPT = 'P'; \
-         ElyCmd 'cmd'; \"p=$env:PROMPT\"; ElyCmdBack; \"back=$env:PROMPT\"; \
-         ElyCmd ' cmd.exe '; \"p=$env:PROMPT\"; ElyCmdBack; \
-         ElyCmd 'cmd /c dir'; \"p=$env:PROMPT\"; ElyCmd 'cmd; ls'; \"p=$env:PROMPT\"; \
-         function global:cmd {{ }}; ElyCmd 'cmd'; \"p=$env:PROMPT\"; Remove-Item function:cmd; \
-         Remove-Item Env:PROMPT; ElyCmd 'cmd' | Out-Null; ElyCmdBack; \"unset=$($null -eq $env:PROMPT)\"",
+         LoomtermCmd 'cmd'; \"p=$env:PROMPT\"; $env:LOOMTERM_CMD_PROMPT = 'P'; \
+         LoomtermCmd 'cmd'; \"p=$env:PROMPT\"; LoomtermCmdBack; \"back=$env:PROMPT\"; \
+         LoomtermCmd ' cmd.exe '; \"p=$env:PROMPT\"; LoomtermCmdBack; \
+         LoomtermCmd 'cmd /c dir'; \"p=$env:PROMPT\"; LoomtermCmd 'cmd; ls'; \"p=$env:PROMPT\"; \
+         function global:cmd {{ }}; LoomtermCmd 'cmd'; \"p=$env:PROMPT\"; Remove-Item function:cmd; \
+         Remove-Item Env:PROMPT; LoomtermCmd 'cmd' | Out-Null; LoomtermCmdBack; \"unset=$($null -eq $env:PROMPT)\"",
         script.display()
     );
     let out = std::process::Command::new("powershell.exe")

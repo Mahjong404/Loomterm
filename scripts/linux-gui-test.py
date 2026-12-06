@@ -93,7 +93,7 @@ def main():
     env.update(
         XDG_CONFIG_HOME=str(base / "config"), XDG_DATA_HOME=str(base / "data"),
         XDG_CACHE_HOME=str(base / "cache"), XDG_RUNTIME_DIR=str(runtime),
-        RUST_LOG=env.get("RUST_LOG", "elyterminal=debug,gpui_wgpu=info"),
+        RUST_LOG=env.get("RUST_LOG", "loomterm=debug,gpui_wgpu=info"),
     )
     daemon = [env["LOOMTERM_TEST_DAEMON"], "--state-dir",
               str(base / "data" / "Loomterm" / "daemon")]

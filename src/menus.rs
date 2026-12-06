@@ -14,7 +14,7 @@ use crate::{
 };
 
 actions!(
-    elyterminal,
+    loomterm,
     [
         Quit,
         Bigger,

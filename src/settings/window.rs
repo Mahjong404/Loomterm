@@ -18,8 +18,9 @@ use gpui::{
 };
 
 use super::{Settings, SettingsStore};
-use crate::{app::APP_ID, menus, term::BLINK, updates::Updates};
+use crate::{app::APP_ID, menus, term::BLINK};
 
+mod about;
 mod appearance;
 #[cfg(windows)]
 mod defterm;
@@ -29,15 +30,16 @@ mod picture;
 mod shortcuts;
 mod terminal;
 
-actions!(elyterminal, [OpenSettings, CloseSettings]);
+actions!(loomterm, [OpenSettings, CloseSettings]);
 
 /// The key context of the settings window's content.
 pub const CONTEXT: &str = "Settings";
 
 /// Each category's key, its name's key and its icon.
-const SECTIONS: [(&str, &str, IconName); 2] = [
+const SECTIONS: [(&str, &str, IconName); 3] = [
     ("appearance", "et.settings.appearance", IconName::Palette),
     ("terminal", "et.settings.terminal", IconName::Terminal),
+    ("about", "et.settings.about", IconName::Info),
 ];
 
 /// Answers Open Settings from any window.
@@ -118,7 +120,6 @@ pub struct SettingsWindow {
     slot: usize,
     _typed: [Subscription; 2],
     _settings: Subscription,
-    _updates: Subscription,
     _language: Subscription,
     _blink: Task<()>,
 }
@@ -191,7 +192,6 @@ impl SettingsWindow {
             slot: 0,
             _typed: typed,
             _settings: cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
-            _updates: cx.observe_global::<Updates>(|_, cx| cx.notify()),
             _language: cx.observe_global_in::<I18n>(window, Self::speak),
             _blink: Self::blink(cx),
         }
@@ -391,6 +391,7 @@ impl Render for SettingsWindow {
                 self.appearance(window, cx).into_any_element()
             }
             "terminal" => self.terminal(cx).into_any_element(),
+            "about" => about::page(cx).into_any_element(),
             other => unreachable!("settings: no section {other}"),
         };
         let page = div()

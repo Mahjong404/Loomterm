@@ -6,6 +6,9 @@ use anyhow::{Context as _, ensure};
 
 const DIRECTORY: &str = "Loomterm";
 
+/// The ELYTerminal release recorded in docs/zh_cn/upstream.md.
+pub(crate) const UPSTREAM_VERSION: &str = "0.2.8";
+
 // These inherited services refer to ELYTerminal's releases and Windows registrations.
 pub const UPSTREAM_SERVICES_ENABLED: bool = false;
 

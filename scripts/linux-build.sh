@@ -18,4 +18,6 @@ linux_run \
     loomterm-release sh -eu -c '
         cargo build --release --locked -p loomterm -p loomterm-daemon
         install -m755 target/linux-build/release/loomterm target/linux-build/release/loomterm-daemon target/release/
+        host=$(rustc -vV | sed -n "s/^host: //p")
+        python3 scripts/release-licenses.py "$host" target/release/THIRD-PARTY-LICENSES.txt
     '

@@ -1,4 +1,4 @@
-//! Open in ELYTerminal on Explorer's folder menus, and `elyterminal` on the user's `PATH` for its address bar.
+//! Open in Loomterm on Explorer's folder menus, and `loomterm` on the user's `PATH` for its address bar.
 
 use std::{ffi::OsString, path::Path};
 
@@ -23,8 +23,8 @@ pub const KEYS: Keys = Keys {
 
 /// A folder's menu and its background's, under the classes.
 const ENTRIES: [&str; 2] = [
-    r"Directory\shell\ELYTerminal",
-    r"Directory\Background\shell\ELYTerminal",
+    r"Directory\shell\Loomterm",
+    r"Directory\Background\shell\Loomterm",
 ];
 
 /// What the menu holds now.
@@ -98,7 +98,7 @@ pub fn add(keys: &Keys, exe: &Path, label: &str) -> anyhow::Result<()> {
         set_path(keys, &joined, kind)?;
     }
     log::info!(
-        "explorer: the menu and PATH's `elyterminal` open {}",
+        "explorer: the menu and PATH's `loomterm` open {}",
         exe.display()
     );
     Ok(())
@@ -124,7 +124,7 @@ pub fn remove(keys: &Keys, exe: &Path) -> anyhow::Result<()> {
             .collect();
         set_path(keys, &kept.join(";"), kind)?;
     }
-    log::info!("explorer: the menu and PATH no longer open ELYTerminal");
+    log::info!("explorer: the menu and PATH no longer open Loomterm");
     Ok(())
 }
 

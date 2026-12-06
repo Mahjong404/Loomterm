@@ -164,8 +164,7 @@ mod tests {
     use crate::settings::CursorStyle;
 
     fn folder(name: &str) -> PathBuf {
-        let folder =
-            std::env::temp_dir().join(format!("elyterminal-{name}-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("loomterm-{name}-{}", std::process::id()));
         if folder.exists() {
             fs::remove_dir_all(&folder).expect("a stale test folder goes");
         }

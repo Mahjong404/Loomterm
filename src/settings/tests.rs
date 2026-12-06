@@ -168,7 +168,7 @@ fn a_shell_names_a_program_or_none() {
 #[test]
 fn a_shell_runs_for_this_user_from_a_full_folder() {
     use std::{fs, os::unix::fs::PermissionsExt};
-    let folder = std::env::temp_dir().join(format!("elyterminal-shell-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("loomterm-shell-{}", std::process::id()));
     fs::create_dir_all(&folder).expect("a test folder");
     let file = folder.join("review-shell");
     fs::write(&file, "#!/bin/sh\n").expect("a script");
@@ -185,7 +185,7 @@ fn a_shell_runs_for_this_user_from_a_full_folder() {
 #[test]
 fn exe_joins_only_a_name_without_an_extension() {
     use std::fs;
-    let folder = env::temp_dir().join(format!("elyterminal-exe-{}", std::process::id()));
+    let folder = env::temp_dir().join(format!("loomterm-exe-{}", std::process::id()));
     fs::create_dir_all(&folder).expect("a test folder");
     let file = folder.join("review.exe");
     fs::write(&file, "").expect("a program");
@@ -219,7 +219,7 @@ fn a_program_at_a_path_not_in_utf_8_counts_for_none() {
         os::unix::{ffi::OsStringExt, fs::PermissionsExt},
         path::PathBuf,
     };
-    let folder = env::temp_dir().join(format!("elyterminal-bytes-{}-", std::process::id()));
+    let folder = env::temp_dir().join(format!("loomterm-bytes-{}-", std::process::id()));
     let mut name = folder.into_os_string().into_vec();
     name.push(0xff);
     let folder = PathBuf::from(OsString::from_vec(name));
@@ -275,7 +275,7 @@ fn start_in_a_folder_needs_one_that_exists_at_a_full_path() {
     let mut settings: Settings =
         serde_json::from_str(r#"{"start_in": "folder"}"#).expect("a known choice");
     assert!(settings.validate().is_err(), "Folder with none named");
-    let gone = env::temp_dir().join(format!("elyterminal-gone-{}", std::process::id()));
+    let gone = env::temp_dir().join(format!("loomterm-gone-{}", std::process::id()));
     for folder in ["relative/folder".into(), gone.display().to_string()] {
         settings.start_folder = folder;
         assert!(settings.validate().is_err(), "{:?}", settings.start_folder);
@@ -356,12 +356,12 @@ fn a_background_image_is_a_file_at_a_full_path() {
         "background_image is \"a.png\", not a full path"
     );
     let dir = std::env::temp_dir();
-    let missing = dir.join("elyterminal-no-such-image.png");
+    let missing = dir.join("loomterm-no-such-image.png");
     let missing = missing.to_str().expect("utf-8");
     assert!(image(missing).validate().is_err(), "no file there");
     let folder = dir.to_str().expect("utf-8");
     assert!(image(folder).validate().is_err(), "a folder is no picture");
-    let file = dir.join("elyterminal-background.png");
+    let file = dir.join("loomterm-background.png");
     std::fs::write(&file, b"\x89PNG").expect("a file");
     image(file.to_str().expect("utf-8"))
         .validate()

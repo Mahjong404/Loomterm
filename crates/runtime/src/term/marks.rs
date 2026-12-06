@@ -54,14 +54,14 @@ pub(crate) fn read(body: &[u8]) -> Option<Mark> {
     }
 }
 
-/// Whether a mark of any letter names ELYTerminal's integration, `aid=elyterminal`.
+/// Whether a mark of any letter names Loomterm's integration, `aid=loomterm`.
 pub(crate) fn ours(body: &[u8]) -> bool {
     body.split(|&byte| byte == b';')
         .skip(1)
-        .any(|option| option == b"aid=elyterminal")
+        .any(|option| option == b"aid=loomterm")
 }
 
-/// Whether an A or N body names our integration, `aid=elyterminal`.
+/// Whether an A or N body names our integration, `aid=loomterm`.
 pub(crate) fn named(body: &[u8]) -> bool {
     matches!(body.first(), Some(b'A' | b'N')) && ours(body)
 }
@@ -108,14 +108,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_prompt_names_elyterminal_s_shell_by_aid() {
-        assert!(named(b"A;aid=elyterminal"));
-        assert!(named(b"A;click_events=1;aid=elyterminal"));
-        assert!(named(b"N;aid=elyterminal"));
+    fn a_prompt_names_the_loomterm_shell_by_aid() {
+        assert!(named(b"A;aid=loomterm"));
+        assert!(named(b"A;click_events=1;aid=loomterm"));
+        assert!(named(b"N;aid=loomterm"));
         assert!(!named(b"A"));
         assert!(!named(b"A;aid=42"));
-        assert!(!named(b"A;aid=elyterminals"));
-        assert!(!named(b"D;0;aid=elyterminal"));
+        assert!(!named(b"A;aid=loomterms"));
+        assert!(!named(b"D;0;aid=loomterm"));
     }
 
     #[test]

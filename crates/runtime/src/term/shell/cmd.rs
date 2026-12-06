@@ -21,7 +21,7 @@ const CLOSING: &str = "$E]133;B$E\\";
 
 /// What starts it; nested, a program's prompt, unnamed.
 fn opening(own: bool) -> String {
-    let aid = if own { ";aid=elyterminal" } else { "" };
+    let aid = if own { ";aid=loomterm" } else { "" };
     format!("$E]133;A{aid}$E\\$E]9;9;$P$E\\")
 }
 
@@ -33,7 +33,7 @@ mod tests {
     fn cmd_s_default_prompt_is_marked_with_its_folder() {
         assert_eq!(
             prompt(None, true),
-            "$E]133;A;aid=elyterminal$E\\$E]9;9;$P$E\\$P$G$E]133;B$E\\"
+            "$E]133;A;aid=loomterm$E\\$E]9;9;$P$E\\$P$G$E]133;B$E\\"
         );
         let nested = prompt(None, false);
         assert!(

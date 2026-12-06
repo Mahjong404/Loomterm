@@ -31,7 +31,7 @@ const WAIT: Duration = Duration::from_secs(1);
 const MAX_REPLY: usize = 256 * 1024;
 
 /// The socket request for herdr's session: its focus, its panes' folders and its agents.
-const SNAPSHOT: &[u8] = b"{\"id\":\"elyterminal\",\"method\":\"session.snapshot\",\"params\":{}}\n";
+const SNAPSHOT: &[u8] = b"{\"id\":\"loomterm\",\"method\":\"session.snapshot\",\"params\":{}}\n";
 
 #[cfg(windows)]
 use super::procs::Invocation;

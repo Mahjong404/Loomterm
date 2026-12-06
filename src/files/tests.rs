@@ -4,7 +4,7 @@ use super::{marks::marks, *};
 
 /// A fresh folder under the temp dir.
 fn folder(name: &str) -> PathBuf {
-    let folder = env::temp_dir().join(format!("elyterminal-{name}-{}", std::process::id()));
+    let folder = env::temp_dir().join(format!("loomterm-{name}-{}", std::process::id()));
     if folder.exists() {
         fs::remove_dir_all(&folder).expect("a stale test folder goes");
     }
@@ -267,7 +267,7 @@ fn decomposed_names_on_disk_wear_the_composed_marks_git_writes() {
 
 #[test]
 fn a_file_starts_a_session_in_its_folder() {
-    let root = PathBuf::from("/tmp/elyterminal-files-here");
+    let root = PathBuf::from("/tmp/loomterm-files-here");
     assert_eq!(here_folder(&root.join("a.txt"), false), root);
     assert_eq!(here_folder(&root, true), root);
     assert_eq!(
