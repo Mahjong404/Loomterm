@@ -8,7 +8,10 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
-LICENSE_PREFIXES = ("LICENSE", "COPYING", "NOTICE", "COPYRIGHT", "UNLICENSE", "OFL", "THIRD_PARTY_NOTICES")
+LICENSE_PREFIXES = (
+    "LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT", "UNLICENSE", "OFL",
+    "THIRD_PARTY_NOTICES",
+)
 
 
 def release_packages(metadata):
