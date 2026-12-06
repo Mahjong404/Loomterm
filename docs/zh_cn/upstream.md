@@ -28,7 +28,7 @@ Alacritty 的本地源码沿用固定 ELY Fork。Loomterm 维护 Worker 退出�
 
 默认工具链由 [rust-toolchain.toml](../../rust-toolchain.toml) 固定为 Rust 1.98.1，Cargo 软件包声明最低版本 1.98。Windows 首选 MSVC，GNU 与 MinGW 为后备。在 [开发指南](develop.md) 查看构建、打包及原生验证入口。
 
-默认 Terminal 由 Loomterm 自己的 COM 激活与 Daemon 接管实现。上游自动更新服务保持禁用。
+默认 Terminal 由 Loomterm 自己的 COM 激活与 Daemon 接管实现。设置中的上游更新入口已移除，继承的后台更新实现由产品开关禁用。Loomterm 的正式发行从项目的 GitHub Releases 获取。
 
 ## 许可
 

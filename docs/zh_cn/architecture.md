@@ -146,7 +146,7 @@ Runtime 在 `Tapped` 识别完整序列时按字节流顺序更新 Metadata，�
 
 Metadata 可以先于 Grid 反映对应的字节。两者的读取各有同步边界。嵌套持锁顺序为 Term、Metadata、Worker，通知处理及外部查询在锁外执行。Client 按批读取最新展示值，并按序处理独立通知请求及触发时的必要内容。Workspace 保留用户自定义名称和 Files 浏览目录。Herdr 的外部状态与 Shell 报告及 OSC 7501 保持来源区分，其查询结果按 Shell 报告次数拒绝过时写入。
 
-主动停止只提交一次，后续输入和平台尺寸消息停止提交。Worker 保留自然退出的实际状态、主动停止和异常结果，释放 EventLoop 及其原始 PTY 后才发布完成。调用方释放 Term 和图像锁后可限时等待结果并 join Worker。View 释放时只请求停止，应用正常退出和重启在后台等待这些完成结果。系统直接终止进程时，等待受平台注销时限约束。
+主动停止只提交一次，后续输入和平台尺寸消息停止提交。Worker 保留自然退出的实际状态、主动停止和异常结果，释放 EventLoop 及其原始 PTY 后才发布完成。调用方释放 Term 和图像锁后可限时等待结果并 join Worker。默认 Client 关闭时释放 GUI 租约，工作终端仍归 Daemon 持有。进程内对照入口在 View 释放时请求停止其持有的 Runtime。
 
 Windows 关闭 HPCON 时继续排水。Runtime 自建会话先处理工作进程退出，再 join 管道线程。若根进程在控制台关闭后仍未退出，只通过启动时取得的原始进程 Handle 终止该进程。Handoff 等待实际 console server，launcher 只用于描述会话。Unix 先释放用于检查前台的 master 副本，再挂断并关闭原始 master，短暂宽限后结束仍存活的工作进程并回收。主动脱离终端的独立子进程遵循各自的操作系统生命周期。
 
@@ -175,7 +175,7 @@ Daemon 是可独立启停的用户级后台进程。Client 通过同用户、同
 | 关闭 GUI 主窗口／退出 GUI | 默认 Detach；工作 Terminal、Shell 和 Agent 继续运行 |
 | GUI 异常退出 | Daemon 与工作 Terminal 不应因此终止 |
 | 重新打开 GUI | 连接现有 Daemon，恢复原有工作 Terminal 和布局 |
-| 显式关闭 Pane / Tab | 实际关闭相应内容及其所属工作 Terminal，按现有交互保留必要确认；不与关闭窗口混淆 |
+| 显式关闭 Pane / Tab | 关闭相应内容及其所属的工作 Terminal |
 | Daemon 有 Terminal、后台任务或 Client | 保持运行 |
 | 无 Terminal、任务及 Client | 生命周期实现默认延迟 60 秒退出，活动恢复时取消计时 |
 | 显式停止 Daemon | 明确终止后台运行时并有序清理工作资源 |

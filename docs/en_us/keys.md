@@ -6,14 +6,14 @@ Settings › Terminal › Shortcuts lists them all, as this platform binds them,
 
 | | macOS | Windows and Linux |
 |---|---|---|
-| New session | Cmd-T | Ctrl-Shift-T |
-| Close the pane, or the session with its last | Cmd-W | Ctrl-Shift-W |
+| New Tab | Cmd-T | Ctrl-Shift-T |
+| Close the Pane and close its Tab when the last Pane closes | Cmd-W | Ctrl-Shift-W |
 | Split right, split down | Cmd-D, Cmd-Shift-D | Ctrl-Shift-E, Ctrl-Shift-O |
-| Next, previous pane | Cmd-], Cmd-[ | Ctrl-Shift-N, Ctrl-Shift-P |
-| Move the pane left, right, up, down | Cmd-Option-arrows | Ctrl-Shift-Alt-arrows |
+| Next, previous Pane | Cmd-], Cmd-[ | Ctrl-Shift-N, Ctrl-Shift-P |
+| Move the Pane left, right, up, down | Cmd-Option-arrows | Ctrl-Shift-Alt-arrows |
 | Tab 1 to 8, last | Cmd-1 to Cmd-8, Cmd-9 | Alt-1 to Alt-8, Alt-9 |
-| Next, previous session | Ctrl-Tab, Ctrl-Shift-Tab | Ctrl-Tab, Ctrl-Shift-Tab |
-| Sessions column | Cmd-B | Ctrl-Shift-B |
+| Next, previous Tab | Ctrl-Tab, Ctrl-Shift-Tab | Ctrl-Tab, Ctrl-Shift-Tab |
+| Tab sidebar | Cmd-B | Ctrl-Shift-B |
 | Right column | Cmd-Alt-B | Ctrl-Shift-Alt-B |
 | Copy, paste | Cmd-C, Cmd-V | Ctrl-Shift-C, Ctrl-Shift-V; on Windows Ctrl-V pastes too, and Ctrl-Insert copies and Shift-Insert pastes |
 | Copy the selection, or paste when none | Right press, with Settings › Terminal › Right click pastes on | Right press, with that switch on; on by default on Windows |
@@ -22,7 +22,7 @@ Settings › Terminal › Shortcuts lists them all, as this platform binds them,
 | Reset input modes | Cmd-R | Ctrl-Shift-R |
 | Previous or next prompt | Cmd-Up or Cmd-Down | Ctrl-Shift-Up or Ctrl-Shift-Down |
 | Clear the history and the screen above the prompt | Cmd-K | Ctrl-Shift-K; on Windows the history alone |
-| Bigger, smaller, reset size | Cmd-=, Cmd-minus, Cmd-0; Ctrl with the wheel | Ctrl-=, Ctrl-minus, Ctrl-0; Ctrl with the wheel |
+| Zoom in, zoom out, reset zoom (Embedded reference entry point) | Cmd-=, Cmd-minus, Cmd-0; Ctrl with the wheel | Ctrl-=, Ctrl-minus, Ctrl-0; Ctrl with the wheel |
 | Open a link, underlined while the pointer is over it | Cmd-press | Ctrl-press |
 | Full screen | Ctrl-Cmd-F | F11 |
 | Settings | Cmd-, | Ctrl-, |

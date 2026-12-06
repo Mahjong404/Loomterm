@@ -132,7 +132,7 @@ The Daemon is a per-user background process with its own start and stop lifecycl
 | Main window closes or GUI exits | Detach by default. Work Terminals, shells, and Agents continue. |
 | GUI exits abnormally | Daemon and work Terminals continue. |
 | GUI reopens | Reconnect and restore live work Terminals and layout. |
-| User explicitly closes a Pane or Tab | Close the contained work Terminals, with existing confirmation where applicable. |
+| User explicitly closes a Pane or Tab | Close the contained work Terminals. |
 | Any Terminal, background task, or Client remains | Daemon stays up. |
 | Terminals, tasks, and Clients are all absent | A 60-second idle timeout applies, cancelled when activity resumes. |
 | Explicit Daemon stop | Shut down the runtime and reclaim work resources in order. |
