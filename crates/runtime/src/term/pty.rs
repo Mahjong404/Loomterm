@@ -115,7 +115,7 @@ pub type Raw = tty::Pty;
 const NAMES: [(&str, &str); 4] = [
     ("TERM", "xterm-256color"),
     ("COLORTERM", "truecolor"),
-    ("TERM_PROGRAM", "elyterminal"),
+    ("TERM_PROGRAM", "loomterm"),
     ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
 ];
 
@@ -431,7 +431,7 @@ pub(super) fn beside_test() -> std::io::Result<()> {
                 if destination.is_file() {
                     continue;
                 }
-                let from = std::path::Path::new(env!("ELY_CONPTY")).join(file);
+                let from = std::path::Path::new(env!("LOOMTERM_CONPTY")).join(file);
                 std::fs::copy(&from, destination).map_err(|e| {
                     format!("pty: {} not copied beside the test: {e}", from.display())
                 })?;

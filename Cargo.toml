@@ -8,9 +8,6 @@ description = "Loomterm terminal workspace based on ELYTerminal."
 repository = "https://github.com/Mahjong404/Loomterm"
 publish = false
 
-[lib]
-name = "elyterminal"
-
 [workspace]
 members = ["crates/daemon", "crates/runtime"]
 

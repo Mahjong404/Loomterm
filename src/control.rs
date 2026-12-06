@@ -1,4 +1,4 @@
-//! The door other programs ask a running ELYTerminal through: a loopback port and a token only the user reads.
+//! The door other programs ask a running Loomterm through: a loopback port and a token only the user reads.
 
 use std::{
     ffi::OsStr,
@@ -312,7 +312,7 @@ fn answer(words: &[String], cx: &mut App) -> anyhow::Result<String> {
     window.update(cx, |workspace, _, cx| workspace.asked(words, cx))?
 }
 
-/// `elyterminal ctl …` asks the running copy and prints its answer; the exit code, none for any other command line.
+/// `loomterm ctl …` asks the running copy and prints its answer; the exit code, none for any other command line.
 pub fn command_line() -> Option<i32> {
     // A folder's name may hold any bytes, so only `ctl`'s words must be text.
     let mut args = std::env::args_os().skip(1);

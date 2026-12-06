@@ -71,7 +71,7 @@ pub(crate) fn rgb(color: Hsla) -> Rgb {
 /// The settings' name for Omarchy's theme, on Linux.
 pub const OMARCHY: &str = "omarchy";
 
-/// Omarchy's current theme, while ELYTerminal follows it.
+/// Omarchy's current theme, while Loomterm follows it.
 pub struct Omarchy(pub TerminalTheme);
 
 impl Global for Omarchy {}

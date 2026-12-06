@@ -47,7 +47,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -122,6 +122,32 @@ jobs:
         run: sh scripts/check.sh test
       - name: Build
         run: cargo build --locked
+      - name: Build Windows ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/windows-zip.ps1
+      - name: Build macOS disk image
+        if: runner.os == 'macOS'
+        run: sh scripts/mac-app.sh
+      - name: Verify macOS disk image
+        if: runner.os == 'macOS'
+        run: hdiutil verify target/release/Loomterm-*.dmg
+      - name: Keep the Windows ZIP
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Loomterm-${{ matrix.target }}
+          if-no-files-found: error
+          compression-level: 0
+          path: target/release/Loomterm-*-windows-*.zip
+      - name: Keep the macOS disk image
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Loomterm-${{ matrix.target }}
+          if-no-files-found: error
+          compression-level: 0
+          path: target/release/Loomterm-*.dmg
 
   gate:
     name: CI gate

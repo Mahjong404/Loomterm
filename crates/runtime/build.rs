@@ -14,7 +14,7 @@ fn conpty() {
     let full =
         fs::canonicalize(&from).unwrap_or_else(|e| panic!("build: {} unread: {e}", from.display()));
     // Tests copy it beside themselves.
-    println!("cargo:rustc-env=ELY_CONPTY={}", full.display());
+    println!("cargo:rustc-env=LOOMTERM_CONPTY={}", full.display());
     let out = PathBuf::from(env::var("OUT_DIR").expect("build: cargo names no OUT_DIR"));
     let up = |n: usize| {
         out.ancestors()

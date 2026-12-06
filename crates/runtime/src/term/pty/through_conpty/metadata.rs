@@ -9,7 +9,7 @@ pub(super) fn child(console: &mut console_probe::Console) -> i32 {
     console.send(concat!(
         "\x1b]0;metadata-base\x07\x1b[22t\x1b]2;metadata-inner\x07\x1b[23t",
         "\x1b]7;file://metadata.example/home/a%20folder\x07",
-        "\x1b]133;A;aid=elyterminal;click_events=2\x07\x1b]133;B\x07\x1b]9;4;1;42\x07",
+        "\x1b]133;A;aid=loomterm;click_events=2\x07\x1b]133;B\x07\x1b]9;4;1;42\x07",
         "META_STAGE_0\r\n",
     ));
     console.next();

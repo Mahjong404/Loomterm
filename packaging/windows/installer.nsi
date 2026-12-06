@@ -2,7 +2,6 @@
 Unicode true
 ManifestDPIAware true
 !include "MUI2.nsh"
-!include "WinMessages.nsh"
 
 !ifndef VERSION
   !error "pass /DVERSION"
@@ -86,7 +85,9 @@ Section "Install"
   File "${STAGE}\conpty.dll"
   File "${STAGE}\OpenConsole.exe"
   File "${STAGE}\OpenConsoleProxy.dll"
+  File "${STAGE}\LICENSE"
   File "${STAGE}\LICENSE-conpty"
+  File "${STAGE}\THIRD-PARTY-LICENSES.txt"
   ClearErrors
   WriteUninstaller "$INSTDIR\uninstall.exe"
   !insertmacro ElyDone Unwritten "$INSTDIR\uninstall.exe"
@@ -122,7 +123,9 @@ Section "Uninstall"
   !insertmacro ElyGone "conpty.dll"
   !insertmacro ElyGone "OpenConsole.exe"
   !insertmacro ElyGone "OpenConsoleProxy.dll"
+  !insertmacro ElyGone "LICENSE"
   !insertmacro ElyGone "LICENSE-conpty"
+  !insertmacro ElyGone "THIRD-PARTY-LICENSES.txt"
   ; One install writes the shortcut and the key, so the key says whose both are.
   ReadRegStr $0 HKCU "${UNINSTALL}" "InstallLocation"
   StrCmp $0 "$INSTDIR" 0 +3
@@ -133,15 +136,4 @@ Section "Uninstall"
   ; Explorer's entries go when they name this copy; the settings stay.
   !insertmacro ElyMenu "${CLASSES}\shell\Loomterm"
   !insertmacro ElyMenu "${CLASSES}\Background\shell\Loomterm"
-  ; Explorer menu's PATH entry goes, the folder passed by the environment so no quote reaches PowerShell's parser.
-  System::Call 'kernel32::SetEnvironmentVariable(t "ELY_FOLDER", t "$INSTDIR")i.r0'
-  StrCmp $0 0 0 +3
-    MessageBox MB_ICONSTOP "$(Unremoved) PATH" /SD IDOK
-    Abort
-  nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "$$d = $$env:ELY_FOLDER.TrimEnd('\'); $$k = Get-Item 'HKCU:\Environment'; $$p = $$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); if ($$p) { $$n = ($$p -split ';' | Where-Object { [Environment]::ExpandEnvironmentVariables($$_).Trim().TrimEnd('\') -ne $$d }) -join ';'; if ($$n -ne $$p) { Set-ItemProperty 'HKCU:\Environment' -Name Path -Value $$n -Type ($$k.GetValueKind('Path')) } }; exit [int]!$$?"`
-  Pop $0
-  StrCmp $0 0 +3
-    MessageBox MB_ICONSTOP "$(Unremoved) PATH" /SD IDOK
-    Abort
-  SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
 SectionEnd

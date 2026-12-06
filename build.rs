@@ -13,7 +13,7 @@ fn main() {
     );
     let text = concat!("LOOMTERM_VERSION_TEXT=\"", env!("CARGO_PKG_VERSION"), "\"");
     embed_resource::compile(
-        "assets/icons/elyterminal.rc",
+        "assets/icons/loomterm.rc",
         embed_resource::ParamsMacrosAndIncludeDirs([numbers, text], ["assets/icons"]),
     )
     .manifest_required()

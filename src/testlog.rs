@@ -8,7 +8,7 @@ struct Capture;
 impl log::Log for Capture {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
         metadata.level() <= log::Level::Debug
-            && (metadata.target().starts_with("elyterminal")
+            && (metadata.target().starts_with("loomterm")
                 || metadata.target().starts_with("loomterm_runtime"))
     }
 

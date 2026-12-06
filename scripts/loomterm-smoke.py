@@ -1,4 +1,4 @@
-"""Launch the native build, verify its own control endpoint and close its own window."""
+"""Verify the embedded comparison's private control endpoint and native window."""
 import ctypes as c
 from ctypes import wintypes as w
 import json
@@ -15,7 +15,7 @@ config=root/"config"/"Loomterm"
 config.mkdir(parents=True)
 (config/"settings.json").write_text(json.dumps({"control":True,"check_updates":True}),encoding="utf-8")
 env=os.environ.copy()
-env.update(LOOMTERM_ROOT=str(root), RUST_LOG="info,elyterminal::term::paint=trace",
+env.update(LOOMTERM_ROOT=str(root), RUST_LOG="info,loomterm::term::paint=trace",
            RUST_BACKTRACE="1", OS="Windows_NT", TEMP=str(root), TMP=str(root))
 marker="LOOMTERM_INITIALIZATION_SMOKE"
 cmd=Path(os.environ["SystemRoot"])/"System32"/"cmd.exe"
@@ -43,7 +43,7 @@ def invoke(*args):
                   errors="replace",timeout=6,**options)
 
 with (root/"native.log").open("wb") as log:
-    p=sp.Popen([exe,"-d",root,"-e",cmd,"/d","/q","/k",f"echo {marker}"],
+    p=sp.Popen([exe,"--embedded","-d",root,"-e",cmd,"/d","/q","/k",f"echo {marker}"],
                stdout=log,stderr=sp.STDOUT,**options)
     try:
         until=time.monotonic()+24
@@ -82,5 +82,5 @@ for evidence in ["terminal: paint", "pty", "shell integration"]:
     if evidence not in log: raise AssertionError(evidence)
 assert "checking for a release newer" not in log
 assert "defterm: listens" not in log
-assert (root/"data"/"Loomterm"/"shell-integration").is_dir()
+assert (root/"data"/"Loomterm"/"shell-integration-v1"/"bash"/"loomterm.bash").is_file()
 print("Native paint trace, isolated shell integration and normal shutdown verified")

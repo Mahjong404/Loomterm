@@ -10,7 +10,7 @@ RUN sed -i 's|http://|https://|g' /etc/apt/sources.list \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
     build-essential ca-certificates curl pkg-config libwayland-dev libxkbcommon-dev \
     libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev \
-    dpkg-dev rpm patchelf file xz-utils desktop-file-utils shellcheck lintian xvfb \
+    dpkg-dev rpm patchelf file xz-utils desktop-file-utils shellcheck lintian xvfb python3 \
  && rm -rf /var/lib/apt/lists/* \
  && rustup component add clippy rustfmt
 WORKDIR /src

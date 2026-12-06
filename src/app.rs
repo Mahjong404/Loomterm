@@ -73,8 +73,7 @@ pub(crate) fn register_fonts(cx: &App) -> anyhow::Result<()> {
 /// Fonts, settings, language and scripts, checked before any window.
 pub fn start(cx: &mut App) -> anyhow::Result<()> {
     start_gui(cx)?;
-    let scripts =
-        crate::product::directory(dirs::data_local_dir, "data")?.join("shell-integration");
+    let scripts = crate::product::directory(dirs::data_local_dir, "data")?.join(shell::DIRECTORY);
     shell::install(&scripts)?;
     cx.set_global(ShellIntegration(scripts));
     crate::control::start(cx);

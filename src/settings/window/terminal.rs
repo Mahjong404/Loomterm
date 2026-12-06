@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use ely_gpui_component::{
-    buttons::{Button, SegmentedControl},
+    buttons::SegmentedControl,
     feedback::InlineMessage,
-    forms::{NumberInput, PathInput, Switch},
+    forms::{NumberInput, PathInput},
     i18n::text,
     primitives::Severity,
     settings::{SettingsRow, SettingsSection},
@@ -12,10 +12,7 @@ use ely_gpui_component::{
 use gpui::{App, Context, Div, Entity, ParentElement, SharedString, Styled, Window, div};
 
 use super::{SettingsWindow, choice, set, switch};
-use crate::{
-    settings::{OptionAsAlt, SCROLLBACK, SettingsStore, StartIn},
-    updates::{self, Updates, VERSION},
-};
+use crate::settings::{OptionAsAlt, SCROLLBACK, SettingsStore, StartIn};
 
 pub(super) mod profiles;
 
@@ -182,12 +179,6 @@ impl SettingsWindow {
                     .control(files_menu),
             )
             .row(
-                SettingsRow::new(word("et.terminal.auto_updates"))
-                    .description(word("et.terminal.auto_updates_hint"))
-                    .control(auto_check(&this, settings.check_updates)),
-            )
-            .row(updates_row(cx))
-            .row(
                 SettingsRow::new(word("et.terminal.control"))
                     .description(word("et.terminal.control_hint"))
                     .control(switch(
@@ -211,64 +202,6 @@ impl SettingsWindow {
             .child(profiles)
             .child(keys)
     }
-}
-
-/// The switch for automatic checks; turning it on checks at once.
-fn auto_check(this: &Entity<SettingsWindow>, on: bool) -> Switch {
-    let this = this.clone();
-    Switch::new("check_updates", on).on_change(move |on, _, cx| {
-        let change = format!("check_updates is {on}");
-        if set(&this, change, cx, |settings| settings.check_updates = on) && on {
-            updates::check(false, cx);
-        }
-    })
-}
-
-/// What the last check found, a button that checks now, one that installs a newer release, and one that restarts into it.
-fn updates_row(cx: &App) -> SettingsRow {
-    let found = cx.global::<Updates>();
-    let status = match found {
-        Updates::Unchecked => text(cx, "et.updates.unchecked", &[("version", VERSION)]),
-        Updates::Checking => text(cx, "et.updates.checking", &[]),
-        Updates::Latest => text(cx, "et.updates.latest", &[("version", VERSION)]),
-        Updates::Newer { version, .. } => text(
-            cx,
-            "et.updates.newer",
-            &[("version", version), ("current", VERSION)],
-        ),
-        Updates::Fetching(version) => text(cx, "et.updates.fetching", &[("version", version)]),
-        Updates::Ready(version) => text(cx, "et.updates.ready", &[("version", version)]),
-        Updates::Failed(why) => text(cx, "et.updates.failed", &[("why", why)]),
-    };
-    let check = Button::new("check-updates", text(cx, "et.updates.check", &[]))
-        .size(ControlSize::Sm)
-        .loading(*found == Updates::Checking)
-        .on_click(|_, _, cx| updates::check(false, cx));
-    let open = match found {
-        Updates::Newer { .. } | Updates::Fetching(_) => Some(
-            Button::new("install-update", text(cx, "et.updates.update", &[]))
-                .primary()
-                .size(ControlSize::Sm)
-                .loading(matches!(found, Updates::Fetching(_)))
-                .on_click(|_, _, cx| updates::update(cx)),
-        ),
-        Updates::Ready(_) => Some(
-            Button::new("restart-update", text(cx, "et.updates.restart", &[]))
-                .primary()
-                .size(ControlSize::Sm)
-                .on_click(|_, _, cx| crate::menus::leave(crate::workspace::Leave::Restart, cx)),
-        ),
-        _ => None,
-    };
-    let control = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .children(open)
-        .child(check);
-    SettingsRow::new(text(cx, "et.updates.title", &[]))
-        .description(status)
-        .control(control)
 }
 
 /// Hands Browse's pick for `field` to the window.

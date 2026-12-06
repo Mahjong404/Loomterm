@@ -92,7 +92,7 @@ linux_stage() {
     install -Dm755 "$binary" "$dest/usr/bin/loomterm"
     install -Dm755 "$daemon" "$dest/usr/bin/loomterm-daemon"
     install -Dm644 "packaging/linux/$id.desktop" "$dest/usr/share/applications/$id.desktop"
-    install -Dm644 assets/icons/elyterminal.svg "$dest/usr/share/icons/hicolor/scalable/apps/$id.svg"
+    install -Dm644 assets/icons/loomterm.svg "$dest/usr/share/icons/hicolor/scalable/apps/$id.svg"
     docs=$dest/usr/share/doc/loomterm
     install -Dm644 LICENSE "$docs/copyright"
     install -m644 LICENSE-GHOSTTY "$docs/"
@@ -100,6 +100,7 @@ linux_stage() {
     install -m644 vendor/xim-ctext/tables/LICENSE "$docs/libX11-lcUniConv"
     install -m644 assets/fonts/*LICENSE.txt "$docs/"
     install -m644 assets/themes/LICENSE "$docs/themes-LICENSE"
+    install -m644 "$(dirname "$binary")/THIRD-PARTY-LICENSES.txt" "$docs/"
     install -d "$dest/usr/share/man/man1"
     gzip -9 -n -c packaging/linux/loomterm.1 > "$dest/usr/share/man/man1/loomterm.1.gz"
 }

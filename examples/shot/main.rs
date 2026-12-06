@@ -5,14 +5,14 @@ fn main() {
     use std::time::Duration;
 
     use ely_gpui_component::Assets;
-    use elyterminal::{
+    use gpui::AnyWindowHandle;
+    use loomterm::{
         app,
         settings::window::SettingsWindow,
         term::{Launch, Quote},
     };
-    use gpui::AnyWindowHandle;
 
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("elyterminal=info"))
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("loomterm=info"))
         .init();
     let mut args = std::env::args().skip(1).peekable();
     let keys: Vec<String> = if args.peek().map(String::as_str) == Some("--keys") {
@@ -25,7 +25,7 @@ fn main() {
     let out = args.next().expect("a png path");
     let program = args.next().expect("a program");
     let args: Vec<String> = args.collect();
-    let written = elyterminal::sessions::Program {
+    let written = loomterm::sessions::Program {
         shell: program.clone(),
         args: args.clone(),
         written: true,

@@ -11,6 +11,9 @@ use super::{Quote, pty::Launch};
 #[cfg(any(windows, test))]
 pub(super) mod cmd;
 
+/// Keep current scripts apart from old Fish vendor scripts that would also be loaded at startup.
+pub const DIRECTORY: &str = "shell-integration-v1";
+
 /// Each script, by its path under the integration folder.
 const SCRIPTS: [(&str, &str); 5] = [
     (
@@ -18,20 +21,20 @@ const SCRIPTS: [(&str, &str); 5] = [
         include_str!("../../../../assets/shell-integration/zsh/.zshenv"),
     ),
     (
-        "bash/elyterminal.bash",
-        include_str!("../../../../assets/shell-integration/bash/elyterminal.bash"),
+        "bash/loomterm.bash",
+        include_str!("../../../../assets/shell-integration/bash/loomterm.bash"),
     ),
     (
-        "fish/vendor_conf.d/elyterminal.fish",
-        include_str!("../../../../assets/shell-integration/fish/vendor_conf.d/elyterminal.fish"),
+        "fish/vendor_conf.d/loomterm.fish",
+        include_str!("../../../../assets/shell-integration/fish/vendor_conf.d/loomterm.fish"),
     ),
     (
-        "pwsh/elyterminal.ps1",
-        include_str!("../../../../assets/shell-integration/pwsh/elyterminal.ps1"),
+        "pwsh/loomterm.ps1",
+        include_str!("../../../../assets/shell-integration/pwsh/loomterm.ps1"),
     ),
     (
-        "wsl/elyterminal.sh",
-        include_str!("../../../../assets/shell-integration/wsl/elyterminal.sh"),
+        "wsl/loomterm.sh",
+        include_str!("../../../../assets/shell-integration/wsl/loomterm.sh"),
     ),
 ];
 
@@ -189,15 +192,15 @@ pub fn launch(
     match name.as_str() {
         "zsh" => {
             if let Ok(zdotdir) = env::var("ZDOTDIR") {
-                launch.env.push(("ELY_ZSH_ZDOTDIR".into(), zdotdir));
+                launch.env.push(("LOOMTERM_ZSH_ZDOTDIR".into(), zdotdir));
             }
             launch.env.push(("ZDOTDIR".into(), script("zsh")));
         }
         "bash" => {
-            let rcfile = script("bash/elyterminal.bash");
+            let rcfile = script("bash/loomterm.bash");
             launch.program = Some((path.clone(), vec!["--rcfile".into(), rcfile]));
             if cfg!(target_os = "macos") {
-                launch.env.push(("ELY_BASH_LOGIN".into(), "1".into()));
+                launch.env.push(("LOOMTERM_BASH_LOGIN".into(), "1".into()));
             }
         }
         "fish" => {
@@ -213,15 +216,17 @@ pub fn launch(
             #[cfg(windows)]
             let ours = {
                 let (ours, cygpath) = posix(Path::new(&path), dir)?;
-                launch.env.push(("ELY_CYGPATH".into(), cygpath));
+                launch.env.push(("LOOMTERM_CYGPATH".into(), cygpath));
                 ours
             };
             let data = format!("{ours}:{rest}");
             launch.env.push(("XDG_DATA_DIRS".into(), data));
-            launch.env.push(("ELY_FISH_XDG_DATA_DIRS".into(), previous));
+            launch
+                .env
+                .push(("LOOMTERM_FISH_XDG_DATA_DIRS".into(), previous));
         }
         "pwsh" | "powershell" => {
-            let file = script("pwsh/elyterminal.ps1").replace('\'', "''");
+            let file = script("pwsh/loomterm.ps1").replace('\'', "''");
             launch.program = Some((
                 path.clone(),
                 vec![
@@ -231,7 +236,7 @@ pub fn launch(
                     "Bypass".into(),
                     "-Command".into(),
                     format!(
-                        "try {{ . '{file}' }} catch {{ [Console]::Error.WriteLine(\"ELYTerminal: shell integration failed: $_\"); exit 1 }}"
+                        "try {{ . '{file}' }} catch {{ [Console]::Error.WriteLine(\"Loomterm: shell integration failed: $_\"); exit 1 }}"
                     ),
                 ],
             ));
@@ -239,13 +244,13 @@ pub fn launch(
             #[cfg(windows)]
             {
                 let prompt = cmd::prompt(super::env::fresh()?.get("PROMPT"), false);
-                launch.env.push(("ELY_CMD_PROMPT".into(), prompt));
+                launch.env.push(("LOOMTERM_CMD_PROMPT".into(), prompt));
             }
         }
         // WSL starts the distribution's login shell through the launcher, which loads its integration.
         #[cfg(windows)]
         "wsl" => {
-            let launcher = r#"exec /bin/sh "$ELY_WSL/wsl/elyterminal.sh""#;
+            let launcher = r#"exec /bin/sh "$LOOMTERM_WSL/wsl/loomterm.sh""#;
             let mut args: Vec<String> = ["-e", "/bin/sh", "-c", launcher].map(String::from).into();
             let shared = match &start {
                 Start::In(folder) => super::wsl::split(folder),
@@ -284,11 +289,11 @@ pub fn launch(
             launch.program = Some((path.clone(), args));
             let shared = super::env::fresh()?.get("WSLENV").map(str::to_string);
             // The terminal's name crosses into the distribution too.
-            let ours = "ELY_WSL/p:TERM_PROGRAM:TERM_PROGRAM_VERSION";
+            let ours = "LOOMTERM_WSL/p:TERM_PROGRAM:TERM_PROGRAM_VERSION";
             let shared = shared.map_or(ours.into(), |list| format!("{list}:{ours}"));
             launch
                 .env
-                .push(("ELY_WSL".into(), dir.display().to_string()));
+                .push(("LOOMTERM_WSL".into(), dir.display().to_string()));
             launch.env.push(("WSLENV".into(), shared));
         }
         // Only cmd's own environment: there a batch's cd is cmd's.

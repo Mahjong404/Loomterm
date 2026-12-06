@@ -206,7 +206,7 @@ pub struct Settings {
     pub ely_low: bool,
     /// A check for a newer release at start and once a day.
     pub check_updates: bool,
-    /// Whether `elyterminal ctl` may read and type into sessions.
+    /// Whether `loomterm ctl` may read and type into sessions.
     pub control: bool,
     pub show_sessions: bool,
     /// A drag moves a session's row in the list.

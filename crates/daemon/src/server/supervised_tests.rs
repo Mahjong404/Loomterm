@@ -289,7 +289,7 @@ fn workspace_duplicate_uses_live_local_directory_without_waiting_for_save() {
     let mut registry = Registry::new(
         instance.id,
         listener.wake_handle(),
-        fixture.root.join("shell-integration"),
+        fixture.root.join(loomterm_runtime::term::shell::DIRECTORY),
     );
     let desktop = Arc::new(super::desktop::Desktop::new(listener.wake_handle()));
     let mut workspace = Workspace::load(&fixture.root);

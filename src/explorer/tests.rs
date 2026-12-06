@@ -2,7 +2,7 @@ use super::*;
 
 /// A throwaway key, never the ones Explorer and the user's variables read.
 fn scratch(name: &str) -> String {
-    format!(r"Software\ELYTerminalTest\{}-{name}", std::process::id())
+    format!(r"Software\LoomtermTest\{}-{name}", std::process::id())
 }
 
 #[test]
@@ -12,7 +12,7 @@ fn the_menu_and_path_are_added_read_and_removed_under_their_keys() {
         classes: &classes,
         environment: &environment,
     };
-    let exe = Path::new(r"C:\Program Files\ELYTerminal\elyterminal.exe");
+    let exe = Path::new(r"C:\Program Files\Loomterm\loomterm.exe");
     registry::set_kind(
         &environment,
         Some("Path"),
@@ -21,29 +21,25 @@ fn the_menu_and_path_are_added_read_and_removed_under_their_keys() {
     )
     .expect("a PATH");
     assert_eq!(read(&keys, exe).expect("a read"), Entry::Absent);
-    add(&keys, exe, "Open in ELYTerminal").expect("added");
+    add(&keys, exe, "Open in Loomterm").expect("added");
     assert_eq!(read(&keys, exe).expect("a read"), Entry::Ours);
     let label = registry::text(&format!(r"{classes}\{}", ENTRIES[1]), None).expect("a read");
-    assert_eq!(label, Some("Open in ELYTerminal".into()));
+    assert_eq!(label, Some("Open in Loomterm".into()));
     let (path, kind) = user_path(&keys).expect("a PATH");
-    assert_eq!(path, r"%USERPROFILE%\bin;;C:\Program Files\ELYTerminal");
+    assert_eq!(path, r"%USERPROFILE%\bin;;C:\Program Files\Loomterm");
     assert_eq!(kind, REG_EXPAND_SZ, "the variables stay unexpanded");
-    add(&keys, exe, "Open in ELYTerminal").expect("added again");
+    add(&keys, exe, "Open in Loomterm").expect("added again");
     assert_eq!(user_path(&keys).expect("a PATH").0, path, "added once");
-    let moved = Path::new(r"D:\Tools\elyterminal.exe");
+    let moved = Path::new(r"D:\Tools\loomterm.exe");
     assert_eq!(
         read(&keys, moved).expect("a read"),
-        Entry::Other(r#""C:\Program Files\ELYTerminal\elyterminal.exe" "%V""#.into())
+        Entry::Other(r#""C:\Program Files\Loomterm\loomterm.exe" "%V""#.into())
     );
     remove(&keys, exe).expect("removed");
     assert_eq!(read(&keys, exe).expect("a read"), Entry::Absent);
     assert_eq!(user_path(&keys).expect("a PATH").0, r"%USERPROFILE%\bin;");
-    add(&keys, exe, "Open in ELYTerminal").expect("added once more");
-    remove(
-        &keys,
-        Path::new(r"C:\Program Files\ELYTerminal\\elyterminal.exe"),
-    )
-    .expect("removed");
+    add(&keys, exe, "Open in Loomterm").expect("added once more");
+    remove(&keys, Path::new(r"C:\Program Files\Loomterm\\loomterm.exe")).expect("removed");
     remove(&keys, exe).expect("removing nothing is fine");
     registry::delete_tree(&classes).expect("the scratch key goes");
     registry::delete_tree(&environment).expect("the scratch key goes");
@@ -58,11 +54,11 @@ fn an_expandable_entry_naming_the_folder_is_the_folder() {
     };
     let root = crate::term::env::fresh().expect("variables");
     let root = root.get("SystemRoot").expect("SystemRoot").to_string();
-    let exe = Path::new(&root).join(r"ELYTerminal\elyterminal.exe");
-    let written = r"C:\a;%SYSTEMROOT%\ELYTerminal\;;";
+    let exe = Path::new(&root).join(r"Loomterm\loomterm.exe");
+    let written = r"C:\a;%SYSTEMROOT%\Loomterm\;;";
     registry::set_kind(&environment, Some("Path"), written.as_ref(), REG_EXPAND_SZ)
         .expect("a PATH");
-    add(&keys, &exe, "Open in ELYTerminal").expect("added");
+    add(&keys, &exe, "Open in Loomterm").expect("added");
     assert_eq!(
         user_path(&keys).expect("a PATH").0,
         written,

@@ -136,7 +136,7 @@ fn zsh_keeps_a_wrapped_command_through_prompt_resizes() {
 #[test]
 fn zsh_marks_prompts_when_a_theme_keeps_its_hook_last() {
     let theme = format!(
-        "{THEME}\n_ely_test_theme() {{\n  {THEME}\n  precmd_functions=(${{precmd_functions:#_ely_test_theme}} _ely_test_theme)\n}}\nprecmd_functions+=(_ely_test_theme)\n"
+        "{THEME}\n_loomterm_test_theme() {{\n  {THEME}\n  precmd_functions=(${{precmd_functions:#_loomterm_test_theme}} _loomterm_test_theme)\n}}\nprecmd_functions+=(_loomterm_test_theme)\n"
     );
     let mut run = Run::start(&installed("zsh"), &[(".zshrc", &theme)]);
     run.until("the first prompt", |run| run.shows("~/project main"));

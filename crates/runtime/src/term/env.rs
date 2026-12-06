@@ -1,4 +1,4 @@
-//! A Windows session's environment, read from the registry as it starts, as Windows Terminal's `til::env::regenerate` reads it: a folder added to `PATH` after ELYTerminal opened reaches the next session.
+//! A Windows session's environment, read from the registry as it starts, as Windows Terminal's `til::env::regenerate` reads it: a folder added to `PATH` after Loomterm opened reaches the next session.
 
 use std::collections::{HashMap, HashSet};
 

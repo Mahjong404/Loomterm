@@ -35,9 +35,9 @@ const MICA: u32 = 22621;
 static GPUI: AtomicIsize = AtomicIsize::new(0);
 
 /// A window's property while it is blurred, which its moves read.
-const BLURRED: PCWSTR = w!("ElyTerminalBlurred");
+const BLURRED: PCWSTR = w!("LoomtermBlurred");
 /// A window's property while it moves or sizes, which a change of its blur reads.
-const MOVING: PCWSTR = w!("ElyTerminalMoving");
+const MOVING: PCWSTR = w!("LoomtermMoving");
 
 /// gpui's accents: acrylic for Blurred, a clear gradient for Transparent.
 const ACRYLIC: u32 = 4;
