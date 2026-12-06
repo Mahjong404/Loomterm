@@ -12,6 +12,8 @@ docker build --network "${LINUX_DOCKER_NETWORK:-default}" \
     --build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg NO_PROXY \
     -t loomterm-release packaging/linux
 mkdir -p target/release target/linux-cargo target/linux-build
+# The host triple is read from the compiler inside the build container.
+# shellcheck disable=SC2016
 linux_run \
     -e CARGO_HOME=/src/target/linux-cargo -e CARGO_TARGET_DIR=/src/target/linux-build \
     -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" \
