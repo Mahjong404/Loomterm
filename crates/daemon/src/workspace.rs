@@ -12,6 +12,8 @@ pub(crate) const MAX_PANES: usize = 16;
 const MAX_TABS: usize = 64;
 const MAX_GROUPS: usize = 32;
 const MAX_NAME_BYTES: usize = 128;
+// Page zero includes up to 32 Groups and one Tab in a 64 KiB IPC frame.
+const MAX_SAVED_NAME_JSON_BYTES: usize = 1024;
 const MAX_LAUNCH_BYTES: usize = 4096;
 
 macro_rules! id {
@@ -416,12 +418,12 @@ impl LayoutState {
         let mut ids = BTreeSet::new();
         let mut unique = |id| id > 0 && id < self.next && ids.insert(id);
         for group in &self.groups {
-            validate_name(&group.name)?;
+            validate_saved_name(&group.name)?;
             ensure!(unique(group.id.0), "Invalid or duplicate Group ID");
         }
         let mut pane_count = 0;
         for tab in &self.tabs {
-            validate_name(&tab.name)?;
+            validate_saved_name(&tab.name)?;
             ensure!(unique(tab.id.0), "Invalid or duplicate Tab ID");
             ensure!(
                 tab.group
@@ -466,6 +468,22 @@ fn validate_name(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn validate_saved_name(name: &str) -> anyhow::Result<()> {
+    // The Embedded workspace accepted names longer than the current edit limit.
+    ensure!(
+        !name.chars().any(char::is_control),
+        "Invalid Workspace name"
+    );
+    if name.len() > MAX_NAME_BYTES {
+        ensure!(
+            name.len() < MAX_SAVED_NAME_JSON_BYTES
+                && serde_json::to_vec(name)?.len() <= MAX_SAVED_NAME_JSON_BYTES,
+            "Saved Workspace name exceeds {MAX_SAVED_NAME_JSON_BYTES} encoded bytes"
+        );
+    }
+    Ok(())
+}
+
 mod legacy;
 mod store;
 pub(crate) use store::Workspace;
@@ -473,6 +491,15 @@ pub(crate) use store::Workspace;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_names_use_the_encoded_budget_without_changing_the_edit_limit() {
+        assert!(validate_name(&"a".repeat(MAX_NAME_BYTES)).is_ok());
+        assert!(validate_name(&"a".repeat(MAX_NAME_BYTES + 1)).is_err());
+        assert!(validate_saved_name(&"\"".repeat(511)).is_ok());
+        assert!(validate_saved_name(&("\"".repeat(511) + "a")).is_err());
+        assert!(validate_saved_name("invalid\nname").is_err());
+    }
 
     #[test]
     fn adjacent_tab_inherits_group_without_changing_source_layout() {
