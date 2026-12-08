@@ -54,6 +54,34 @@ fn projection_preserves_cells_and_cursor() {
 }
 
 #[test]
+fn optional_data_stays_within_the_budget_without_losing_base_cells() {
+    let mut mark = Cell {
+        c: 'e',
+        ..Cell::default()
+    };
+    mark.push_zerowidth('\u{301}');
+    let mut linked = Cell {
+        c: 'x',
+        ..Cell::default()
+    };
+    linked.set_hyperlink(Some(Hyperlink::new(
+        Some("link"),
+        "https://example.org".into(),
+    )));
+
+    let mut remaining = size_of::<char>();
+    let without_link = SurfaceCell::capture(&linked, &mut remaining);
+    assert_eq!(without_link.glyph, 'x');
+    assert!(without_link.hyperlink.is_none());
+    let with_mark = SurfaceCell::capture(&mark, &mut remaining);
+    assert_eq!(with_mark.combining, ['\u{301}']);
+    assert_eq!(remaining, 0);
+    let without_mark = SurfaceCell::capture(&mark, &mut remaining);
+    assert_eq!(without_mark.glyph, 'e');
+    assert!(without_mark.combining.is_empty());
+}
+
+#[test]
 fn pages_reconstruct_large_captures_under_the_control_frame_bound() {
     let mut term = terminal(256, 24);
     let mut parser: Processor = Processor::new();
