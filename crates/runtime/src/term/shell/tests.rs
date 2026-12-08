@@ -355,6 +355,46 @@ fn bash_reports_its_folder_byte_for_byte_and_keeps_the_status() {
 }
 
 #[test]
+fn bash_runs_existing_array_hooks_before_marking_the_prompt() {
+    let shell = installed("bash");
+    let version = std::process::Command::new(&shell)
+        .args([
+            "-c",
+            "(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 ))",
+        ])
+        .status()
+        .expect("bash runs");
+    if !version.success() {
+        return;
+    }
+    let rc = r#"PROMPT_COMMAND=(
+  'user_status=$?'
+  'PS1="dynamic($user_status) \$ "'
+  'PS0=""'
+)"#;
+    let mut run = Run::start(&shell, &[(".bashrc", rc), (".bash_profile", rc)]);
+    run.ends("false", &bash_ended(true, 1));
+    run.until("the user prompt with the tracked status", |run| {
+        run.shows("dynamic(1) $")
+    });
+    let script = run.root.join("integration/bash/loomterm.bash");
+    run.ends(&format!("source {script:?}"), &bash_ended(true, 0));
+    run.ends("false", &bash_ended(true, 1));
+    run.send(r#"printf 'HOOK-COUNT=%s\n' "${#PROMPT_COMMAND[@]}""#);
+    run.until("the original hooks and one pair of Loomterm hooks", |run| {
+        run.shows("HOOK-COUNT=5")
+    });
+    run.send(&format!(
+        "export _loomterm_loaded; \"$BASH\" --noprofile --rcfile {script:?} -ic \
+         '[[ $_loomterm_loaded = $$ && ${{PROMPT_COMMAND[0]}} = _loomterm_prompt ]] && echo CHILD-HO\"\"OK'"
+    ));
+    run.until("a nested Bash starts its own integration", |run| {
+        run.shows("CHILD-HOOK")
+    });
+    run.finish();
+}
+
+#[test]
 fn bash_leaves_the_user_s_trap_and_keys_alone() {
     let rc = r#"_user_trap() { USER_TRAP=yes; }; trap '_user_trap "$_"' DEBUG
 bind -x '"\C-t": :'"#;
