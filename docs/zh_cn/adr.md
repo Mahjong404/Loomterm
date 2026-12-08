@@ -10,19 +10,19 @@ Loomterm 需要保留成熟的终端交互、GPU 绘制和 Windows 系统集成�
 
 ### 保持单一 GPUI 类型体系
 
-以 Ely-GPUI-Components 为主，gpui-kit 作为补充。预验证以 GPUI 0.3.8 在同一 Window 绘制两套组件和真实终端，验证了浮层和焦点归还。Kit 0.7.2 与固定 GPUI 版本兼容，保留平台 Fork 可沿用 DirectWrite、混合剪贴板和窗口修复。采用 Kit 组件时再接入必要的资产与主题。[依赖边界](upstream.md)
+Ely-GPUI-Components 是主要组件库，gpui-kit 按需补充。两者跟随同一固定 GPUI 在同一窗口使用，保留平台 Fork 的文本渲染、混合剪贴板和窗口修复。0.2.8 使用 GPUI 0.3.14。Kit 资产与主题按实际组件需要接入。[上游与版本](upstream.md)
 
-从 0.2.8 移植功能时，Ely 和 Kit 同步采用 GPUI 0.3.14。命令面板复用快捷键 Action，终端命令和 Shell 模式重置留在 Daemon Runtime。独立记录上游发布 SHA，以便后续按已移植版本计算差异。[上游与版本](upstream.md)
+命令面板使用现有的快捷键 Action，终端命令和输入模式重置由 Daemon Runtime 执行，使手动操作和 Shell 集成共用同一终端状态。
 
 ### Windows 以 MSVC 为首选
 
-Windows 原生开发采用 Rust 1.95.0 MSVC 及 Visual Studio Build Tools。锁定依赖、原生构建与启动已验证该路径。保留 GNU/MinGW 作为后备。[构建与验证](upstream.md#验证)
+Windows 原生开发使用 MSVC 和 Visual Studio Build Tools，保证编译、运行及系统组件验收使用相同工具链。保留 GNU／MinGW 后备路径。[构建与验证](develop.md#构建与检查)
 
 ## Runtime 与产品模型
 
 ### 由用户级 Daemon 持有工作终端
 
-GUI 或自动化调用者退出属于连接生命周期。Daemon 持有唯一 PTY、解析器和工作进程，使 Detach 保留真实 Shell 状态。Windows 预验证覆盖了正常退出、强制退出和重新连接。按需启动和空闲退出控制常驻成本，并支持无需登录配置的便携使用。外部终止后的可靠性重点是恢复工作环境和任务。 [生命周期](architecture.md#7-daemon-生命周期)
+GUI 或自动化调用者退出属于连接生命周期。Daemon 持有唯一 PTY、解析器和工作进程，使 Detach 保留真实 Shell 状态。按需启动和空闲退出控制常驻成本，普通启动无需登录配置。外部终止后的可靠性重点是恢复工作环境和任务。 [生命周期](architecture.md#7-daemon-生命周期)
 
 ### 基础协议回复复用 PTY 的输入通道
 
@@ -67,6 +67,12 @@ Windows 启动使用 `CreateProcessW` 禁用句柄继承，避免 Daemon 持有�
 ### 复用 Tab 和 Split，分离 Pane 与 Terminal
 
 保留上游可选分组与分割布局，把工作身份从布局叶节点和 GPUI Entity 中分离。移动、分组与重命名沿用同一 Terminal。产品采用单活动 GUI，多个 CLI 调用通过共享的控制与事件边界访问 Daemon。[对象关系](architecture.md#4-domain-与对象关系)
+
+Daemon 是布局的单一写入者。带修订号的更新可拒绝旧视图提交，原子替换保留上一个完整快照。可恢复布局保存启动信息。用户明确打开 Pane 后才创建新进程，因此重启不会自动重跑上个实例的工作。
+
+### Windows Handoff 由 Daemon 接管
+
+系统 COM 激活可能早于 GUI。激活入口启动或连接 Daemon，由 Daemon 接管 ConPTY 并建立布局对象，再交回通信管道。此顺序使会话归属与 GUI 租约无关。Windows 交接来的进程与句柄不进入持久化布局。用户可撤回由当前 Loomterm 注册的默认终端选择。[持久化与系统集成](architecture.md#10-持久化与系统集成)
 
 ### 使用有界日志交付控制端事件
 

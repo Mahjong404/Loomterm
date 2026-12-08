@@ -1,92 +1,37 @@
-# Linux
+# 安装 Loomterm
 
-[English](../en_us/install.md) / 中文
+简体中文 · [English](../en_us/install.md)
 
-把 `VERSION` 换成该发行版的版本号。Linux 构建需要 glibc 2.35 或
-更高、X11 或 Wayland 桌面，以及可用的图形驱动。系统软件包通过包管理器
-安装运行库、桌面项和图标。下列格式可用
-`scripts/linux-packages.sh` 构建。请用所选发行版实际列出的资源；
-打包 CI 的产物是另外的下载。
+从 [GitHub Releases](https://github.com/Mahjong404/Loomterm/releases) 选择适合系统和架构的资产。每个版本的发行页列明可下载的包和 SHA-256 校验值。请让 Client 和 Daemon 始终来自同一个包。
 
-在 Ubuntu 22.04、Ubuntu 24.04 或 Debian 12 上：
+## Windows
 
-```sh
-sudo apt install ./elyterminal_VERSION_amd64.deb
-```
+解压完整 ZIP，运行 `loomterm.exe`。将 `loomterm-daemon.exe`、`loomterm-handoff.exe`、`conpty.dll`、`OpenConsole.exe` 和 `OpenConsoleProxy.dll` 留在程序旁。ZIP 可在普通账户下运行，配置和工作区仍保存在当前用户的数据目录。发行页提供安装器时，也可运行对应架构的 setup 程序。默认 Terminal 由设置中的 Windows 集成入口单独选择。
 
-在 Fedora 43 上：
-
-```sh
-sudo dnf install ./elyterminal-VERSION-1.x86_64.rpm
-```
-
-更新时用同样方式安装更新的软件包。卸载用
-`sudo apt remove elyterminal` 或 `sudo dnf remove elyterminal`。
-软件包操作不会动 `~/.config/ELYTerminal`。
-
-AppImage 无需系统安装即可运行：
-
-```sh
-chmod +x ELYTerminal-VERSION-linux-x86_64.AppImage
-./ELYTerminal-VERSION-linux-x86_64.AppImage
-```
-
-它自带键盘库，但使用主机的 glibc、X11/Wayland、
-图形库和已安装的字体。主机上需安装 `git`、`curl` 和 `xdg-utils`，
-才能用 Git、检查更新和打开桌面链接。没有 FUSE 时，运行
-`./ELYTerminal-VERSION-linux-x86_64.AppImage --appimage-extract-and-run`。
-更新则替换该文件；卸载则删除它。其他发行版和
-Wayland 桌面需在各自的图形栈上试过。
-
-压缩包仍可用。先安装 libxkbcommon、libxkbcommon-x11、libxcb、
-桌面的运行库和上面那些工具：
-
-```sh
-tar -xzf ELYTerminal-VERSION-linux-x86_64.tar.gz
-cd ELYTerminal-VERSION-linux-x86_64
-install -Dm755 elyterminal -t ~/.local/bin
-install -Dm644 com.zacharyzhang.elyterminal.desktop -t ~/.local/share/applications
-install -Dm644 com.zacharyzhang.elyterminal.svg -t ~/.local/share/icons/hicolor/scalable/apps
-install -Dm644 elyterminal.1.gz -t ~/.local/share/man/man1
-```
-
-桌面项运行 `elyterminal`，所以 `~/.local/bin` 必须在 `PATH` 上。
-用更新的压缩包再跑一遍这些命令即可更新。卸载则删掉
-这四个已安装的文件；设置仍留在配置文件夹里。
-
-# Windows
-
-Windows 10 或更高，x86_64；或 ARM64 上的 Windows 11。运行
-`ELYTerminal-VERSION-windows-x86_64-setup.exe`（ARM64 用 `-windows-aarch64-setup.exe`）：它只为当前账户安装，默认装到
-`%LOCALAPPDATA%\Programs\ELYTerminal`，添加开始菜单项，可在 设置 › 应用 中卸载，设置文件保留。或者把
-`ELYTerminal-VERSION-windows-x86_64.zip`（ARM64 用 `-windows-aarch64.zip`）解压到任意位置，运行 `elyterminal.exe`；`conpty.dll`、`OpenConsole.exe` 和 `OpenConsoleProxy.dll`
-须留在它旁边。设置 › 终端 › 资源管理器菜单 可在文件夹的右键菜单中加入
-“在 ELYTerminal 中打开”。微软的目录收录后也可用 winget：
+下载后可用 PowerShell 核对校验值。
 
 ```powershell
-winget install ELYOpenSource.ELYTerminal
+Get-FileHash -Algorithm SHA256 -LiteralPath 'Loomterm-0.0.1-windows-x86_64.zip'
 ```
 
-构建未做代码签名，所以 Windows 可能有两种不同的拦截：
+## Linux
 
-- **SmartScreen**，“Windows 已保护你的电脑”，依据下载的信誉而非内容判断。
-  先用 `Get-FileHash FILE` 核对文件的 SHA-256 与发行页一致，再点按
-  “更多信息”，然后“仍要运行”。
-- **Microsoft Defender**，如 `Trojan:Script/Wacatac.C!ml` 这样的检测，
-  是恶意软件判定。`!ml` 表示机器学习的推测，病毒库更新后常会消失。
-  不要关闭防护，也不要添加排除项。在以管理员身份运行的 PowerShell 中先更新 Defender
-  （`Update-MpSignature`），重新下载，核对 SHA-256，再扫描
-  （`& "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File FILE`）。
-  若仍报警，请在 <https://www.microsoft.com/wdsi/filesubmission> 提交误报，
-  并开一个 issue，写明检测名称、病毒库版本和哈希。
+使用发行页中适用于系统的包。DEB 和 RPM 由包管理器安装，AppImage 需要执行权限，tarball 解压后可从同一目录运行。Linux 发行构建需要 glibc 2.35 或更新版本和可用的 X11 或 Wayland 图形环境。打包及运行依赖见 [Linux 打包说明](../../packaging/linux/README.md)。
 
-zip 里只有 `elyterminal.exe`、`LICENSE-conpty`，以及来自 NuGet
-`Microsoft.Windows.Console.ConPTY` 的微软签名 `conpty.dll` 和 `OpenConsole.exe`，以及来自 Windows Terminal 1.25.3131.0 MIT zip 的 `OpenConsoleProxy.dll`。
+```sh
+sudo apt install ./loomterm_VERSION_amd64.deb
+sudo dnf install ./loomterm-VERSION-1.x86_64.rpm
+chmod +x Loomterm-VERSION-linux-x86_64.AppImage
+```
 
-# 启动失败
+以上命令对应不同包格式，按发行资产替换文件名。DEB 提供 `x-terminal-emulator` 候选项。
 
-启动失败时（包括读不了设置文件），错误显示在对话框里，回答后退出。新版本写下的
-设置文件会让旧版本无法启动，对话框会指出旧版本不认识的字段。要回退，从
-`settings.json` 删去该字段，或把文件移走，以默认设置启动。文件位于 macOS 的
-`~/Library/Application Support/ELYTerminal`、Windows 的 `%APPDATA%\ELYTerminal`、
-Linux 的 `$XDG_CONFIG_HOME/ELYTerminal`（未设置时为 `~/.config/ELYTerminal`）。
+## macOS
+
+发行页提供磁盘映像时，打开 DMG，将 `Loomterm.app` 拖入 Applications，再打开应用。应用包同时包含 Client 和 Daemon。系统许可状态以该版本的发行说明为准。
+
+## 更新和卸载
+
+先结束工作 Terminal，等待 Daemon 退出，再替换完整应用目录或使用新版本安装包。关闭 GUI 会使工作 Terminal 继续运行。遇到后台服务不兼容错误时，请先通过原版本处理仍在运行的会话。
+
+通过原安装方式卸载。ZIP、tarball 和 AppImage 可直接移除其程序文件。程序更新和卸载通常保留用户配置与共享布局。默认配置文件位于 Windows 的 `%APPDATA%\Loomterm`、macOS 的 `~/Library/Application Support/Loomterm` 和 Linux 的 `${XDG_CONFIG_HOME:-~/.config}/Loomterm`。遇到读盘或格式错误时，先保留出错文件，再依据启动错误排查。

@@ -1,18 +1,14 @@
 # Loomterm 架构
 
-> 架构决策基线｜2026-11-28
->
-> 本文记录已确认的架构。当前工作树以进程内的 ELYTerminal Runtime 和原生界面运行。Feature 顺序与待定工程设计见 [实施设计](design.md)。
-
 简体中文 · [English](../en_us/architecture.md)
 
 ## 1. 产品定位与范围
 
 Loomterm 是基于 ELYTerminal 二次开发的、面向开发者、终端重度用户和 AI Coding Agent 工作流的高性能、跨平台、可扩展原生 Terminal Workspace。以原生 GUI 为主要交互入口，以独立的用户级 Daemon 持有工作终端，以 Control CLI 提供程序化控制。
 
-本次重新选型不以维持旧 Loomterm 的实现结构为约束。新工程直接继承 ELYTerminal 的 Emulator、GUI 和平台基础设施，不再以 Herdr Multiplexer、libghostty 或 WezTerm 外层宿主作为必需的核心依赖。旧工程作为独立历史基线保留，择机迁移有价值的测试、设计与功能代码；不要求旧协议或内部数据结构原样兼容。
+Loomterm 继承 ELYTerminal 的 Emulator、GUI 和平台基础设施。Herdr 状态来源是可选集成。旧 Loomterm 是独立的历史基线，可从中移植符合当前所有权和许可边界的测试、设计与功能。
 
-已确认的范围：单活动 GUI Client、单主窗口（允许辅助窗口）、可选 Tab Group、通用 Pane、独立 Daemon、Control CLI + JSON RPC + Events、无 GUI 时允许 CLI/Agent 创建 Terminal、保留系统默认 Terminal 能力、Windows 优先并保持跨平台设计。不保留完整 TUI。
+当前产品提供单活动 GUI、单主窗口及辅助窗口、可选 Tab Group、Split Pane、用户级 Daemon、Control CLI、JSON RPC 和 Events。无 GUI 时 CLI 或 Agent 仍可创建 Terminal。Windows 打包版本 提供默认 Terminal 接管。
 
 ## 2. 技术栈与上游边界
 
@@ -28,7 +24,7 @@ Loomterm 是基于 ELYTerminal 二次开发的、面向开发者、终端重度�
 | Client–Daemon | Loomterm 自有进程边界、生命周期、IPC 和数据契约 |
 | Control CLI | Loomterm 程序化入口，不依赖 GUI 是否存在 |
 
-正式产品名称及用户配置、数据、缓存目录名为 `Loomterm`，不复用 ELYTerminal 或旧 Loomterm 格式的数据目录。Windows 首选 `x86_64-pc-windows-msvc`；Windows GNU / MinGW 保留为后备构建路径。MSVC 构建验收见[上游来源](upstream.md)。
+Client 和 Daemon 使用产品名称 `Loomterm` 和各平台独立的配置、数据及缓存目录。工具链、平台 Fork 和许可证见[上游来源](upstream.md)。
 
 ### 2.1 固定基线
 
@@ -74,11 +70,11 @@ flowchart TB
 
 Client 与 Daemon 是独立的 OS 进程，CLI 是可独立调用的程序化入口。GUI 使用原生 GPUI 界面。Daemon 通过独立编译的 `loomterm-runtime` 使用终端内核，GPUI 和 GPU 资源由 Client 持有。
 
-逻辑上的职责分层为平台进程、Terminal Engine、Runtime/Lifecycle、Domain、Protocol/Transport、Client state、Client interaction、Presentation。该分层不是必须对应八个 Crate；物理目录与二进制封装待工程设计确定。
+GUI 与 Control CLI 由根软件包提供。`loomterm-daemon` 提供后台服务、IPC 客户端与协议，使用 `loomterm-runtime` 管理 PTY 和终端状态。Runtime 的依赖闭包独立于 GPUI。
 
 ## 4. Domain 与对象关系
 
-取消旧 Herdr 式独立 Workspace 业务实体及其切换层级。Workspace 仅作为应用根容器／产品概念。ELYTerminal 的 Session 改称 Tab，Session Group 改称 Tab Group；保留其已有组织和 Split Layout 行为。
+Workspace 是应用根容器。Tab 和 Tab Group 延续 ELYTerminal 的会话组织语义。
 
 ```text
 Workspace (root, not a user-created business entity)
@@ -93,9 +89,9 @@ Workspace (root, not a user-created business entity)
         └── Pane
 ```
 
-上游 `Session.group: Option<u64>` 与 `SavedSession.group: Option<u64>` 证明分组为可选归属关系。Loomterm 继承该语义：Tab 可以无 Group；删除 Group 后其中 Tab 变为未分组而非销毁；Group 主要用于视觉组织，条件允许时预留可空项目属性，不提前实现项目环境系统。Tab 移动、重命名、分组变化不应改变其工作 Terminal 身份。
+Tab 可不属于任何 Group。删除 Group 将其中的 Tab 移回未分组列表。移动、改名和分组不改变对应 Terminal 的身份。
 
-Tab 持有 Split Layout，布局叶节点引用 Pane。Pane 为通用内容容器，不等价于 Terminal；第一阶段以 Terminal 内容为主，允许未来 Reader 等内容进入同一容器，不预先实现未确认的内容类型。TerminalView 是 Client 呈现对象，不是 Domain Terminal，也不拥有工作 PTY。
+Tab 持有 Split Layout，布局叶节点引用 Pane。Pane 当前承载 Terminal 内容。TerminalView 是 Client 的呈现对象，工作 PTY 归 Daemon 所有。
 
 ```mermaid
 flowchart LR
@@ -124,15 +120,15 @@ Daemon 管理布局文件的版本、校验和原子替换。Client 保存自己
 | Tab、Group、Pane 共享模型及运行元数据 | Daemon | CLI 和 GUI 使用同一数据源 |
 | 窗口、布局呈现、GPU Texture、Glyph Cache | Client | 随 Client 生命周期释放；不影响工作 Terminal |
 | IME Preedit、光标视觉动画、鼠标交互 | Client | 不充当权威终端状态 |
-| Selection、Viewport、搜索 | Client 与 Daemon 协作 | 单 GUI 阶段可复用 Alacritty 已有 selection/display_offset；搜索、选区与渲染必须对应正确的状态版本；不预建多客户端私有视口机制 |
-| Clipboard、系统通知 | Client 提供 OS 交互，Daemon 负责终端协议语义 | 无 Client 的处理策略需明确；不得绕过用户授权 |
+| Selection、Viewport、搜索 | Client 与 Daemon 协作 | Daemon 提供修订一致的可见视口与搜索结果；Client 按 Grid 坐标管理选区，按需读取跨视口内容 |
+| Clipboard、系统通知 | Client 提供 OS 交互，Daemon 负责终端协议语义 | 桌面请求受活动 GUI 租约、目标 Terminal 和请求期限约束 |
 | 持久化 | 按配置／Domain 所有权明确单写者 | 避免两个进程覆盖同一配置或状态 |
 
 Daemon 中的 Runtime 负责无 GUI 时的 PTY I/O、VT 解析、Shell/Agent 状态、进程退出、颜色与尺寸查询及其他基础回写。Clipboard 等依赖桌面交互的请求需有明确的转发、拒绝或超时策略。
 
 ## 6. Terminal Runtime 与渲染分离
 
-当前进程内实现中，`TerminalView` 持有 Runtime 的 `Pty` 控制入口，并负责展示事件、桌面通知、动画和绘制。Runtime Worker 独占 Alacritty EventLoop、解析状态、历史维护调度和原始 PTY。单独持有 Grid、图像或事件接收端不会延长原始 PTY 的生命周期。
+默认入口通过 Daemon Workspace 提供原生界面。Client 从 Surface 和元数据构建渲染状态。Runtime Worker 独占 Alacritty EventLoop、解析状态、历史维护和原始 PTY。Grid、图像和事件接收端的引用可以在 PTY 回收后继续存在。`--embedded` 保留为进程内对照入口。
 
 无 GUI 的调用方可以通过独立的 `loomterm-runtime` 准备 Shell Integration、启动和控制 `Pty`，并读取 Grid、Metadata、逻辑图像与退出状态。图像像素、动画帧和 Placement 属于 Runtime 逻辑状态。远程路径由 Daemon 按活动视口的截止时间推进动画，重新附加时按经过时间恢复。Client 创建 GPUI RenderImage 和 GPU 缓存。系统剪贴板、桌面通知和用户许可由 Client 处理。
 
@@ -150,7 +146,7 @@ Runtime 在 `Tapped` 识别完整序列时按字节流顺序更新 Metadata，�
 
 Metadata 可以先于 Grid 反映对应的字节。两者的读取各有同步边界。嵌套持锁顺序为 Term、Metadata、Worker，通知处理及外部查询在锁外执行。Client 按批读取最新展示值，并按序处理独立通知请求及触发时的必要内容。Workspace 保留用户自定义名称和 Files 浏览目录。Herdr 的外部状态与 Shell 报告及 OSC 7501 保持来源区分，其查询结果按 Shell 报告次数拒绝过时写入。
 
-主动停止只提交一次，后续输入和平台尺寸消息停止提交。Worker 保留自然退出的实际状态、主动停止和异常结果，释放 EventLoop 及其原始 PTY 后才发布完成。调用方释放 Term 和图像锁后可限时等待结果并 join Worker。View 释放时只请求停止，应用正常退出和重启在后台等待这些完成结果。系统直接终止进程时，等待受平台注销时限约束。
+主动停止只提交一次，后续输入和平台尺寸消息停止提交。Worker 保留自然退出的实际状态、主动停止和异常结果，释放 EventLoop 及其原始 PTY 后才发布完成。调用方释放 Term 和图像锁后可限时等待结果并 join Worker。默认 Client 关闭时释放 GUI 租约，工作终端仍归 Daemon 持有。进程内对照入口在 View 释放时请求停止其持有的 Runtime。
 
 Windows 关闭 HPCON 时继续排水。Runtime 自建会话先处理工作进程退出，再 join 管道线程。若根进程在控制台关闭后仍未退出，只通过启动时取得的原始进程 Handle 终止该进程。Handoff 等待实际 console server，launcher 只用于描述会话。Unix 先释放用于检查前台的 master 副本，再挂断并关闭原始 master，短暂宽限后结束仍存活的工作进程并回收。主动脱离终端的独立子进程遵循各自的操作系统生命周期。
 
@@ -172,14 +168,14 @@ Daemon 通过有界队列向当前 GUI 租约交付桌面请求。剪贴板请�
 
 ## 7. Daemon 生命周期
 
-Daemon 是可独立启停的用户级后台进程。Client 自动发现并核验同用户、同产品实例，无有效实例时按需启动。普通和便携使用都只需运行产品，无需管理员权限、系统服务、登录启动项或预先启动 Daemon。未来可选登录自启仍使用同一连接契约。
+Daemon 是可独立启停的用户级后台进程。Client 通过同用户、同产品端点核验运行实例，无有效实例时按需启动。普通账户直接运行 Loomterm 即可使用完整的 Client–Daemon 路径。未来可选登录自启仍使用同一连接契约。
 
 | 操作／条件 | 设计语义 |
 | --- | --- |
 | 关闭 GUI 主窗口／退出 GUI | 默认 Detach；工作 Terminal、Shell 和 Agent 继续运行 |
 | GUI 异常退出 | Daemon 与工作 Terminal 不应因此终止 |
 | 重新打开 GUI | 连接现有 Daemon，恢复原有工作 Terminal 和布局 |
-| 显式关闭 Pane / Tab | 实际关闭相应内容及其所属工作 Terminal，按现有交互保留必要确认；不与关闭窗口混淆 |
+| 显式关闭 Pane / Tab | 关闭相应内容及其所属的工作 Terminal |
 | Daemon 有 Terminal、后台任务或 Client | 保持运行 |
 | 无 Terminal、任务及 Client | 生命周期实现默认延迟 60 秒退出，活动恢复时取消计时 |
 | 显式停止 Daemon | 明确终止后台运行时并有序清理工作资源 |
@@ -193,7 +189,7 @@ Windows 使用限制到当前用户 SID 的本地命名管道，首管道实例�
 远程 GUI 正常退出时 Detach，显式 Daemon stop 有序回收工作资源。恢复分三层。
 
 - **连接恢复**重新附加仍存活的 Daemon 和 Terminal，继续使用原进程、Grid、History 和 Runtime 状态。
-- **工作环境恢复**在新 Daemon 中根据持久化的 Workspace、Tab、Pane、Split、Group、启动配置和工作目录恢复布局及启动入口。基础能力由 2F 提供。
+- **工作环境恢复**在新 Daemon 中根据持久化的 Workspace、Tab、Pane、Split、Group、启动配置和工作目录恢复布局及启动入口。用户明确打开 Pane 后启动新 Terminal。
 - **任务恢复**作为后续专项，使用 Agent 原生 Resume、可恢复 Session、任务上下文和工作进度，并结合 Terminal History 恢复。恢复内容和历史并不恢复原 OS 进程。可能有副作用的任务由用户或明确授权的恢复流程启动。
 
 ## 8. Client、窗口和输入控制
@@ -202,11 +198,11 @@ Windows 使用限制到当前用户 SID 的本地命名管道，首管道实例�
 
 Daemon Workspace 与上游对照入口共用应用及窗口初始化。Client 管理主题、窗口、Settings 和侧栏呈现。Daemon 提供当前 Pane 的目录与聚合状态，并独立发布布局和 Terminal 元数据。修改共享布局沿用原 Terminal。
 
-一个 Daemon 仅有一个活动 GUI Client，允许单主窗口与 Settings、Reader、Diff 等辅助窗口；辅助窗口不得构成第二个控制客户端。重复启动应有明确的单实例处理，建议激活已有主窗口。暂不开发多活动 GUI、跨客户端尺寸仲裁和协同状态。
+每个 Daemon 接受一个活动 GUI 租约。Client 拥有主窗口及 Settings 等辅助窗口。重复启动可激活活动窗口。CLI 连接与事件订阅独立于 GUI 租约。
 
 允许多个 CLI RPC 短连接及必要的事件订阅。CLI 不占据 GUI 的唯一活动控制席位。Daemon 对同一 Terminal 的输入及修改操作进行有序处理，避免 CLI 请求与用户输入在字节层交错；不保证单纯串行化可以消除命令语义冲突，自动化操作需有明确目标和授权。活动 GUI 负责呈现及提交几何尺寸，CLI 控制不得隐式改变终端尺寸。
 
-原生窗口继续复用 ELYTerminal 的三列布局（左 Tab/Group、中 Terminal/Split、右 Files/Git），保留设置、主题和平台适配。预检在同一 GPUI Window 验证了两套组件、浮层和焦点。产品界面按本文件的组件使用顺序接入。
+原生窗口复用 ELYTerminal 的三列布局，在中间呈现 Terminal 与分屏，左侧组织 Tab 与 Group，右侧提供 Files 和 Git。
 
 ## 9. IPC、Control CLI 与 Events
 
@@ -216,23 +212,23 @@ Daemon Workspace 与上游对照入口共用应用及窗口初始化。Client �
 
 事件使用有界全局日志及实例内单调游标，保留最近 256 条，以最多 8 条一页返回。有明确顺序的生命周期通知记录在该日志中。Metadata 和 Surface 事件指示读取最新状态。慢连接可在游标失效后重新读取列表和状态，并从新游标继续。事件长轮询最多占用八个连接中的两个。
 
-IPC 设计基线：明确请求目标与结果，稳定对象身份、断线重连、完整快照及版本一致性；后台 PTY Drain 不受 GUI 或慢 CLI 阻塞；对消息长度、队列、图片、资源及错误行为施加边界；不能无条件丢弃输入或生命周期控制事件。首个验证采用最小完整 Surface，Delta、Scroll Patch、Blob 去重等优化按后续实测决定，不预建完整高性能协议。
+IPC 校验身份、帧长度和请求目标，限制队列、图像与历史读取大小。输入按 Terminal 排队，无法接收时返回错误。后台 PTY Drain 独立于渲染和 CLI 读取。
 
-CLI 支持 Daemon 相关控制、Tab/Group/Pane/Terminal 的必要管理、读写、Agent 使用的状态及事件能力；具体命令、参数、权限、输出与错误格式在详细设计中确定。无 GUI 时允许 CLI/Agent 创建工作 Terminal 并由 Daemon 持有，GUI 后续连接可看到这些对象。CLI 不是完整 TUI。当前不设计交互式单 Terminal Attach 或命令简化。
+`loomterm ctl` 访问当前用户的 Daemon，遵循 Settings 中的命令行控制开关。无 GUI 时，`loomterm-daemon` 的控制入口可创建工作 Terminal，随后打开 GUI 可发现相应对象。未来的交互式 Attach 和命令简化见 [TODO](todo.md)。
 
 本地 IPC 应限制到相应用户／产品实例，避免跨用户或跨产品误连接；校验请求、端点、权限及资源大小。Clipboard 保留上游授权语义，禁止通过后台运行绕过确认。不得无故更改用户 Shell、Agent、SSH 等工具的正常数据路径。
 
-Daemon 在 Term 锁内采集可见视口，锁外比较行、编码和传输。每页绑定 Daemon 实例、Terminal 和快照版本。原生 Client 收齐并验证分页后更新本地绘制缓存。租约管理及有序输入与分页读取分开执行，单活动 GUI 释放租约后工作 Terminal 继续归 Registry 持有。
+Daemon 在 Term 锁内采集可见视口，释放锁后比较行并编码。Surface 支持完整分页快照和行差量，每页绑定实例、Terminal 和捕获修订号。Client 收齐并验证分页后更新绘制缓存。一个 GUI 租约独立跟踪可见集合与键盘焦点。像素分页、租约管理和有序输入独立于文字分页。
 
 Windows 在授予 GUI 租约时尝试从 Named Pipe 取得对端的进程句柄。新的附加请求可通过此句柄确认旧进程已退出并回收其租约。进程身份不可用时按租约期限回收。此检查不需要后台轮询。
 
 ## 10. 持久化与系统集成
 
-区分运行期持久性和跨 Daemon 重启的持久化。运行期：Client 退出后实际工作进程与终端状态继续存在。跨重启：保存并恢复 Tab、Group、Split Layout、配置、启动程序和工作目录等启动信息。恢复不是原 OS 进程复活，不承诺历史输出的跨重启恢复；恢复策略不得静默重放任意历史命令。配置格式、原子写入、恢复策略与所有者根据现有 ELY Saved/Settings 实现确定。
+Daemon 是共享 Workspace 的单一写入者。布局快照通过原子替换持久化，连接恢复沿用存活实例的 Terminal。重启后恢复布局、配置和启动信息，按用户操作启动对应 Pane。Client 独立管理界面设置。任务上下文、进程与历史恢复属于后续工作。
 
 Windows 用户可显式选择 Loomterm 为默认 Terminal。COM 激活入口可启动用户 Daemon，已运行的 Daemon 直接接收后续请求。Daemon 拥有接管的 ConPTY 与 Terminal Runtime，在 Workspace 中建立会话，再向调用方返回管道。活动 GUI 收到激活事件，没有 GUI 时 Daemon 启动配套 Client。系统默认项和跨进程激活在隔离 Windows 用户会话验收。
 
-Windows 为首要实现与原生验收平台；平台抽象保持 macOS、Linux 的合理适配路径。Windows 测试成功不等价于 macOS/Linux 原生验收通过。尽可能继承 ELYTerminal 的平台修复与测试体系。
+Windows 是主要原生验收平台。Linux 和 macOS 各自使用平台 PTY、窗口及桌面服务。开发与验收入口见[开发指南](develop.md)。
 
 ## 11. 扩展边界与旧工程迁移
 
@@ -240,38 +236,10 @@ Windows 为首要实现与原生验收平台；平台抽象保持 macOS、Linux 
 
 旧 Loomterm 中的启动互斥、产品路径隔离、生命周期、IPC/Surface 算法、Agent Detection/Integration、Reader Core 和原生测试用例可评估迁移。只迁移在新架构中有价值、许可清楚且可验证的部分；不因旧实现存在就延续其 Herdr/WezTerm/libghostty 依赖或数据模型。
 
-已确认的未来功能见 [TODO](todo.md)。当前重构的 Feature 和验收见[实施设计](design.md)。
+已确认的未来功能见 [TODO](todo.md)。正在讨论的详细设计见[当前设计](design.md)。
 
-## 12. 主要设计约束与验收方向
+## 12. 源码入口
 
-- 一个工作 Terminal 只有一个权威 Runtime/PTY Owner；关闭 Client 不得导致工作进程退出或被重新创建。
-- 原生 GUI 保持上游已有能力，重构前后进行可重复回归验证，尤其是 IME、输入、宽字符、滚动、搜索、Clipboard、Kitty Graphics、Split Layout、Shell Integration 和 Windows 默认 Terminal。
-- Daemon 在无 GUI 时正确解析输出、响应必要的终端查询并处理进程退出；后台 CPU/内存、IPC、历史、图像和队列资源应有可观察的边界。
-- 先证明端到端正确性，再根据实测性能优化；不将推测、编译通过、模拟测试或作者自述当作原生验收。
-- 保留上游固定版本、变更来源、许可证与回归证据。发布、系统默认项切换和历史迁移遵守各自的授权范围。
-
-## 13. 开发前验证与未决工程事项
-
-| 事项 | 预检结论 |
-| --- | --- |
-| V01、V04、V05 | PASS，范围分别为同窗 GUI、Daemon 生命周期与最小跨进程 Surface。 |
-| V02、V03、V06 | PARTIAL，范围分别为原始应用基线、完整 Headless Runtime 提取和系统默认 Terminal Handoff。 |
-
-Windows 首选构建路径已通过 Rust 1.95.0 MSVC 原生构建、测试与启动 Smoke。Windows GNU 路径也已有原生构建与启动证据。Windows 物理键盘、鼠标、中文 IME 及完整桌面交互仍有待验收项。macOS/Linux 只有静态审查。真实系统 Handoff 专项验收仍待完成。各项待验收工作由相应 Feature 承接。
-
-`loomterm-runtime` 是独立的 Cargo Library。它提供 PTY、启动与配置、Shell Integration、状态、历史维护和逻辑图像，并负责按目标平台准备 bundled ConPTY。Loomterm GUI 和后续 Daemon 使用同一个 Runtime。GPUI、Ely 组件、GPU 纹理及系统剪贴板留在 Client。CI 单独检查 Runtime 的 Cargo 依赖闭包。
-
-Runtime 并发、IPC Transport/序列化、Surface 格式、资源预算、超时、空闲退出时长、持久化格式和 CLI 命令规范随实现验证确定。空闲退出条件仍依据第 7 节，时长没有独立确认值。
-
-
-## 14. 源码证据索引
-
-- ELYTerminal 固定审查基线：<https://github.com/ELY-Open-Source/ELYTerminal/tree/f62f081f3f2cad6b779a9a9678be513739206933>
-- 技术依赖：[Cargo.toml](https://github.com/ELY-Open-Source/ELYTerminal/blob/f62f081f3f2cad6b779a9a9678be513739206933/Cargo.toml)
-- 上游设计：[PRD.md](https://github.com/ELY-Open-Source/ELYTerminal/blob/f62f081f3f2cad6b779a9a9678be513739206933/PRD.md)
-- Runtime：[pty.rs](https://github.com/ELY-Open-Source/ELYTerminal/blob/f62f081f3f2cad6b779a9a9678be513739206933/src/term/pty.rs)、[view.rs](https://github.com/ELY-Open-Source/ELYTerminal/blob/f62f081f3f2cad6b779a9a9678be513739206933/src/term/view.rs)、[view/events.rs](https://github.com/ELY-Open-Source/ELYTerminal/blob/f62f081f3f2cad6b779a9a9678be513739206933/src/term/view/events.rs)
-- 渲染与图像：[frame.rs](https://github.com/ELY-Open-Source/ELYTerminal/blob/f62f081f3f2cad6b779a9a9678be513739206933/src/term/frame.rs)、[graphics](https://github.com/ELY-Open-Source/ELYTerminal/tree/f62f081f3f2cad6b779a9a9678be513739206933/src/term/graphics)
-- Domain：[sessions.rs](https://github.com/ELY-Open-Source/ELYTerminal/blob/f62f081f3f2cad6b779a9a9678be513739206933/src/sessions.rs)、[groups.rs](https://github.com/ELY-Open-Source/ELYTerminal/blob/f62f081f3f2cad6b779a9a9678be513739206933/src/workspace/groups.rs)、[saved.rs](https://github.com/ELY-Open-Source/ELYTerminal/blob/f62f081f3f2cad6b779a9a9678be513739206933/src/sessions/saved.rs)
-- Control 与 Handoff：[control.rs](https://github.com/ELY-Open-Source/ELYTerminal/blob/f62f081f3f2cad6b779a9a9678be513739206933/src/control.rs)、[defterm.rs](https://github.com/ELY-Open-Source/ELYTerminal/blob/f62f081f3f2cad6b779a9a9678be513739206933/src/defterm.rs)
-- GUI 组件：[Ely-GPUI-Components](https://github.com/ELY-Open-Source/Ely-GPUI-Components/tree/54d80b58ab78619cac552e7f88fa4f3172e39bcd)、[gpui-kit](https://github.com/longbridge/gpui-kit)、[GPUI Kit 文档](https://gpui-kit.com/docs/)
-- 旧工程：[Loomterm](https://github.com/Mahjong404/Loomterm)、[Window Draft PR #1](https://github.com/Mahjong404/Loomterm/pull/1)
+- [默认入口](../../src/main.rs) · [原生 Workspace](../../src/remote_gui/workspace.rs) · [Settings](../../src/settings)
+- [Daemon](../../crates/daemon/src/lib.rs) · [Workspace 与持久化](../../crates/daemon/src/workspace.rs) · [协议](../../crates/daemon/src/protocol.rs) · [Surface](../../crates/daemon/src/surface)
+- [Runtime](../../crates/runtime/src/term/pty.rs) · [Client Renderer](../../src/term/frame.rs) · [Windows Handoff](../../crates/daemon/src/handoff.rs)
