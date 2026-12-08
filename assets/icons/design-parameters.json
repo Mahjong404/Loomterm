@@ -1,0 +1,387 @@
+{
+  "designVersion": "1.0",
+  "name": "Loom Visual Identity",
+  "coordinateSystem": {
+    "width": 160,
+    "height": 160,
+    "viewBox": [
+      0,
+      0,
+      160,
+      160
+    ],
+    "units": "logical px"
+  },
+  "dimensions": [
+    "product",
+    "iconStyle",
+    "palette",
+    "appearance",
+    "cornerStyle",
+    "platformAdapter"
+  ],
+  "defaults": {
+    "iconStyle": "geometric",
+    "palette": "classic",
+    "cornerStyle": "classic",
+    "platformAdapter": "transparent",
+    "previewAppearance": "light"
+  },
+  "defaultsNote": "previewAppearance applies to design previews only.",
+  "colorSpace": "sRGB",
+  "opacity": 1,
+  "cornerSmoothing": 0,
+  "sharedGeometry": {
+    "pages": [
+      {
+        "name": "Rear Page",
+        "x": 27,
+        "y": 14,
+        "width": 123,
+        "height": 121,
+        "fillRole": "page.rear",
+        "radiusRole": "page.radius"
+      },
+      {
+        "name": "Front Page",
+        "x": 10,
+        "y": 26,
+        "width": 132,
+        "height": 123,
+        "fillRole": "page.front",
+        "radiusRole": "page.radius"
+      }
+    ],
+    "subjectBounds": {
+      "minX": 10,
+      "minY": 14,
+      "maxX": 150,
+      "maxY": 149,
+      "width": 140,
+      "height": 135,
+      "centerX": 80,
+      "centerY": 81.5
+    }
+  },
+  "products": {
+    "loomterm": {
+      "name": "Loomterm",
+      "modules": [
+        {
+          "name": "Terminal Primary Module",
+          "x": 20,
+          "y": 36,
+          "width": 69,
+          "height": 103,
+          "fillRole": "module.primary",
+          "radiusRole": "terminal.primary.radius"
+        },
+        {
+          "name": "Secondary Module",
+          "x": 96,
+          "y": 36,
+          "width": 36,
+          "height": 48,
+          "fillRole": "module.secondary",
+          "radiusRole": "terminal.secondary.radius"
+        },
+        {
+          "name": "Accent Module",
+          "x": 96,
+          "y": 91,
+          "width": 36,
+          "height": 48,
+          "fillRole": "module.accent",
+          "radiusRole": "terminal.secondary.radius"
+        }
+      ],
+      "prompt": {
+        "name": "Terminal Prompt",
+        "path": "M33 70 L51 87 L33 104 M59 110 H76",
+        "subpaths": [
+          [
+            [
+              33,
+              70
+            ],
+            [
+              51,
+              87
+            ],
+            [
+              33,
+              104
+            ]
+          ],
+          [
+            [
+              59,
+              110
+            ],
+            [
+              76,
+              110
+            ]
+          ]
+        ],
+        "fill": "none",
+        "strokeRole": "symbol.foreground",
+        "strokeWidth": 6.5,
+        "strokeLinecap": "round",
+        "strokeLinejoin": "round"
+      },
+      "colors": {
+        "classic": {
+          "light": {
+            "page.rear": "#90A8C7",
+            "page.front": "#C4D2E6",
+            "module.primary": "#58759B",
+            "module.secondary": "#E5EDF6",
+            "module.accent": "#6498DB"
+          },
+          "dark": {
+            "page.rear": "#5C789B",
+            "page.front": "#8AA4C4",
+            "module.primary": "#3B5578",
+            "module.secondary": "#BDCEE4",
+            "module.accent": "#3775C6"
+          }
+        },
+        "deep": {
+          "light": {
+            "page.rear": "#8299B6",
+            "page.front": "#B4C6DC",
+            "module.primary": "#435A78",
+            "module.secondary": "#DCE6F2",
+            "module.accent": "#5791F2"
+          },
+          "dark": {
+            "page.rear": "#4E6788",
+            "page.front": "#7893B5",
+            "module.primary": "#2E4564",
+            "module.secondary": "#A9BFD9",
+            "module.accent": "#2A63C5"
+          }
+        },
+        "graphite": {
+          "light": {
+            "page.rear": "#8994A3",
+            "page.front": "#C1C9D4",
+            "module.primary": "#3F4753",
+            "module.secondary": "#E1E6ED",
+            "module.accent": "#498FEF"
+          },
+          "dark": {
+            "page.rear": "#526070",
+            "page.front": "#8291A5",
+            "module.primary": "#303A49",
+            "module.secondary": "#B4C0CF",
+            "module.accent": "#205FC4"
+          }
+        }
+      }
+    },
+    "loomtable": {
+      "name": "Loomtable",
+      "grid": {
+        "rows": 3,
+        "columns": 3,
+        "originX": 20,
+        "originY": 36,
+        "cellWidth": 34,
+        "cellHeight": 31,
+        "horizontalGap": 5,
+        "verticalGap": 5,
+        "horizontalPitch": 39,
+        "verticalPitch": 36,
+        "radiusRole": "table.cell.radius",
+        "roles": [
+          [
+            "module.primary",
+            "module.primary",
+            "module.primary"
+          ],
+          [
+            "module.secondary",
+            "module.secondary",
+            "module.accent"
+          ],
+          [
+            "module.secondary",
+            "module.secondary",
+            "module.secondary"
+          ]
+        ]
+      },
+      "colors": {
+        "classic": {
+          "light": {
+            "page.rear": "#93B5A2",
+            "page.front": "#C5D9CD",
+            "module.primary": "#598771",
+            "module.secondary": "#E5F0E8",
+            "module.accent": "#61B58E"
+          },
+          "dark": {
+            "page.rear": "#5B866F",
+            "page.front": "#8BAF9C",
+            "module.primary": "#3B624D",
+            "module.secondary": "#BEDACA",
+            "module.accent": "#328F69"
+          }
+        },
+        "deep": {
+          "light": {
+            "page.rear": "#7C9D93",
+            "page.front": "#B2CEC4",
+            "module.primary": "#416B65",
+            "module.secondary": "#DFECE7",
+            "module.accent": "#43BDA4"
+          },
+          "dark": {
+            "page.rear": "#426D62",
+            "page.front": "#729D90",
+            "module.primary": "#294F48",
+            "module.secondary": "#A9CBBF",
+            "module.accent": "#23896F"
+          }
+        },
+        "graphite": {
+          "light": {
+            "page.rear": "#8994A3",
+            "page.front": "#C1C9D4",
+            "module.primary": "#3F4753",
+            "module.secondary": "#E1E6ED",
+            "module.accent": "#50B782"
+          },
+          "dark": {
+            "page.rear": "#526070",
+            "page.front": "#8291A5",
+            "module.primary": "#303A49",
+            "module.secondary": "#B4C0CF",
+            "module.accent": "#218551"
+          }
+        }
+      }
+    }
+  },
+  "palettes": {
+    "classic": {
+      "name": "Classic",
+      "nameZh": "经典"
+    },
+    "deep": {
+      "name": "Deep",
+      "nameZh": "深邃"
+    },
+    "graphite": {
+      "name": "Graphite",
+      "nameZh": "石墨"
+    }
+  },
+  "appearances": {
+    "light": "Light",
+    "dark": "Dark"
+  },
+  "cornerStyles": {
+    "classic": {
+      "name": "Classic",
+      "nameZh": "经典圆角",
+      "radii": {
+        "page.radius": 16,
+        "terminal.primary.radius": 8,
+        "terminal.secondary.radius": 6,
+        "table.cell.radius": 5.5
+      }
+    },
+    "precise": {
+      "name": "Precise",
+      "nameZh": "精密圆角",
+      "radii": {
+        "page.radius": 11,
+        "terminal.primary.radius": 5,
+        "terminal.secondary.radius": 4,
+        "table.cell.radius": 3.5
+      }
+    },
+    "soft": {
+      "name": "Soft",
+      "nameZh": "柔和圆角",
+      "radii": {
+        "page.radius": 22,
+        "terminal.primary.radius": 12,
+        "terminal.secondary.radius": 9,
+        "table.cell.radius": 8
+      }
+    }
+  },
+  "sharedColors": {
+    "symbol.foreground": "#FFFFFF",
+    "platform.background.light": "#E7E9ED",
+    "platform.background.dark": "#24282F"
+  },
+  "platform": {
+    "subjectWidthRatio": 0.7,
+    "shapes": {
+      "transparent": {
+        "name": "Transparent"
+      },
+      "roundedSquare": {
+        "name": "Rounded Square",
+        "cornerRadiusRatio": {
+          "numerator": 39,
+          "denominator": 170
+        }
+      },
+      "circle": {
+        "name": "Circle"
+      },
+      "square": {
+        "name": "Square"
+      }
+    },
+    "mapping": {
+      "scale": "S * subjectWidthRatio / subjectBounds.width",
+      "offsetX": "S / 2 - subjectBounds.centerX * scale",
+      "offsetY": "S / 2 - subjectBounds.centerY * scale"
+    },
+    "platformMaskValidation": "Required for production platform exports. Keep foreground and background separate when needed."
+  },
+  "iconStyles": {
+    "geometric": {
+      "id": "geometric",
+      "name": "几何风格",
+      "nameEn": "Geometric",
+      "sourceType": "parametric-svg",
+      "capabilities": {
+        "palette": true,
+        "appearance": true,
+        "globalCornerRadius": true
+      }
+    }
+  },
+  "resourceTypes": [
+    "parametric-svg",
+    "static-svg",
+    "static-raster"
+  ],
+  "extensionPolicy": {
+    "independentIconStyle": true,
+    "fixedArtworkPreservesOriginalGeometry": true,
+    "capabilitiesOptInPerStyle": true,
+    "plannedExamples": [
+      "pixel",
+      "cartoon"
+    ]
+  },
+  "previewSizes": [
+    16,
+    24,
+    32,
+    48,
+    64,
+    128,
+    256
+  ],
+  "defaultPngSize": 1024
+}
