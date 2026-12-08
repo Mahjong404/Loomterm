@@ -153,6 +153,65 @@ fn wait_shell(instance: &Instance, terminal: &str) {
 }
 
 #[test]
+fn terminal_exit_publishes_the_last_output() {
+    let daemon = Instance::new();
+    daemon.call(&["start"]);
+    for (mode, rows) in [
+        ("open", 10),
+        ("closed", 10),
+        ("timeout", 10),
+        ("plain", 10),
+        ("plain", 4_096),
+    ] {
+        let mut child = daemon.command(&["new", "--cwd"]);
+        child.arg(&daemon.root).arg("--");
+        #[cfg(unix)]
+        child.args([
+            "/bin/sh",
+            "-c",
+            r#"[ "$0" = plain ] || printf '\033[?2026h'
+row=0; while [ "$row" -lt "$1" ]; do
+    printf 'ordinary output for a terminating process\n'
+    row=$((row + 1))
+done
+printf 'EXIT-OUTPUT-MARKER\n'
+[ "$0" != closed ] || printf '\033[?2026l'
+[ "$0" != timeout ] || sleep 1
+exit 0"#,
+            mode,
+            &rows.to_string(),
+        ]);
+        #[cfg(windows)]
+        child
+            .arg(
+                std::env::var_os("LOOMTERM_TEST_POWERSHELL")
+                    .unwrap_or_else(|| "powershell.exe".into()),
+            )
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(format!(
+                r#"$esc = [char]27
+if ('{mode}' -ne 'plain') {{ [Console]::Write("$esc[?2026h") }}
+[Console]::Write(('ordinary output for a terminating process' + "`r`n") * {rows})
+[Console]::WriteLine('EXIT-OUTPUT-MARKER')
+if ('{mode}' -eq 'closed') {{ [Console]::Write("$esc[?2026l") }}
+if ('{mode}' -eq 'timeout') {{ Start-Sleep -Seconds 1 }}
+exit 0"#,
+            ));
+        let started = response(collect(child.spawn().unwrap()));
+        let terminal = terminal_id(&started);
+        let final_state = until("terminal exit", || {
+            let result = daemon.call(&["inspect", terminal]);
+            (result["status"]["state"]["outcome"] == "exited").then_some(result)
+        });
+        assert_eq!(final_state["status"]["state"]["code"], 0);
+        assert!(
+            screen_contains(&final_state, "EXIT-OUTPUT-MARKER"),
+            "{mode} with {rows} rows: {final_state}"
+        );
+    }
+}
+
+#[test]
 fn workspace_restores_layout_and_rejects_stale_instance_edits() {
     let daemon = Instance::new();
     let first = daemon.work();
