@@ -1,9 +1,464 @@
-# Loomterm active design
+# Loomterm Active Design
 
 [简体中文](../zh_cn/design.md) · English
 
-This is the workspace for technical designs under discussion, awaiting approval, or approved for implementation. Document the goals, constraints, alternatives, data model, interfaces, ownership, lifecycle, algorithms, and acceptance criteria each topic needs. When an implementation takes effect, move the durable rationale to [ADR](adr.md), document the adopted boundaries in [Architecture](architecture.md), and remove the completed topic here. PRs, issues, and Git retain implementation and validation evidence.
+This is the workspace for technical designs under discussion, awaiting approval, or approved for implementation. When an implementation takes effect, move the durable rationale to [ADR](adr.md), document the adopted boundaries in [Architecture](architecture.md), and remove the completed topic here. PRs, issues, and Git retain implementation and validation evidence.
 
-No detailed design is active. See [TODO](todo.md) for confirmed future product features.
+---
 
-The next engineering task is an audit of the second-stage architecture and code. Development planning and upstream compatibility design start in a separate session.
+# Loomterm v0.1.0 Refactoring Design Specification
+
+Status: R0 technical validation kickoff baseline (pending implementation; does not constitute merge or release authorization)
+
+Loomterm is a native Terminal Workspace for developers, power terminal users, and AI Coding Agent workflows. It is Terminal-first, Windows-first, and cross-platform across four target platforms. This document is the single authoritative design specification for the v0.1.0 breaking refactoring.
+
+**Freeze & reading conventions**: Contracts freeze in three stages (see §16.1)—externally observable behavioral invariants and state ownership freeze at R0 kickoff; cross-module contracts freeze after R0–R2 real-process experiments; public CLI, IPC, and storage schemas freeze after dual-provider verification. Internal crate layout, lock structures, and buffer thresholds may adapt to measurements without weakening committed semantics. P2/P3 deferred items must not be promoted into v0.1.0 release gates.
+
+---
+
+## 01 · Core Decisions Summary
+
+| Topic | Adopted Decision | Section |
+| --- | --- | --- |
+| Compatibility & release cadence | Full breaking refactoring from v0.0.1 to v0.1.0; no legacy data migration (while protecting legacy data and running legacy instances from corruption or accidental termination); no Stable or prior-protocol promise before 1.x; no Alpha/Beta/RC releases before v0.1.0 | 02, 14, 15 |
+| Entry points & runtime modes | Desktop, CLI, and Service are separate entry points; each environment runs strictly Local or Service (mutually exclusive); full installers enable Service by default; any online instance owns routing until cleanly stopped | 03, 04 |
+| Windows binary layout | Install root holds `loomterm-desktop.exe`, `loomterm-service.exe`, `loomterm-handoff.exe`, `loomterm-updater.exe`, and the bundled ConPTY trio (not on PATH); `bin/` holds only `loomterm.exe` (and optional `ltm.exe`) on user PATH | 07, 09, 15 |
+| Windows portable ZIP | Portable ZIP distribution and removable-media mode are deferred to P2 (post-v0.1.0); v0.1.0 retains environment identity, per-file `SafeStore` fencing, and `LOOMTERM_ROOT` isolation (cross-environment isolation remains mandatory) | 05, 15 |
+| Tray & exit semantics | Tray toggle lives in `service_ui.show_tray_icon`, default off; background work, errors, or alerts never auto-enable it. Local window close warns and terminates orderly; Service window close detaches by default | 04, 05 |
+| Policy single source of truth | Runtime mode, workspace CLI access, tray, and recovery settings live in `<data_root>/policy.toml`; v0.1.0 provides no toggle to disable the last local Owner management path; external edits support hot reload and malformed-file protection | 05, 11 |
+| Threat model & 3-state auth | Same-user defense against AI misrouting and prompt-injection blast radius (not an OS kernel sandbox). Server classifies callers fail-closed by OS origin: `Owner` / `TerminalPrincipal` / `UnknownPrincipal` (restricted by default, never auto-escalated); cross-terminal read & session trust use GUI approval | 10 |
+| Input commit & revocation barrier | Per-terminal control transfer, write admission, and Resize share a single-writer commit order and revocation barrier; revocation ack guarantees zero new commits under old authority, and partial writes report honest progress or `DeliveryUnknown` | 07, 10 |
+| Workspace & repository grouping | `Workspace → optional Group → Tab → Split Layout → Pane → TerminalView / Terminal` are decoupled. Default grouping inspects all Panes in a Tab (multiple logical repos go to Mixed Repositories, P0); manual Group keeps Core model and minimal CLI while hiding Desktop UI | 06, 08 |
+| Agent states & filtering | Internal facts `Working / Blocked / Error / Done` (auxiliary `Idle / Unknown`), ordered by `(TerminalId, AgentSessionId, task_id, source_seq)` to prevent late-event clobbering. Attention filter = `Blocked ∪ unread Error ∪ unread Done` (read Error remains in Failed filter) | 08 |
+| Visual & motion scope | v0.1.0 implements only the identity-fused status badge and reduced-motion static states with standard easing tokens; matrix-dot/linear-icon alternatives and LUMEN physics are deferred references | 08, 13 |
+| Files / Git boundary | v0.1.0 provides a read-only lightweight right panel (autonomous browsing + current repo branch and `git status`), queried asynchronously with limits on the target Host Provider | 08, 11, 12 |
+| GPUI & dependency stack | R0 removes zero-reference `gpui-kit`, migrates to official `zed-industries/gpui` 0.3.0 and migrated `Ely-GPUI-Components`, and audits toolchain MSRV (pinned `1.98.1` vs upstream `1.100`) and ELY platform patch diffs | 13 |
+| Auto-update boundary | Windows installer full auto-update (cross-env coordination + rollback) is P0; macOS/Linux version check and verified download guidance is P0, with native notarized auto-update and DEB/RPM repos deferred to v0.2.0 | 15 |
+| Execution & release boundary | Headless CLI, origin auth, and Agent loop (R3) precede Desktop UI (R4); SSH multi-Host, Home, and 3rd-party extension PoCs move to R5 optional research off the local release critical path | 12, 16 |
+
+---
+
+## 02 · Baseline, Retained Assets, and Pre-R0 Steps
+
+Anchor commit: `main` `b9e5bb6` (v0.0.1 release `e438365`). From v0.1.0 onward, Loomterm evolves independently of ELYTerminal while retaining provenance, attribution, and MIT / Apache-2.0 / Ghostty licenses (see [Upstream](upstream.md)).
+
+### 2.1 Pre-R0 Repository Cleanup (Completed on `main` before cutting `stage/r0`)
+
+> Repository governance prerequisites; not part of R0 code deliverables.
+
+1. **`#43` (combined validation)**: Close without merging.
+2. **`#38` (Loom Visual Identity 1.0 icons)**: Merge into `main` first to lock brand/packaging assets as the baseline.
+3. **`#42` (regression fixes `#35/#36/#37/#39/#40/#41`)**:
+   - If CI is green and conflict-free, merge into `main` so `crates/runtime` and Shell Hook fixes enter the baseline directly;
+   - Otherwise close `#42`, port `#35` (sync-update final line on exit), `#37` (Bash `PROMPT_COMMAND`), `#40` (Shell CWD reporting), and `#41` (Surface metadata budget) into `loom-runtime` during R0, and carry `#36/#39` over as regression intent.
+
+### 2.2 Retained Assets and Verified Codebase Constraints
+
+- **Legacy protection vs legacy migration**: v0.1.0 does not migrate v0.0.1 data or protocols, but new endpoints and storage paths must remain distinct so legacy files and running legacy instances are preserved untouched and clearly reported.
+- **Reuse verified engine, replace blocking adapters**: Expanding rewrite scope requires identifying which new behavioral acceptance criterion fails under reuse.
+
+| Asset / Verified Source Fact | Refactoring Treatment & R0 Verification Points |
+| --- | --- |
+| `crates/runtime` | Retain core engine (PTY/ConPTY/OpenConsole DA1 handshake & drain, Alacritty VTE, Grid, 2s idle scrollback compaction, Kitty logical graphics & replies). Address four verified facts: (1) `crates/runtime/src/term/pty.rs:445–483` enforces `conpty.dll`/`OpenConsole.exe` beside the current exe (satisfied by the new install-root layout); (2) `crates/runtime/src/term/pty/metadata.rs:325–347` implicitly calls `records.seen()` on `accept_user_input`, which must move to explicit `FocusReport` / `mark-read`; (3) `vendor/alacritty_terminal/src/event_loop.rs:206` and Windows `blocking.rs:204` perform multi-stage partial writes, requiring a single-writer revocation barrier (§10.3); (4) `crates/runtime/src/term/graphics/media.rs:25` performs synchronous `std::fs` reads while holding `Term` lock, requiring slow-I/O isolation. |
+| `crates/daemon/src/registry.rs:240` | Drop shared scroll offset: legacy `scroll_to` mutates `Term`'s shared `display_offset`; multi-observer views must never mutate shared Grid scroll offset (§07.1). |
+| Shell Integration (`assets/shell-integration/`) | Retain with tiered capability declarations (PowerShell 5.1/7, Bash, Zsh, Fish); refuse automatic `run` into interactive shells when safe idle state cannot be verified. |
+| `crates/daemon` & `src/control/` | Breaking rewrite: legacy `src/control/daemon.rs:46–50` only checks `settings.control` client-side (default `false`); legacy 64 KiB JSON-RPC short connections and `MAX_CLIENTS = 8` are replaced. |
+| `packaging/windows/installer.nsi` | Rewrite and fix `ELYTerminal #155`: `ElyFree` (L60–68) maps every `FileOpen ... a` failure to `Busy`; distinguish missing path, access denied, sharing violation, and running processes. |
+| Direct removals | `gpui-kit` (0 references across the workspace), legacy `--embedded` path (`src/workspace.rs`), legacy short-lived JSON-RPC control protocol, disabled upstream ELY updater (`src/updates.rs`). |
+
+---
+
+## 03 · State Ownership, Modularity, and Concurrency
+
+### 3.1 State Ownership Matrix (One Authority per State Class)
+
+Any module may cache read views, but only the owner listed below may commit state transitions:
+
+| State / Resource | Authority | Cross-Module Boundary |
+| --- | --- | --- |
+| Domain rules, auth predicates, layout rules, repo grouping, Agent state machine | `loom-core` defines pure rules; Provider holds live state | Pure functions taking explicit facts, timestamps, and principals; Core holds no OS handles or clocks |
+| Environment instance, terminal registry, layout, policy, grants, control leases, dedup & result cache | Single Provider per environment | Local calls, Service IPC, CLI, Desktop, and Handoff go through one admission and commit path |
+| Per-terminal PTY, parser, Grid, terminal modes, actual byte submission, Resize, exit & reclamation | Respective `loom-runtime` instance | Provider submits bounded authorized operations; Runtime returns commit progress, confirmed size, final output, and reclamation outcome |
+| Viewport, reading anchor, scroll, search, selection, IME preedit, GPU resources | Each observer holds intent; Provider tracks subscriptions; Runtime serves consistent snapshots | Bound by `ViewId`, history anchor, and surface revision; dropping a view frees only its own resources |
+| OS identity evidence, process handles, single-instance lock, atomic file writes | `loom-platform` | Returns verifiable OS facts and failure causes; Core decides policy, Provider (or restricted offline tool) executes |
+| Directory probe, Git status, logical repository identity | Provider schedules async probes; Core groups from evidence | Tagged with target and request version; stale drops, errors keep last trusted state, initial unknown shown distinctly |
+| All binaries and shared ConPTY files in an install directory | Installer or standalone `loomterm-updater.exe` | Coordinates all environments sharing that install root; each Provider handles only its own orderly shutdown |
+
+### 3.2 Candidate Workspace Topology and Capability-Sliced `loom-api`
+
+> Candidate physical layout (5 apps + 9 crates); internal modules may merge or adjust during R0–R2 while preserving dependency direction, INV-01 (zero GUI in headless crates), and INV-08 (`TerminalView` holds no termination power).
+
+```text
+apps/ (5 executables)
+  loomterm-desktop   ──► loom-ui, loom-api, loom-client, loom-provider, loom-core, loom-platform, loom-updater
+  loomterm-service   ──► loom-api, loom-provider, loom-protocol, loom-core, loom-platform
+  loomterm-cli       ──► loom-api, loom-client, loom-protocol, loom-core             (zero GPUI / zero Runtime)
+  loomterm-handoff   ──► loom-platform, loom-client, loom-core                        (Windows COM LocalServer relay, zero GPUI)
+  loomterm-updater   ──► loom-updater, loom-platform, loom-core                       (standalone swap & health-check helper, zero GPUI)
+
+crates/ (9 libraries)
+  loom-core          ──► (Sans-IO: zero disk I/O / network / OS handles / GUI)
+  loom-api           ──► loom-core
+                         Capability-sliced traits:
+                         - WorkspaceRead       (list / layout / metadata / Agent states)
+                         - TerminalViewSurface (snapshots / row deltas / image chunks / reading anchor / FocusReport)
+                         - TerminalControl     (authorized input / Resize / control transfer; NO kill)
+                         - WorkspaceAdmin      (create / close / kill / approval decisions / policy edits)
+                         plus ViewportSnapshot, RowDelta, ImageRef, ModeSnapshot value types
+  loom-protocol      ──► loom-core, loom-api (dual-connection bounded framing, version negotiation, CLI JSON Schema)
+  loom-platform      ──► loom-core           (Named Pipe ACL / UDS, OS origin evidence, path canonicalization, SafeStore, shutdown window, COM)
+  loom-runtime       ──► loom-core, loom-platform (PTY/ConPTY, VT, Grid, Scrollback, logical graphics, Shell/OSC metadata)
+  loom-provider      ──► loom-core, loom-api, loom-runtime, loom-platform, loom-protocol
+                         LocalBackend (in-process zero-copy) + ServiceHost + test-only `loom-local-harness` binary
+  loom-client        ──► loom-core, loom-api, loom-protocol, loom-platform (discovery, cold start, dual connection, RemoteBackend, reconnect)
+  loom-ui            ──► loom-core, loom-api, gpui, ely-gpui-component
+                         TerminalView holds only TerminalViewSurface + TerminalControl (cannot invoke kill/stop by type)
+  loom-updater       ──► loom-core, loom-platform (manifest verification, staging, multi-env safe window, rollback state machine)
+```
+
+**Boundary test**: Swapping IPC encoding leaves Core, `TerminalView`, and CLI outputs unchanged; swapping GPUI components leaves headless tests green; changing an approval scope takes effect simultaneously in Local and Service. No global event bus, full Actor rewrite, or generic plugin scheduler is introduced.
+
+### 3.3 Concurrency Discipline, Version Separation, and Candidate Lock Order
+
+- **Scoped serialization**: Layout edits serialize per environment; input, revocation barriers, and Resize serialize per Terminal; disk I/O, Git/dir probes, IPC sends, and GPU submits stay outside locks and re-check target/version on completion.
+- **Lock-free `PolicyAuth` with separated versions**:
+  - `PolicyAuthSnapshot` lives outside the lock hierarchy via `ArcSwap`;
+  - Separate **`policy_rev`** (config content, display/tray settings, UI sync) from **`auth_epoch`** (access grants, `cli_workspace_api`, session trust). Pure display/tray edits bump only `policy_rev` and never bump `auth_epoch` or disrupt active typing;
+  - When `auth_epoch` increments, re-validate affected queued/in-flight requests against their original principal, target, and grant without dropping unrelated terminals; a revoked grant/lease can never revive previously queued writes via a later re-grant.
+- **Candidate 5-level lock order** (validated by deadlock checks and blocking tests):
+
+```text
+[Lock-free snapshot] PolicyAuthSnapshot (ArcSwap + AtomicU64 policy_rev + AtomicU64 auth_epoch)
+
+L1: WorkspaceLock   (Workspace / Group / Tab / SplitLayout / Pane & layout_rev)
+ ▼
+L2: TermLock        (Per-terminal VT Grid / Scrollback / terminal modes)
+ ▼
+L3: GraphicsLock    (Per-terminal logical image data, Placements, pixel versions)
+ ▼
+L4: MetadataLock    (Shell CWD / cmd_id / Agent session facts)
+ ▼
+L5: WriterQueue     (Per-terminal single writer queue ordering writes, Resize, and revocation barriers)
+```
+
+> Verified compatible with existing `crates/runtime` (`pty.rs:496` `Term → Graphics`, `metadata.rs:340` `Term → Metadata → Worker`); reusing Kitty file media requires moving `graphics/media.rs:25` synchronous file I/O out of the hot `Term` lock.
+
+---
+
+## 04 · Provider, Instance, and Process Lifecycle
+
+### 4.1 Local vs Service Comparison (Strictly Mutually Exclusive per Environment)
+
+| Dimension | Local (In-Process Host) | Service (Standalone Background Host, Installer Default) |
+| --- | --- | --- |
+| Startup | Started explicitly by opening Desktop; CLI never launches GUI | Mutex-coordinated on-demand cold start on work requests; read-only probes never create env or start |
+| Control endpoint | Hosted in-process by Desktop using the same local protocol | Hosted independently by `loomterm-service.exe` |
+| Window close / Desktop exit | Warns of active work & Local CLI disconnect (cancellable); orderly teardown releases `.lock` | Detaches by default: releases GUI lease only, work & Service continue, tray stays off |
+| GUI crash | No survival guarantee; next launch detects abnormal exit and runs recovery | Service survives, reclaims stale GUI lease via process handle or expiry, allows re-attach |
+| Remote & multi-Host | Cross-Host management forbidden (ordinary `ssh` in shell unaffected) | Retains `host_id`; multi-Host aggregation is optional R5 research (§12) |
+| Mode switch & routing | Separate `pending_mode` from live mode: any online instance owns routing (CLI, Desktop, Handoff share this rule—never spawning two hosts); new mode takes effect after clean shutdown releases `.lock` | Same |
+
+### 4.2 Authoritative Lifecycle State Machine
+
+```text
+[Stopped] ──(first work request + cold-start mutex)──► [Starting]
+[Starting] ──(endpoint bound + handshake ready)──────► [Ready]
+[Starting] ──(child confirmed exited before ready)───► [Stopped] (release mutex)
+[Starting] ──(caller handshake timeout, child alive)─► Error::StartUnknown (never report Stopped; mutex tracks child handle)
+
+[Ready] ──(Service: zero active terminals & zero active clients)──► [IdleCountdown(60s)]
+[IdleCountdown] ──(new work or active client)─────────────────────► [Ready] (read-only probes do not extend)
+[IdleCountdown] ──(timer expires)─────────────────────────────────► [Draining(IfIdle)]
+
+[Ready / IdleCountdown] ──(service stop --if-idle)──► atomic idle check (excluding caller):
+   ├─ idle ──► [Draining(IfIdle)]
+   └─ busy ──► remain in state, return Error::Busy { active_terminals, active_clients }
+
+[Draining(IfIdle)] ──(new work before endpoint-close point-of-no-return)──► [Ready] (atomic rollback)
+[Draining(IfIdle)] ──(new work after point-of-no-return)──────────────────► Error::ProviderStopping (bounded retry after release)
+
+[Ready / IdleCountdown] ──(full quit: Wait | Terminate)──► [Draining(Wait | Terminate)]
+[Draining(Wait)] ──(reject new/run; allow existing terminal I/O, reads, view restore, and Owner attach to blocked terminals; cap new long subscriptions):
+   ├─ any Owner cancels (GUI / `loomterm service stop --cancel` / tray) ──► [Ready]
+   ├─ all PTYs reclaimed + final output flushed + SafeStore atomic save + `.lock` released ──► [Stopped]
+   └─ timeout / storage error ──► [DrainFailed { surviving_ids, layout_saved, storage_err }] (never report false success)
+[Draining(Terminate)] ──(reject new/run/new attach; orderly terminate & reclaim)──► [Stopped] | [DrainFailed]
+```
+
+- **Window close during `Draining(Wait)` & Headless access**: Closing Desktop in Service mode keeps Service in `Draining(Wait)`; reopening Desktop restores progress and cancel/force-stop controls. Headless `Owner` CLI can query `service status`, run `service stop --cancel`, and (when `cli_workspace_api` is enabled) `attach` to blocked terminals (even with `cli_workspace_api` off, Owner status & cancel remain available). Local waiting requires Desktop to remain alive.
+- **`DrainFailed` / `StorageFault` exits**: Distinguish surviving live terminals, exited work with unsaved layout, and unavailable storage; offer listing/handling survivors, retrying save, restricted recovery, or explicit confirmed exit without faking exited processes as alive.
+- **OS shutdown / logoff**:
+  - Windows: `loomterm-service.exe` creates a hidden normal top-level window (**never `HWND_MESSAGE`**, which misses shutdown broadcasts) handling `WM_QUERYENDSESSION` / `WM_ENDSESSION` with `SetProcessShutdownParameters` for bounded essential persistence.
+  - Unix: Handles `SIGTERM` / `SIGHUP` into controlled `Draining`.
+- **Tray ownership**: Default off; when explicitly enabled via `service_ui.show_tray_icon` and Desktop exits, the active local Service owns the lightweight tray entry (no second permanent daemon) and destroys it upon reaching `Stopped`.
+
+### 4.3 Installation Mode × Request Matrix
+
+| Selected Environment | `schema` / `help` | `service status` / `list` (read-only probe) | Create background work (`new --background`) |
+| --- | --- | --- | --- |
+| Installer, Service enabled, stopped | CLI local | Reports stopped / empty cleanly; never creates env or starts | Mutex-initializes & cold-starts Service |
+| Portable ZIP (P2 deferred), installer running | Bundled CLI local | Reports portable instance only | Starts isolated portable instance |
+| Local, Desktop online | CLI local | Reports Service off, Local available | Creates in Desktop host; close warns |
+| Local, Desktop closed | CLI local | Reports closed | `ProviderUnavailable`; never pops GUI or starts Service |
+| Headless (CLI + Service) | CLI local | Reports installed, stopped | On-demand headless Service start |
+| CLI-only, explicit `--host dev` (optional remote) | CLI local | Queries remote Service | Executes on remote; no local start |
+| CLI-only, no available host | CLI local | Reports uninstalled / no target | `ProviderUnavailable`; never downloads or creates temp host |
+
+### 4.4 Exit & Reconnect Decision Matrix
+
+| Previous State | `new` | `list` | `attach t_01` |
+| --- | --- | --- | --- |
+| Local closed cleanly | `ProviderUnavailable` (explicit `open` required) | Reports Local closed | `NotFound` / `InstanceChanged` |
+| Local abnormal exit, unverified | Rejects creation, keeps recovery clues | Reports abnormal/unknown (not empty) | Rejects; never switches to Service |
+| GUI closed only, Service alive | Creates in same instance | Lists existing work | Attaches to same `t_01` |
+| Verified clean Service idle exit | Cold-starts new instance in same env | Returns empty + stopped; never starts | Rejects stale ID (`InstanceChanged`); never starts |
+| Service handshake timed out | `StartUnknown` | `StartUnknown` (never empty) | `StartUnknown` |
+| Online Service protocol incompatible | `ProtocolMismatch`; never replaces | `ProtocolMismatch` | Preserves old work; rejects attach |
+
+---
+
+## 05 · Environment Identity, Policy, SafeStore, and Recovery
+
+### 5.1 Environment Identity, Path Canonicalization, and Copy Initialization
+
+Paths, PIDs, process names, and aliases are never authoritative identities:
+
+```rust
+pub struct EnvIdentity {
+    pub env_id: Uuid,               // Persisted in <data_root>/env.meta.json
+    pub path_hash: [u8; 16],        // First 16 bytes of SHA-256(canonical data_root) (hint)
+    pub volume_fingerprint: String, // Volume serial / st_dev (hint only)
+    pub last_known_path: PathBuf,   // Move vs copy detection anchor
+}
+
+pub struct FileCommitHeader {
+    pub schema_version: u32,
+    pub env_id: Uuid,
+    pub file_epoch: u64,            // Monotonic per file
+    pub write_nonce: Uuid,          // Random per commit to catch clones
+}
+
+pub struct InstanceIdentity {
+    pub instance_id: Uuid,          // UUIDv7 per Provider startup
+    pub host_id: Uuid,              // Persisted machine Host UUID
+    pub mode: ProviderMode,         // Local | Service
+}
+```
+
+- **Path canonicalization**: Windows uses `GetFinalPathNameByHandleW`; Unix uses `realpath` to prevent dual endpoints across junctions, `subst`, 8.3 short names, case differences, or symlinks.
+- **Endpoint naming & peer user checks**: `endpoint = "loomterm-v1-" + hex(sha256(env_id || path_hash)[..12])`. If `<data_root>/env.meta.json` does not exist during a read-only probe, report uninitialized directly without creating files. Windows uses current-user SID Named Pipe ACLs; Linux uses `0700` UDS with `SO_PEERCRED`; macOS uses `0700` UDS with `getpeereid()` for UID/GID (process PID via §10.2).
+- **Single writer & per-file `SafeStore` CAS**:
+  - Active Provider holds `<data_root>/.lock`; data splits into `env.meta.json`, `workspace.json`, and `policy.toml`.
+  - Hard fencing applies only to `env.meta.json` and `workspace.json`: verify on-disk `(env_id, file_epoch, write_nonce)` → temp file in same dir → `fsync` → atomic rename. Failure or missing root enters read-only `StorageFault` without switching roots or overwriting data.
+  - `volume_fingerprint` and `path_hash` are hints only (never falsely locking System mode on SSD clone or Linux `st_dev` change). Confirmed copies re-issue `env_id` across `env.meta.json` and `workspace.json` atomically (clearing credentials, refusing mixed-identity startup on interruption); ambiguous move vs copy prompts the user instead of auto-wiping credentials.
+
+### 5.2 Unified Policy Kernel (`<data_root>/policy.toml`)
+
+```toml
+schema_version = 1
+
+[provider]
+mode = "service"             # "service" | "local" (desired mode; takes effect after online stop)
+idle_exit_secs = 60
+
+[access]
+cli_workspace_api = true     # Workspace CLI query/read/input/Agent API (controlled by Desktop CLI extension)
+# No toggle to disable local Owner Control Plane in v0.1.0, preventing Headless + no-tray + no-GUI lockout
+
+[service_ui]
+show_tray_icon = false       # Strictly false by default
+
+[recovery]
+restore_workspace_layout = true
+
+[storage]
+strategy = "system"          # Default "system" in v0.1.0; "safe" / "portable" reserved for P2
+```
+
+- **Version bumps & offline edits**: Live edits go through Control Plane and bump `policy_rev`; `auth_epoch` increments **only** when access/grant fields change. Offline edits acquire `.lock` for write mutual exclusion (same-user direct file edits lie within the stated same-user trust boundary).
+- **External edit fault tolerance**: Valid live edits hot-reload cleanly; malformed live edits retain the last valid in-memory snapshot and report `PolicyReloadFailed` without overwriting user edits. Malformed `policy.toml` on cold start enters restricted management mode (`cli_workspace_api` off, never loosening permissions) and prompts repair without overwriting.
+- Supports `LOOMTERM_ROOT` / `--data-root` for isolated testing and multi-environment coexistence.
+
+### 5.3 Three-Switch Eight-Combination Matrix
+
+| Service Mode | Layout Restore | Workspace CLI | After Closing Desktop Window | After System Reboot & Reopen |
+| --- | --- | --- | --- | --- |
+| On | On | On | Work continues; Workspace CLI allowed | Restores saved layout (pending launch) |
+| On | On | Off | Work continues; Workspace CLI denied (Owner Control Plane works) | Restores saved layout |
+| On | Off | On | Work continues; same-instance reconnect | Starts fresh workspace |
+| On | Off | Off | Work continues; authorized/Owner entries only | Starts fresh workspace |
+| Off (Local) | On | On | Confirmed close ends local work & endpoint | Restores layout (old processes ended) |
+| Off (Local) | On | Off | Confirmed close ends work; Workspace CLI off | Restores layout |
+| Off (Local) | Off | On | Confirmed close ends work; no running host | Starts fresh workspace |
+| Off (Local) | Off | Off | Confirmed close ends work; Workspace CLI off | Starts fresh workspace |
+
+### 5.4 Four Continuity Layers & Background Result Lifetime
+
+1. **Reconnect (P0)**: Same `instance_id` alive; reuses live PTY, Grid, graphics, and Agent state.
+2. **Workspace layout restore (P1)**: Restores Tabs, Splits, launch specs, and valid local CWDs as pending Panes; never replays saved commands silently.
+3. **Background result lifetime (v0.1.0 trade-off)**: Completed tail output and dedup records are bounded in memory within the originating instance (subject to capacity, TTL, and 60s Service idle shutdown). Once the last job finishes and Service idle-exits, a new instance cannot retrieve the old result—CLI timeout output and help must state this explicitly, distinguishing `ResultExpired` (same instance), `InstanceChanged` (restarted), and `ProviderUnavailable`/`StartUnknown`, never re-running commands to fetch results.
+4. **History & Agent session resume (P3)**: Read-only context and native Agent resume; never fabricates exited OS processes as alive.
+
+---
+
+## 06 · Workspace, Tab, Pane, and Repository Organization
+
+### 6.1 Domain Model & Scoped Optimistic Concurrency
+
+Hierarchy: `Workspace → optional Group → Tab → SplitLayout → Pane → TerminalView / Terminal`.
+
+- `Pane` holds `ContentRef::Terminal(TerminalRef)`; `TerminalView` holds only `TerminalViewSurface + TerminalControl` and cannot own or kill a PTY (INV-08). Background Terminals survive without Panes.
+- **Scoped version checks**:
+  - `layout_rev` applies only to layout edits and layout-resolved dynamic targets (`@focused`);
+  - `policy_rev` tracks config sync and never rejects terminal input;
+  - Inputs/Resizes/reads bound to a stable `TerminalId` check `(expected_instance_id, auth_epoch, control_epoch)`, re-verifying grants on `auth_epoch` changes so unrelated tray edits or sibling revocations never drop keystrokes;
+  - Pending approvals stay pinned to the resolved target ID even if `@focused` moves.
+
+### 6.2 Repository Grouping (P0) & Manual Group Policy
+
+- **Three-level model**:
+  1. `LogicalRepository`: deterministic priority—(1) normalized `origin` remote (credentials stripped) → (2) first remote alphabetically → (3) `(host_id, canonical_git_common_dir)` when no remote exists. Never merge by folder name or identically named forks.
+  2. `Clone`: common `.git` dir on the execution host (prefer in-process `gix`, fallback `git rev-parse --git-common-dir`).
+  3. `Worktree`: worktree top-level directory preserving path, branch, status, and CWD.
+- **All-Pane default grouping (P0)**: all non-repo → Unassociated; single logical repo (even across Clones/Worktrees or mixed with plain Panes) → that repo; 2+ logical repos → **Mixed Repositories** (focus switches never move the Tab); first probe failure → Unknown; subsequent failure/offline → stale cached state. Probes run async with debounce, timeout, concurrency cap, cache, and cancellation outside L1–L4 locks.
+- **Manual Group**: Core keeps single-membership `Group`; Desktop UI hides manual management in v0.1.0; CLI exposes minimal `loomterm group create/assign/list/delete`. Active-Pane grouping stays deferred.
+
+---
+
+## 07 · Terminal Runtime, Multi-View, Dual-Connection Protocol, and Platform Behavior
+
+### 7.1 Single Authoritative Grid & Independent Multi-Observer Views
+
+- Each Terminal owns one PTY, VT parser, Grid, and active PTY size.
+- **No shared scroll mutation**: Each observer maintains its own `ViewId` and reading anchor without mutating `Term`'s shared `display_offset`, and receives explicit invalidation when scrollback eviction or reflow drops its anchor.
+- Only the active interactive controller submits PTY Resize; non-controller views clip or pad to PTY size without sending Resize.
+
+### 7.2 Dual-Connection Protocol, Input Mode Consistency, and Budgets
+
+- **Local fast path**: `LocalBackend` passes immutable `Arc<ViewportSnapshot>` and row deltas in-process (zero serialization, zero Base64, zero IPC copy).
+- **Service dual connections (no HoL blocking)**:
+  - Control Connection (low-latency RPC, input, Resize, approvals, lifecycle, ordered events, mode notifications; ~256 KiB cap);
+  - Viewport/Media Connection (snapshots, row deltas, raw binary image chunks without Base64; ~1 MiB cap with chunked reassembly). CLI uses Control only.
+  - Viewport/Media binds to `gui_lease_id` via a one-time `media_session_ticket` issued on Control handshake; lease loss kills media connection, while media-only disconnects rebuild subscriptions without restarting Terminals.
+  - **Input mode ordering**: R2 prioritizes encoding logical keys on the authoritative side using live `TermMode` (Desktop handles OS keys, shortcuts, and IME), eliminating client-side mode lag; paste, mouse coordinates, and selection still validate viewport context.
+  - Deltas bind `(instance_id, subscription_id, view_id, base_rev)` and swap only after full validation; slow images, Watch, and CLI Attach redraw obey total memory/bandwidth budgets without starving input or stop requests.
+  - **Interactive `attach` (P1)**: Server-side Viewport → VT redraw supporting core text, color, cursor, wide chars, size, detach key, and reconnect (explicitly documenting graphics/mouse/protocol boundaries). Distinguishes `--read-only` observation, control request, and Owner takeover (warning before taking over).
+
+### 7.3 Retained Terminal Budgets & Windows COM Handoff
+
+- **Baseline budgets (tunable by R0/R2 measurement)**: 2s idle batched scrollback compaction (viewport + 1 screen above); visible text snapshots + up to 4 hidden snapshots; 128 Placements / 64 MiB deduplicated pixels per viewport; 64 animation frames / 32 MiB; up to 1 Windows GUI process handle per lease.
+- **VT & desktop safety**: Internal VT replies (DA1, size, OSC 4/10/11/12/7501) keep ordering and never inherit CLI auth lifecycles; theme switches preserve app OSC overrides; OSC 52 clipboard re-verifies lease, focus, and expiry before OS access; OSC 99 queues bounded and reports `untracked` without OS close callbacks; Sync Update final lines survive immediate exit.
+- **Windows Default Terminal (COM Handoff · P0)**:
+  - Install root permanently registers a single `loomterm-handoff.exe` COM LocalServer that obeys online-instance routing authority and reads `policy.toml` when cold-starting Service or `loomterm-desktop.exe --handoff-launch` (switching modes requires no HKCU registry edits).
+  - **Interactive visibility**: When Service adopts an interactive Windows default-terminal request, Service activates an existing Desktop window or launches Desktop to present it (covering headless Service, minimized window, both stopped, and expiring old GUI lease); if Desktop launch fails, the adopted terminal stays discoverable in Service. Background CLI `new` remains headless.
+  - Only official installs touch `HKCU\Console\%%Startup`; dev and `LOOMTERM_ROOT` environments never modify system registration.
+
+---
+
+## 08 · Desktop UI, GPUI 0.3.0 Visual Spec, and Agent State Machine
+
+### 8.1 Three-Surface Layout & GPUI 0.3.0 Mapping
+
+- **Logical geometry (calibrated on native DPI)**: Window radius `16px` (maximized `4px`), outer margin `6px`; fixed `40px` top control strip (`frame.left() + inset`, `74/212px` safe zones, `30×29px` buttons, no app logo/name clutter); three surfaces radius `11px` with `7px` drag gutters (`3×34px` handle): left sidebar default `266px` (`204–360px`, ≤ `42%`), center Split Panes (`5px` inset, `4px` gap, `7px` radius, `1px` border + `160ms` non-interactive `2px` focus flash `0.86 → 0`, hover header `26/52px` hysteresis or pinned offsetting content to `34px`), read-only right Files/Git panel hidden by default (`215px`); reclaimable `32px` bottom status bar recalculating integer `(cols × rows)`.
+- **Persistent security entry**: Active trusted-terminal count/revocation, pending approvals, and drain-wait status must always remain reachable from the fixed `40px` top control strip—never solely inside hidden Pane headers or the hideable status bar.
+- **Breakpoints & Esc stack**: Window `≤875px` right overlay; `≤620px` left overlay mutually exclusive with right; sidebar `≤259px` (`≤305px` single-line) hides status text; workspace `≤539px` auto-stacks. Esc stack (top-down, one layer per press): `Approval Modal → Settings Popover → Zoomed Pane → Right Panel → Narrow Left Overlay`. Focused overlays never leak keys to Shell; closing restores valid focus.
+- **GPUI 0.3.0 primitives & Motion Tokens**: Explicit `Bounds<Pixels>` branching in `Render::render`; retain `WindowDecorations::Client`, `client_inset`, `ResizeBorder` (`src/app.rs` / `src/blur.rs`), and `WindowControlArea::Drag`; custom Terminal `Element` (`shape_line` + `paint_quad`) on integer `cell_w × cell_h`; Motion Tokens `fast 100ms` / `normal 160ms` / `long 220ms`, `ease-out (.16, .7, .28, 1)` / `ease-in (.4, 0, 1, 1)` / `ease-travel (.24, .08, .18, 1)`; halt animation ticks on blur, hidden tabs, or reduced motion.
+- **Precomputed `ThemeTokens` (`crates/loom-ui`)**: Light/Dark values match §8.1 of the Chinese spec (`bg_window` `#DFE3EB`/`#13141A`, `bg_surface` `#FAFBFD`/`#22242B`, `bg_terminal` `#FFFFFF`/`#202229`, `border_subtle` `#E4E7EE`/`#343741`, `border_active` `#929CD6`/`#6E789E`, `text_primary` `#262B38`/`#E7E8ED`, `text_secondary` `#677082`/`#9EA4B5`, `accent_primary` `#4756BD`/`#AFBAFF`, `accent_selected` `#E5E9FF`/`#363B58`, `state_working` `#146995`/`#80C6ED`, `state_blocked` `#A4590C`/`#F1BC77`, `state_done` `#167856`/`#81D7AF`, `state_error` `#B33753`/`#F496A6`).
+- **Read-only Files/Git (P0)**: Autonomous directory browsing + repo branch/`git status` + copy/locate; queries are cancellable, timed out, concurrency-capped, and never trigger unauthorized external/network access from terminal output.
+
+### 8.2 Agent Signal Pipeline & Anti-Late-Event Arbitration
+
+1. **L1 (Authoritative)**: `loomterm agent emit --state <fact> [--task-id <id>] [--seq <n>] --reason <str>` (bundled Claude Code / Codex Hook templates; gated with `cli_workspace_api`, while in-band L2/L3 terminal protocols continue working).
+2. **L2 (High)**: In-band `OSC 7502;state=...;task=...;seq=...;reason=... ST`.
+3. **L3 (High)**: Shell Integration (`OSC 133`) command boundaries (`cmd_id`) and exit codes, separated from Agent state.
+4. **L4 (Low / P2 optional)**: Bounded heuristics falling back to `Unknown` on low confidence, never guessing `Done`.
+
+- **Ordering**: Separate `session_id`, `task_id`, `source_seq`, and `published_epoch`. Late same-source events from an older `task_id` or lower `source_seq` are ignored; binding to L1 suppresses L2/L4 overrides until session termination; fallback exit triggers (OSC 133 end, foreground process exit) only close the matching `task_id`/session.
+
+### 8.3 Agent State Machine, State Filtering, and Trusted Focus Consumption
+
+- Provider stores facts and unread versions per `(TerminalId, AgentSessionId)` so background jobs preserve unread state when mounted later.
+- **Exact unread consumption**: Ordinary CLI reads/queries never clear unread; only explicit `mark-read` or a trusted `FocusReport { gui_lease_id, window_id, tab_id, pane_id, window_focused, modal_occluded, surface_ready, focus_epoch }` consumes unread, bound to `(TerminalId, AgentSessionId, published_epoch)` so stale focus reports after Pane rebinding cannot clear unseen updates.
+- **Five filters**: All; **Attention** = `Blocked ∪ unread Error ∪ unread Done` (excluding read Error); Blocked; Failed (`Error`, read & unread); Unread Done.
+- **Single-Tab representative priority**: Filter first, then `Blocked (keep stable; on clear pick longest waiting)` → `unread Error (latest)` → `unread Done (latest)` → `Working (prefer last focused)` → `read Error` → `Idle / Unknown`.
+- **Three hard edge rules**: (1) New task / higher `source_seq` `Working` clears prior unread; (2) L1/L2 `Blocked` never decays on idle, exiting only on explicit clear, matching command/foreground-process exit, terminal exit, or instance change; (3) Instant consumption when a trusted live `FocusReport` matches target with `window_focused && !modal_occluded && surface_ready`.
+- **Identity-fused status badge visuals**: `28×28px` badge (`9px` radius, circle when Working), `17px` glyph, `15×15px` pin (`-4/-3px`) with `13px` status icon, `2px` `1150ms` working ring, independent `5×5px` unread dot, `160ms/3px` swap, plus reduced-motion static states.
+
+---
+
+## 09 · Standalone CLI, Partial Success, and Error Contract
+
+- **Entry & discovery**: `loomterm` (optional `ltm`, never clobbering existing aliases); `bin\loomterm.exe` resolves `..\loomterm-service.exe` / `..\loomterm-desktop.exe`. Env resolution: `--env/--data-root` → `LOOMTERM_CONTEXT_ID` → owning install → configured default → sole trusted candidate (fail fast on invalid/ambiguous explicit target).
+- **Four-layer commands**: (1) Terminal default (`new`, `list`, `inspect`, `read`, `send [--enter]`, `key`, `run <target> <cmd|--stdin>`, `attach [--read-only]`, `detach`, `interrupt`, `close [--terminate]`, `kill`); (2) Generic (`wait`, `watch` JSONL, target refs `@current/@focused/@parent/@children`, owner-side filter/pagination, `--json`); (3) Resources (`tab`, `pane`, `group`, `agent`, `access` incl. `handback`/`revoke`, `host`, `env`, `service` incl. `stop --if-idle`/`stop --cancel`, `extension`); (4) CLI offline (`help`, `version`, `schema`, `skill`).
+- **Partial-success launch contract**: Process launch, layout persistence, and RPC reply are distinct outcomes. Once spawned, Provider tracks the live `TerminalId`; if `workspace.json` save fails, return `{ terminal_id, layout_saved: false, storage_err }` rather than a generic failure that invites re-running.
+- **Execution modes**: Prefer standalone PTY (`new -- <cmd>`); reusing an existing Shell (`run`) requires verified shell idle/boundary/no-draft/control; non-PTY raw-pipe processes and heterogeneous Batch remain `[uncertain]`. Six close/detach intents match the Chinese spec table.
+- **`LoomError` (INV-11)**: `ErrorCode` covers `NotFound`, `Ambiguous`, `InstanceChanged`, `AccessDenied`, `ControlRevoked`, `Conflict`, `ProviderUnavailable`, `ProviderStopping`, `StartUnknown`, `Busy`, `WaitTimeout`, `DeliveryUnknown`, `CursorExpired`, `ResultExpired`, `StorageFault`, `PolicyReloadFailed`, `ProtocolMismatch`. Machine errors never include `suggestion`, `next_step`, or natural-language remediation advice.
+
+---
+
+## 10 · Threat Model, Three-State Origin Auth, and Commit Barrier
+
+### 10.1 Threat Model
+
+Protects same-user workflows against AI misrouting, env-var stripping escalation, input hijacking, and prompt-injection blast radius (plus cross-Host proxy escalation). Explicitly does not claim OS kernel sandboxing against arbitrary same-user malicious code, direct config file edits, or Unix `setsid` double-fork evasion.
+
+### 10.2 Three-State Fail-Closed Origin Auth & Narrowed One-Shot Approval
+
+- **Per-platform peer identity**:
+  - **Windows**: `GetNamedPipeClientProcessId` + per-terminal non-breakaway Job Object (without Kill-on-close);
+  - **Linux**: UDS `SO_PEERCRED` (`pid/uid/gid`) + `getsid` session check;
+  - **macOS**: `getpeereid()` for UID/GID plus `LOCAL_PEERPID` / `LOCAL_PEERTOKEN` (`SOL_LOCAL`) for process identity (verified independently per platform in R0).
+- **Three principal states**: `Owner` (proven outside managed terminals; sole Control Plane authority), `TerminalPrincipal(origin_terminal)` (proven inside a managed terminal; stripping `LOOMTERM_CAP_TOKEN` never escalates; defaults to `@current` inspect + own `agent emit`), and `UnknownPrincipal` (missing/ambiguous OS evidence; strictly restricted, never auto-Owner). R0 tests two concurrent environments + adopted Handoff terminals; narrow claims explicitly if global cross-env proof is bounded.
+- **Approval closure & v0.1.0 one-shot scope**: Each request binds `approval_id` and `request_id` to `(origin_principal, instance_id, target_id, action, content_scope, expires_at)`. Non-waiting requests returning `AccessDenied` never auto-execute the original write even if approved later. **v0.1.0 one-shot approval covers only read-only snapshots (`max_reads: 1`) and single-command stream subscriptions** (no async claimable one-shot ticket for cross-terminal `send`/`kill`). Timeout, cancel, source exit, GUI lease loss, or target change terminates pending/unused grants; offline Desktop fails fast with `approval_required_no_gui`.
+- **Session trust (`Trust this terminal for session`)**: Grants Workspace API only (never Control Plane; human-locked shell writes and `kill` still require confirmation), expires on source terminal exit or Service restart, and stays persistently visible and revocable from the fixed `40px` top control strip and `loomterm access revoke`.
+
+### 10.3 Single-Writer Commit Barrier, Explicit Handback, and Dedup Bounds
+
+- **Single-writer barrier**: Control transfer, revocation barrier, write admission, and Resize serialize on the Terminal's single PTY writer. Revocation completion means zero further commits under old authority; partial writes report honest byte progress or `DeliveryUnknown`; blocked writers still honor stop requests. Subscription revocation `≤100 ms` measures from `auth_epoch` increment to server stopping new frames and closing the stream under normal local load.
+- **Explicit handback**: Separate current input holder from anti-regrab lock. Normal Detach, CLI disconnect, GUI crash, or lease expiry releases only the current holder; `human_override_locked` persists until explicit handback (GUI or `loomterm access handback`) or re-authorization, and old queued writes never revive.
+- **Dedup bounds & interruption recovery**: In-instance dedup keys `(principal, request_id)` + target/payload hash (first `new` hashes launch spec; mismatched payload returns `Conflict`). Active in-flight registrations are never evicted; read-only `request_id` lookups never spawn new work; evicted entries past retention return expired/unknown, requiring a new `request_id`. Five interruption recovery cases forbid automatic resends on `DeliveryUnknown`.
+
+---
+
+## 11–14 · Extensions, Remote Research, GPUI 0.3.0 Stack, and Compatibility
+
+- **Extensions (§11)**: Core holds runtime, Shell Hook, workspace/repo model, default-terminal toggle, `policy.toml`/auth, layout restore, and read-only Files/Git queries. Bundled static capabilities (Service, CLI toggle, Files/Git panels) distinguish hide, disable/stop, and reset without deleting user data. Optional extensions (Pet, AI Reviewer, MCP) and 3rd-party isolation PoCs do not block v0.1.0 local release.
+- **Host/Home/Remote (§12)**: Keep `host_id` in resource refs and clear capability errors; SSH multi-Host, Home cross-Host Group, and 3rd-party extension PoCs are R5 optional research off the local release critical path. Local never resolves remote Services; standalone CLI `--host dev` connects directly.
+- **GPUI 0.3.0 & MSRV (§13)**: Remove zero-ref `gpui-kit`; migrate to official `zed-industries/gpui` 0.3.0 and migrated `Ely-GPUI-Components`. **Verified constraint**: pinned `rust-toolchain.toml` is Rust `1.98.1`, whereas upstream migrated `Ely-GPUI-Components` (e.g. `0cc3a837e175`) declares minimum Rust `1.100` with platform patches—R0 tests toolchain + GPUI 0.3.0 + components + patches jointly (decoupled from headless verification), auditing reachable patches with 6-point evidence (official > minimal patch > unified fork). `loom-ui` stays in-repo for v0.1.0.
+- **Upstream audit & versioning (§14)**: Low-frequency local-only upstream tracking (real impacts go to GitHub Issues). Four independent version axes: product version, IPC version (same-version handshake first, reject incompatible cleanly), persistence `schema_version`, and CLI `--schema-version`.
+
+---
+
+## 15 · Packaging, Auto-Update, and Delivery Scope Matrix
+
+- **Windows layout**: Root (`%LOCALAPPDATA%\Programs\Loomterm\`, not on PATH) holds `loomterm-desktop.exe`, `loomterm-service.exe`, `loomterm-handoff.exe`, `loomterm-updater.exe`, `conpty.dll`, `OpenConsole.exe`, `OpenConsoleProxy.dll`; `bin\` (user PATH) holds `loomterm.exe` and optional `ltm.exe`.
+- **Windows P0 auto-update constraints (R0 feasibility, R5 interruption tests, R6 release)**: Coordinate all environments sharing the install directory; block concurrent launches/COM activation during swap; defer by default when busy and drain only upon explicit user action (never force-kill work); cover `loomterm-updater.exe` self-update, `ltm.exe`, and ConPTY atomically; health-check must not execute user commands or write irreversible new-schema data. Fix `#155` in `installer.nsi`.
+- **Channel deliverables**: Windows installer (NSIS) full auto-update **P0**; macOS and Linux formal packages + version check and verified download guidance **P0** (notarized silent auto-update & DEB/RPM repos deferred to v0.2.0); Headless **P0**; Windows portable ZIP **P2**.
+- **Delivery matrix (P0–P3)**: Matches §15.2 of [docs/zh_cn/design.md](../zh_cn/design.md) exactly.
+
+---
+
+## 16 · Three-Stage Freeze, Invariants (INV-01–INV-12), and R0–R6 Roadmap
+
+- **Three-stage freeze (§16.1)**: Stage 1 (R0 kickoff) freezes behavioral invariants & ownership; Stage 2 (R0 experiments → R2) freezes cross-module contracts (3-state origin, single-writer barrier, partial success, result lifetime, independent views, dedup & Agent task order); Stage 3 (post dual-provider & CLI) freezes public CLI/IPC/storage schemas.
+- **Twelve behavioral invariants (INV-01–INV-12)**:
+  - `INV-01` Zero GPUI in headless crates/apps (`cargo tree` CI gate);
+  - `INV-02` Read-only probes never create envs or cold-start;
+  - `INV-03` Single `.lock` writer + per-file CAS (`workspace.json`/`env.meta.json`) + `policy.toml` external reload/malformed-file safety;
+  - `INV-04` No deadlock cycles & slow I/O outside hot locks;
+  - `INV-05` Scoped versions (`layout_rev`, `policy_rev`, `(instance_id, auth_epoch, control_epoch)`, `(session_id, task_id, source_seq)`);
+  - `INV-06` Unknown/timeout/mismatch/denied never collapse to empty list;
+  - `INV-07` Transport never auto-retries `DeliveryUnknown` writes;
+  - `INV-08` `TerminalView` holds no PTY ownership or `kill`/`stop` capability;
+  - `INV-09` Tray stays off unless explicitly enabled by user;
+  - `INV-10` Revocation ack guarantees single-writer barrier passed and subscriptions close ≤100 ms under normal load;
+  - `INV-11` Machine `LoomError` carries zero `suggestion`/`next_step` fields;
+  - `INV-12` Headless-verifiable behaviors committed in R1–R3 pass by the end of R3 (before R4 starts) and stay green across subsequent stages without UI regressions; R5/R6 stress & fault-injection suites remain in their stages; native focus, IME, COM, and windows require real-desktop R4/R6 validation.
+- **R0–R6 phases**: R0 (`R0.1` governance/CI bootstrap PR on `main` before cutting `stage/r0`; `R0.2` GPUI 0.3.0 + MSRV; `R0.3` 5 decision-level experiments: per-platform origin, PTY revocation barrier, multi-observer view, `media.rs` slow I/O, Windows rollback feasibility) → R1 (minimal E2E Service + Core + SafeStore) → R2 (Local via `loom-local-harness` + Service dual connections + Handoff Service) → R3 (headless CLI + auth + Agent loop) → R4 (GPUI 0.3.0 Desktop UI + Local Handoff) → R5 (mandatory multi-env hardening, update interruption & soak; optional SSH/Home/3rd-party/cost research) → R6 (4-platform release candidate).
+- **Governance, V1–V5 verification tiers, four-axis gates, and performance**: Land `R0.1` (`ci.yml` covering `stage/**` + `AGENTS.md`) on `main` via a bootstrap governance PR first, then branch `stage/rN` with small internal PRs and one user checkpoint + Merge Commit per Rx. Verification tiers V1–V5 define validation depth only (never implying merge authority; build PRs still run 4-platform CI; stage merges to `main` require explicit user approval): **V1** static/format/link checks (plus targeted `cargo check` for code); **V2** crate build, `fmt`, `clippy`, unit tests, and `INV-01` closure; **V3** isolated `LOOMTERM_ROOT` real-process/PTY/IPC & negative-path integration tests; **V4** real-platform experiments, fault injection, resource/perf observation, and stage-candidate 4-platform CI gate (R0 prototypes reach V4 experimental depth without claiming product acceptance); **V5** Release builds, real Windows desktop manual review, and full install/update/uninstall acceptance. Four release gates: Security, Reliability, Stability (1/10/100 terminals), Usability. Performance measurements separate Loomterm process memory/handles from Windows ConPTY/`OpenConsole.exe` child processes.
+
+---
+
+## 17 · Appendix: Acceptance Cases (A01–A32) and Deferred Index
+
+All 32 cross-stage acceptance cases (`A01–A32`) and domain-grouped deferred P2/P3 entries mirror [§17 of the Chinese design specification](../zh_cn/design.md#17--附录a01a32-验收用例与延后项索引) with identical IDs, pass criteria, and stage assignments.
