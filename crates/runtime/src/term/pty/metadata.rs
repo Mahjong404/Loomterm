@@ -40,6 +40,8 @@ pub struct Metadata {
     pub title: Arc<str>,
     pub launch_folder: PathBuf,
     local: Option<PathBuf>,
+    #[cfg(windows)]
+    reported_only: Option<PathBuf>,
     remote: Option<(String, PathBuf)>,
     external: Option<PathBuf>,
     pub folder_reports: u64,
@@ -92,7 +94,13 @@ impl Metadata {
         self.remote
             .as_ref()
             .map(|(host, path)| (path.as_path(), Some(host.as_str())))
-            .or_else(|| self.local.as_deref().map(|path| (path, None)))
+            .or_else(|| {
+                #[cfg(windows)]
+                if let Some(path) = &self.reported_only {
+                    return Some((path.as_path(), None));
+                }
+                self.local.as_deref().map(|path| (path, None))
+            })
     }
 
     pub fn external_folder(&self) -> Option<&Path> {
@@ -119,8 +127,16 @@ impl Metadata {
         match host {
             Some(host) => self.remote = Some((host, folder)),
             None => {
-                self.local = Some(folder);
                 self.remote = None;
+                #[cfg(windows)]
+                {
+                    if !can_follow_folder(&folder, &self.launch_folder, local_drive) {
+                        self.reported_only = Some(folder);
+                        return;
+                    }
+                    self.reported_only = None;
+                }
+                self.local = Some(folder);
             }
         }
     }
@@ -315,6 +331,59 @@ impl Metadata {
     }
 }
 
+#[cfg(windows)]
+fn can_follow_folder(folder: &Path, launch: &Path, local_drive: impl Fn(u8) -> bool) -> bool {
+    use std::path::{Component, Prefix};
+
+    fn prefix(path: &Path) -> Option<Prefix<'_>> {
+        match path.components().next()? {
+            Component::Prefix(prefix) if path.is_absolute() => Some(prefix.kind()),
+            _ => None,
+        }
+    }
+
+    fn share(prefix: Prefix<'_>) -> Option<(&std::ffi::OsStr, &std::ffi::OsStr)> {
+        match prefix {
+            Prefix::UNC(host, name) | Prefix::VerbatimUNC(host, name) => Some((host, name)),
+            _ => None,
+        }
+    }
+
+    match prefix(folder) {
+        Some(Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) => {
+            matches!(prefix(launch), Some(Prefix::Disk(start) | Prefix::VerbatimDisk(start)) if start == letter)
+                || local_drive(letter)
+        }
+        Some(network @ (Prefix::UNC(..) | Prefix::VerbatimUNC(..))) => {
+            // WSL's provider is local. A normal share needs an explicitly selected launch root.
+            crate::term::wsl::split(folder).is_some()
+                || prefix(launch)
+                    .and_then(share)
+                    .zip(share(network))
+                    .is_some_and(|((start_host, start_name), (host, name))| {
+                        start_host.eq_ignore_ascii_case(host)
+                            && start_name.eq_ignore_ascii_case(name)
+                    })
+        }
+        _ => false,
+    }
+}
+
+#[cfg(windows)]
+fn local_drive(letter: u8) -> bool {
+    use windows_sys::Win32::{
+        Storage::FileSystem::GetDriveTypeW,
+        System::WindowsProgramming::{DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOVABLE},
+    };
+
+    let root = [u16::from(letter), b':' as u16, b'\\' as u16, 0];
+    // SAFETY: root is a NUL-terminated UTF-16 drive root.
+    matches!(
+        unsafe { GetDriveTypeW(root.as_ptr()) },
+        DRIVE_FIXED | DRIVE_REMOVABLE | DRIVE_CDROM | DRIVE_RAMDISK
+    )
+}
+
 impl Pty {
     /// Read only what the caller needs. The callback must not acquire another Runtime lock.
     pub fn with_metadata<T>(&self, read: impl FnOnce(&Metadata) -> T) -> T {
@@ -451,6 +520,44 @@ fn publish_herdr(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn folder_following_honors_local_drives_and_the_selected_share() {
+        let launch = Path::new(r"C:\work");
+        let local_drive = |letter| letter == b'C';
+        let follow = |path| can_follow_folder(Path::new(path), launch, local_drive);
+        assert!(follow(r"C:\another"));
+        assert!(follow(r"\\wsl.localhost\Ubuntu\home\developer"));
+        assert!(!follow(r"C:relative"));
+        assert!(!follow(r"Z:\work"));
+        assert!(!follow(r"\\workspace.example\team\project"));
+
+        let launch = Path::new(r"\\workspace.example\team\project");
+        assert!(can_follow_folder(
+            Path::new(r"\\WORKSPACE.EXAMPLE\TEAM\other"),
+            launch,
+            local_drive
+        ));
+        assert!(!can_follow_folder(
+            Path::new(r"\\workspace.example\another-share\project"),
+            launch,
+            local_drive
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn metadata_keeps_the_report_and_the_effective_folder_separate() {
+        let launch = PathBuf::from(r"C:\work");
+        let valid = PathBuf::from(r"C:\current");
+        let outside = PathBuf::from(r"\\workspace.example\team");
+        let mut metadata = Metadata::new(launch);
+        metadata.folder(valid.clone(), None);
+        metadata.folder(outside.clone(), None);
+        assert_eq!(metadata.reported_folder(), Some((outside.as_path(), None)));
+        assert_eq!(metadata.effective_folder(), (valid.as_path(), None));
+    }
 
     #[test]
     fn queued_desktop_effects_keep_their_event_time_title_and_record() {

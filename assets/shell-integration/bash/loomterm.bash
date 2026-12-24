@@ -1,4 +1,7 @@
 # Loomterm: load the usual startup files, report folder and title, mark prompts and commands.
+[ "${_loomterm_loaded-}" = "$$" ] && builtin return 0
+_loomterm_loaded=$$
+builtin export -n _loomterm_loaded
 if [ -n "${LOOMTERM_BASH_LOGIN-}" ]; then
   builtin unset LOOMTERM_BASH_LOGIN
   [ -r /etc/profile ] && builtin source /etc/profile
@@ -78,6 +81,11 @@ _loomterm_mark() {
     PS0=$_loomterm_ps0${PS0-}
   fi
 }
-PROMPT_COMMAND="_loomterm_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND};_loomterm_mark"
+if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 )) &&
+   [[ $(builtin declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -'*a*' PROMPT_COMMAND='* ]]; then
+  PROMPT_COMMAND=(_loomterm_prompt "${PROMPT_COMMAND[@]}" _loomterm_mark)
+else
+  PROMPT_COMMAND="_loomterm_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND};_loomterm_mark"
+fi
 # PS0 and the prompt mark a command only through expansions, which promptvars turns on.
 builtin shopt -q promptvars || builtin printf 'Loomterm: bash marks no command while promptvars is off (shopt -s promptvars)\n' >&2

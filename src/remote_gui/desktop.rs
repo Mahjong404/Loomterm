@@ -4,7 +4,7 @@ use std::{
 };
 
 use ely_gpui_component::overlays::Dialog;
-use gpui::{ClipboardItem, Context, SharedString, SystemNotification, Task};
+use gpui::{ClipboardItem, Context, SharedString, SystemNotification, Task, Window};
 use loomterm_daemon::protocol::{
     DESKTOP_REPLY_MAX, DESKTOP_REPLY_PART, DesktopRequest, NOTIFICATION_LIMIT, NotificationReply,
 };
@@ -49,13 +49,35 @@ impl Desktop {
         self.clipboard = Session::default();
         self.read_ticket = None;
         self.write_ticket = None;
-        self.prepared = None;
+        self.discard_write();
         self.grant = None;
+    }
+
+    pub(super) fn discard_write(&mut self) {
+        self.prepared = None;
+    }
+
+    fn take_write(
+        &mut self,
+        ticket: u64,
+        authorized: bool,
+    ) -> Option<(Place, Option<String>, ClipboardItem)> {
+        let (_, place, id, item) = self.prepared.take_if(|(pending, ..)| *pending == ticket)?;
+        authorized.then_some((place, id, item))
     }
 }
 
 impl RemoteTerminal {
-    pub(super) fn desktop_event(&mut self, request: DesktopRequest, cx: &mut Context<Self>) {
+    fn can_write_clipboard(&self, window: &Window) -> bool {
+        self.visible && window.is_window_active() && self.focus.is_focused(window)
+    }
+
+    pub(super) fn desktop_event(
+        &mut self,
+        request: DesktopRequest,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let DesktopRequest {
             terminal,
             ticket,
@@ -70,7 +92,7 @@ impl RemoteTerminal {
         }
         match event {
             DesktopEvent::Store { primary, text } => {
-                if !primary || clipboard::primary() {
+                if self.can_write_clipboard(window) && (!primary || clipboard::primary()) {
                     let place = if primary {
                         Place::Primary
                     } else {
@@ -90,9 +112,10 @@ impl RemoteTerminal {
                 match self.desktop.clipboard.heard(packet, clipboard::primary()) {
                     Step::Nothing => {}
                     Step::Answer(bytes) => self.desktop_reply(ticket, bytes, cx),
-                    Step::Store(place, id, item) => {
+                    Step::Store(place, id, item) if self.can_write_clipboard(window) => {
                         self.prepare_write(ticket, place, Some(id), item, cx)
                     }
+                    Step::Store(..) => {}
                     Step::Read(read) => self.ask_clipboard(ticket, read, cx),
                 }
             }
@@ -119,21 +142,16 @@ impl RemoteTerminal {
         terminal: &str,
         ticket: u64,
         until: Instant,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         if self.active.as_deref() != Some(terminal) || self.finished.is_some() {
             return;
         }
-        let Some((_, place, id, item)) = self
-            .desktop
-            .prepared
-            .take_if(|(pending, ..)| *pending == ticket)
-        else {
+        let authorized = self.can_write_clipboard(window) && Instant::now() < until;
+        let Some((place, id, item)) = self.desktop.take_write(ticket, authorized) else {
             return;
         };
-        if Instant::now() >= until {
-            return;
-        }
         let status = if clipboard::busy() {
             "EBUSY"
         } else {
@@ -435,5 +453,34 @@ impl RemoteTerminal {
             );
         }
         Some(notice.focus && (!standalone || self.send(Command::Select(notice.terminal), cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_cannot_resume_after_authorization_is_lost() {
+        let prepared = || {
+            (
+                1,
+                Place::Clipboard,
+                None,
+                ClipboardItem::new_string("test".into()),
+            )
+        };
+        let mut desktop = Desktop {
+            prepared: Some(prepared()),
+            ..Default::default()
+        };
+        assert!(desktop.take_write(2, true).is_none());
+        assert!(desktop.take_write(1, false).is_none());
+        assert!(desktop.take_write(1, true).is_none());
+        desktop.prepared = Some(prepared());
+        desktop.discard_write();
+        assert!(desktop.take_write(1, true).is_none());
+        desktop.prepared = Some(prepared());
+        assert!(desktop.take_write(1, true).is_some());
     }
 }

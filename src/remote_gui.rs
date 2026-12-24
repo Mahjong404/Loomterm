@@ -363,7 +363,7 @@ impl RemoteTerminal {
                 self.desktop.clear_clipboard();
                 self.clear_notifications(cx);
             }
-            Update::Desktop(event) => self.desktop_event(event, cx),
+            Update::Desktop(event) => self.desktop_event(event, window, cx),
             Update::DesktopCompleted { terminal, ticket } => {
                 self.desktop_completed(&terminal, ticket)
             }
@@ -371,7 +371,7 @@ impl RemoteTerminal {
                 terminal,
                 ticket,
                 until,
-            } => self.desktop_commit(&terminal, ticket, until, cx),
+            } => self.desktop_commit(&terminal, ticket, until, window, cx),
             Update::Finished {
                 terminal,
                 state,
@@ -408,6 +408,7 @@ impl RemoteTerminal {
             crate::term::drop_pictures(self.pictures.release(), window);
             self.pixels.clear();
             self.pointer = Default::default();
+            self.desktop.discard_write();
             self.blink = false;
             self.size = None;
             cx.notify();

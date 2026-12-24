@@ -156,30 +156,32 @@ impl SurfaceCell {
             .saturating_add(std::mem::size_of_val(self.combining.as_slice()))
     }
 
-    fn capture(cell: &Cell, extra_remaining: &mut usize) -> anyhow::Result<Self> {
+    fn capture(cell: &Cell, extra_remaining: &mut usize) -> Self {
+        // Preserve base cells when optional metadata exceeds the capture budget.
+        let limit = MAX_CELL_EXTRA.min(*extra_remaining);
         let combining = cell.zerowidth().unwrap_or_default();
-        let hyperlink = cell.hyperlink();
-        let link_len = hyperlink
-            .as_ref()
-            .map_or(0, |link| link.id().len().saturating_add(link.uri().len()));
-        let extra = link_len.saturating_add(std::mem::size_of_val(combining));
-        ensure!(
-            extra <= MAX_CELL_EXTRA && extra <= *extra_remaining,
-            "terminal surface exceeds its cell data budget"
-        );
-        *extra_remaining -= extra;
-        Ok(Self {
+        let combining = &combining[..combining.len().min(limit / size_of::<char>())];
+        let mark_bytes = std::mem::size_of_val(combining);
+        let hyperlink = cell.hyperlink().and_then(|link| {
+            let bytes = link.id().len().saturating_add(link.uri().len());
+            (bytes <= limit - mark_bytes).then(|| {
+                *extra_remaining -= bytes;
+                SurfaceLink {
+                    id: link.id().into(),
+                    uri: link.uri().into(),
+                }
+            })
+        });
+        *extra_remaining -= mark_bytes;
+        Self {
             glyph: cell.c,
             foreground: cell.fg.into(),
             background: cell.bg.into(),
             flags: cell.flags.bits(),
             combining: combining.to_vec(),
             underline: cell.underline_color().map(Into::into),
-            hyperlink: hyperlink.map(|link| SurfaceLink {
-                id: link.id().into(),
-                uri: link.uri().into(),
-            }),
-        })
+            hyperlink,
+        }
     }
 
     /// Convert to the existing renderer's input cell without creating a terminal engine.
@@ -483,7 +485,7 @@ impl Surface {
         let mut cells = Vec::with_capacity(count);
         let mut extra_remaining = MAX_SURFACE_EXTRA;
         for indexed in content.display_iter {
-            cells.push(SurfaceCell::capture(indexed.cell, &mut extra_remaining)?);
+            cells.push(SurfaceCell::capture(indexed.cell, &mut extra_remaining));
         }
         ensure!(cells.len() == count, "terminal viewport cell count changed");
         Ok(Self {

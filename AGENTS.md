@@ -6,7 +6,7 @@ Loomterm 是面向开发者、终端重度用户及 AI Coding Agent 工作流的
 项目基于 ELYTerminal 二次开发，优先复用成熟实现。
 
 产品追求高性能、高可用、低资源占用、可扩展和跨平台。
-当前从进程内 Terminal Emulator 演进为独立的 Client–Daemon 架构。
+默认入口使用独立的 Client–Daemon 架构。
 以产品需求、源码证据和性能测量决定方案，控制工程复杂度。
 
 ## 2. 项目阅读入口
@@ -15,14 +15,13 @@ Loomterm 是面向开发者、终端重度用户及 AI Coding Agent 工作流的
 
 - [文档入口](docs/README.md) 管理文档结构与维护规则。
 - [Architecture](docs/zh_cn/architecture.md) 记录正式架构。
-- [Design](docs/zh_cn/design.md) 记录当前实施设计。
+- [Design](docs/zh_cn/design.md) 记录正在讨论、待确认或已批准且尚待实施的详细设计。
 - [ADR](docs/zh_cn/adr.md) 记录关键决策及理由。
 - [Upstream](docs/zh_cn/upstream.md) 记录来源、依赖和构建基线。
 - [TODO](docs/zh_cn/todo.md) 记录用户确认的未来功能。
 
 本地 `docs/zh_cn/quick-look.md` 提供最近项目状态，`docs/clear.md` 提供工程清理 SOP。
 英文技术文档位于 `docs/en_us/`。根目录 README 提供项目介绍及开发入口。
-按需查阅 ELYTerminal 上游参考 `PRD.md`、`TASKS.md` 和 `tasks/acceptance.md`。
 
 ## 3. 技术栈
 
@@ -43,14 +42,14 @@ Windows 优先开发，同时保持 macOS/Linux 的平台边界。
 
 正式架构以 Architecture 为准，实际状态以源码为准。
 
-目标运行结构
+正式运行结构
 
 - 独立用户级 Daemon 管理工作 Terminal、PTY、进程资源及共享状态。
 - 原生 GPUI Client 管理 GUI、交互、绘制及桌面资源。
 - 单活动 GUI Client、单主窗口，可打开辅助窗口。
 - 支持多个 CLI RPC 调用、Control CLI、JSON RPC、Events 及无 GUI 创建 Terminal。
 - Client 默认 Detach，Daemon 保留工作 Terminal。
-- Hybrid 启动，默认按需，可配置登录自启，并采用已确定的空闲退出策略。
+- Daemon 按需启动，无工作负载时空闲退出。
 - 保留 Windows 系统默认 Terminal 能力。
 
 Domain
@@ -67,8 +66,8 @@ Domain
 
 - `src/main.rs`、`src/lib.rs` 是应用入口与模块组织。
 - `src/app.rs`、`src/app/` 管理应用及窗口生命周期。
-- `src/workspace.rs`、`src/workspace/` 管理主界面、布局及会话操作。
-- `src/sessions.rs`、`src/sessions/` 定义会话、分组、保存及 Pane。
+- `src/remote_gui/workspace.rs` 管理正式 Client Workspace，`src/workspace.rs` 提供进程内对照入口。
+- `crates/daemon/src/workspace.rs` 及其子模块管理共享布局、分组与持久化。
 - `crates/runtime/src/term/pty.rs` 及其子模块管理 PTY、Term、EventLoop 和退出。
 - `crates/runtime/src/term/` 提供 Unix PTY、Shell Integration、协议、状态和逻辑图形。
 - `src/term/view.rs`、`src/term/view/` 提供 TerminalView 与事件消费。
@@ -87,7 +86,7 @@ Domain
 
 `assets/` 存放资源，`vendor/` 存放固定第三方代码及资源。
 `scripts/` 提供构建、测试与打包入口，`tests/`、`examples/` 提供独立验证。
-`packaging/` 提供各平台打包配置，`website/` 为继承的上游网站工程。
+`packaging/` 提供各平台打包配置。
 
 ## 6. 代码规范
 
@@ -115,9 +114,8 @@ cargo fmt --all -- --check
 ```
 
 使用 `-Action Check|Build|Test|Clippy` 按需运行单项，必要时用 `-RustBin` 指定工具链。
-用 `cargo test --locked -p loomterm-runtime` 独立验证 Runtime。
-原生 Smoke 入口是 `scripts/loomterm-smoke.py`，参数见 [Upstream](docs/zh_cn/upstream.md#验证)。
-Linux 和 macOS 参考现有平台脚本及 Upstream。发布前核对继承的外部目标配置。
+用 `cargo test --locked -p loomterm-runtime` 独立验证 Runtime。默认入口和进程内对照的 Smoke 命令见[开发指南](docs/zh_cn/develop.md#原生验收)。
+Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继承的外部目标配置。
 
 - 优先复用测试和 Smoke，按改动范围增加针对性回归。
 - 按风险选取可重复的测试，完成本地审查和验收后集中推送候选，减少重复 CI。
@@ -137,6 +135,7 @@ Linux 和 macOS 参考现有平台脚本及 Upstream。发布前核对继承的�
 - 使用 GitHub Flow。集中提交并推送 Feature 分支，使用 PR、CI 和 Squash and Merge 交付至 `main`。
 - PR 合并前说明实现、用户可感知变化、当前候选的本地和远端验收、限制以及重要文档变更，等待用户许可。
 - GUI、输入、绘制、滚动等可感知变更须在用户真实 Windows 桌面打开最终候选 Build，使用隔离数据并保留审查窗口。纯 Runtime、Daemon、IPC、CI 或文档变更走功能和验收告知。
+- 新 Squash 提交优先使用 Conventional Commits。Tag、发行说明和记录归属遵循[项目记录](docs/README.md#项目记录)。
 - 合并前核对 PR Head、base 和 CI。合并后同步本地 `main`，清理已合并分支。
 - 远端操作优先使用 GitHub connector。保留本地提交 SHA 时沿用已授权的真实 Windows Git 工作流。
 - 保留用户已有改动。凭据、私有数据、构建产物和临时报告留在本地。
@@ -147,7 +146,7 @@ Linux 和 macOS 参考现有平台脚本及 Upstream。发布前核对继承的�
 交付时按[重要文档变更](docs/README.md#重要文档变更)规则，在会话回复和 Quick Look 显著告知。
 优先维护现有章节，中文优先，英文同步技术语义。普通实现变更由 Git Commit 记录。
 
-- Architecture 描述正式设计，Design 描述当前实施和待定问题。
+- Architecture 描述正式设计，Design 记录当前详细设计。
 - ADR 记录重要决策的理由和影响，Upstream 记录来源及兼容性。
 - TODO 只记录用户确认的未来功能，新增或补充内容须经同意。
 - Quick Look 记录当前项目状态，每次覆盖并保留在本地。
