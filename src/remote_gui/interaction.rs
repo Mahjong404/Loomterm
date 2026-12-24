@@ -142,6 +142,7 @@ impl RemoteTerminal {
         self.focused = focused;
         if !focused {
             self.pointer.down = None;
+            self.desktop.discard_write();
         }
         cx.notify();
     }

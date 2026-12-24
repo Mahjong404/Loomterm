@@ -290,6 +290,29 @@ mod tests {
     }
 
     #[test]
+    fn imports_long_tab_and_group_names_without_modifying_them() {
+        let cwd = std::env::temp_dir();
+        let ascii = "a".repeat(129);
+        let unicode = "界".repeat(43);
+        let group = "Mixed 组🙂".repeat(19);
+        let mut document = sample(&cwd);
+        document["sessions"][0]["name"] = json!(ascii);
+        document["sessions"][1]["name"] = json!(unicode);
+        document["groups"][0]["name"] = json!(group);
+        let state = import(document).unwrap();
+        assert_eq!(state.tabs[0].name, ascii);
+        assert_eq!(state.tabs[1].name, unicode);
+        assert_eq!(state.groups[0].name, group);
+
+        let reopened: LayoutState = serde_json::from_slice(&serde_json::to_vec(&state).unwrap())
+            .expect("persisted layout decodes");
+        reopened.validate().expect("imported layout reopens");
+        assert_eq!(reopened.tabs[0].name, ascii);
+        assert_eq!(reopened.tabs[1].name, unicode);
+        assert_eq!(reopened.groups[0].name, group);
+    }
+
+    #[test]
     fn malformed_layout_is_rejected() {
         let mut document = sample(&std::env::temp_dir());
         document["groups"][1]["id"] = json!(100);

@@ -250,7 +250,7 @@ def smoke(bins, host, root):
         if measure:
             log = root / "embedded.log"
             with log.open("wb") as output:
-                embedded = sp.Popen([bins / "loomterm.exe", "-d", root, "-e", shell, "/d", "/q", "/k",
+                embedded = sp.Popen([bins / "loomterm.exe", "--embedded", "-d", root, "-e", shell, "/d", "/q", "/k",
                                      f"title {title}"], stdout=output, stderr=sp.STDOUT, **options)
             windows.append(embedded)
             hwnd = wait(lambda: owned_window(embedded.pid, title))
