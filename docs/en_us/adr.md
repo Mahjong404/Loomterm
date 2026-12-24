@@ -16,13 +16,13 @@ The 0.2.8 port aligns Ely and Kit on GPUI 0.3.14. The Commands palette reuses ke
 
 ### Prefer MSVC on Windows
 
-Use Rust 1.95.0 MSVC and Visual Studio Build Tools for native Windows development. Locked dependencies, native build, and launch validate this path. Retain GNU/MinGW as a fallback. [Build and validation](upstream.md#validation)
+Use MSVC and Visual Studio Build Tools to align Windows compilation, execution, and system integration validation. Retain GNU and MinGW as a fallback. [Build and validation](develop.md#build-and-check)
 
 ## Runtime and product model
 
 ### Give the per-user Daemon ownership of work terminals
 
-GUI and automation caller exit are connection lifecycle events. The Daemon owns the sole PTY, parser, and process, so Detach preserves real Shell state. Windows preflight exercised normal exit, forced exit, and reconnect. On-demand startup and idle shutdown limit resident cost and allow portable use without login configuration. Recovery of the work environment and tasks provides reliability after external termination. [Lifecycle](architecture.md#7-daemon-lifecycle)
+GUI and automation caller exit are connection lifecycle events. The Daemon owns the sole PTY, parser, and process, so Detach preserves real Shell state. On-demand startup and idle shutdown limit resident cost and let normal startup run without login configuration. Recovery of the work environment and tasks provides reliability after external termination. [Lifecycle](architecture.md#7-daemon-lifecycle)
 
 ### Use the PTY input channel for core protocol replies
 
@@ -67,6 +67,12 @@ Windows startup disables handle inheritance in `CreateProcessW`. This lets CLI c
 ### Reuse tabs and splits with separate Pane and Terminal identities
 
 Preserve optional grouping and split layout while separating work identity from layout leaves and GPUI entities. Move, group, and rename operations retain the Terminal. The product uses one active GUI and a shared control and events boundary for multiple CLI callers. [Domain model](architecture.md#4-domain-model)
+
+The Daemon is the sole writer of the layout. Revision checks reject edits based on stale views, and atomic replacement keeps a complete snapshot available. The recoverable layout stores launch details. Opening a Pane explicitly starts a process, so restarting does not rerun work from the previous instance.
+
+### Let the Daemon adopt Windows Handoff sessions
+
+System COM activation can arrive before the GUI exists. The activation entry point starts or connects to the Daemon, which adopts the ConPTY and adds the layout object before returning the communication pipes. Session ownership is independent of the GUI lease. Adopted Windows processes and handles stay out of the persisted layout. Users can restore the default-terminal selection registered by the current Loomterm installation. [Persistence and system integration](architecture.md#10-persistence-and-system-integration)
 
 ### Deliver control events through a bounded journal
 

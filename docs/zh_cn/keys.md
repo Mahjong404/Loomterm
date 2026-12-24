@@ -1,4 +1,4 @@
-# 快捷键
+# Loomterm 快捷键
 
 [English](../en_us/keys.md) / 中文
 
@@ -6,21 +6,23 @@
 
 | | macOS | Windows 和 Linux |
 |---|---|---|
-| 新建会话 | Cmd-T | Ctrl-Shift-T |
-| 关闭窗格，最后一个窗格关闭会话 | Cmd-W | Ctrl-Shift-W |
+| 新建标签页 | Cmd-T | Ctrl-Shift-T |
+| 关闭窗格，最后一个窗格关闭时一并关闭标签页 | Cmd-W | Ctrl-Shift-W |
 | 向右拆分、向下拆分 | Cmd-D、Cmd-Shift-D | Ctrl-Shift-E、Ctrl-Shift-O |
 | 下一个、上一个窗格 | Cmd-]、Cmd-[ | Ctrl-Shift-N、Ctrl-Shift-P |
 | 窗格左移、右移、上移、下移 | Cmd-Option-方向键 | Ctrl-Shift-Alt-方向键 |
-| 会话 1 到 8、最后一个 | Cmd-1 到 Cmd-8、Cmd-9 | Alt-1 到 Alt-8、Alt-9 |
-| 下一个、上一个会话 | Ctrl-Tab、Ctrl-Shift-Tab | Ctrl-Tab、Ctrl-Shift-Tab |
-| 会话栏 | Cmd-B | Ctrl-Shift-B |
+| 标签页 1 到 8、最后一个 | Cmd-1 到 Cmd-8、Cmd-9 | Alt-1 到 Alt-8、Alt-9 |
+| 下一个、上一个标签页 | Ctrl-Tab、Ctrl-Shift-Tab | Ctrl-Tab、Ctrl-Shift-Tab |
+| 标签页侧栏 | Cmd-B | Ctrl-Shift-B |
 | 右侧栏 | Cmd-Alt-B | Ctrl-Shift-Alt-B |
 | 拷贝、粘贴 | Cmd-C、Cmd-V | Ctrl-Shift-C、Ctrl-Shift-V；在 Windows 上 Ctrl-V 也粘贴，Ctrl-Insert 拷贝、Shift-Insert 粘贴 |
 | 拷贝选中文字，没有选中时粘贴 | 右键，需打开设置 › 终端 › 右键粘贴 | 右键，需打开同一开关；Windows 上默认打开 |
 | 全选 | Cmd-A | Ctrl-Shift-A |
 | 查找 | Cmd-F | Ctrl-Shift-F |
+| 重置输入模式 | Cmd-R | Ctrl-Shift-R |
+| 上一个或下一个提示符 | Cmd-Up 或 Cmd-Down | Ctrl-Shift-Up 或 Ctrl-Shift-Down |
 | 清空历史和提示符以上的屏幕 | Cmd-K | Ctrl-Shift-K；在 Windows 上只清空历史 |
-| 放大、缩小、重置大小 | Cmd-=、Cmd-minus、Cmd-0；Ctrl 加滚轮 | Ctrl-=、Ctrl-minus、Ctrl-0；Ctrl 加滚轮 |
+| 放大、缩小、重置大小（Embedded 对照入口） | Cmd-=、Cmd-minus、Cmd-0；Ctrl 加滚轮 | Ctrl-=、Ctrl-minus、Ctrl-0；Ctrl 加滚轮 |
 | 打开链接（指针在上面时显示下划线） | Cmd-点按 | Ctrl-点按 |
 | 全屏 | Ctrl-Cmd-F | F11 |
 | 设置 | Cmd-, | Ctrl-, |
