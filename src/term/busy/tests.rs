@@ -26,6 +26,8 @@ fn a_reused_parent_id_does_not_hide_the_shells_child() {
 }
 
 fn launched(program: &str, args: &[&str]) -> Pty {
+    #[cfg(windows)]
+    loomterm_runtime::term::pty::beside_test().expect("stage ConPTY beside the test executable");
     let launch = Launch {
         program: Some((
             program.into(),
