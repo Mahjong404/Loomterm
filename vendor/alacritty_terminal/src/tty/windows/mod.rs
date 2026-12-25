@@ -15,6 +15,9 @@ mod child;
 mod conpty;
 mod startup;
 
+#[cfg(feature = "writer-probe")]
+pub mod writer_probe;
+
 use blocking::{UnblockedReader, UnblockedWriter};
 use conpty::Conpty as Backend;
 use miow::pipe::{AnonRead, AnonWrite};

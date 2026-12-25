@@ -594,5 +594,8 @@ mod tests;
 #[cfg(test)]
 mod history_tests;
 
+#[cfg(test)]
+mod writer_probe;
+
 #[cfg(all(test, windows))]
 mod through_conpty;

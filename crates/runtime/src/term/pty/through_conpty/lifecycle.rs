@@ -38,7 +38,7 @@ fn windows_runtime_lifecycle() {
     isolated(TEST_NAME, run_lifecycle);
 }
 
-pub(super) fn isolated(test: &str, run: fn()) {
+pub(in crate::term::pty) fn isolated(test: &str, run: fn()) {
     if std::env::var(CHILD_PROBE).as_deref() == Ok(test) {
         io::stdin().read_exact(&mut [0]).unwrap();
         run();

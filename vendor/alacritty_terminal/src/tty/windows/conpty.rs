@@ -112,6 +112,8 @@ impl ConptyApi {
 /// RAII Pseudoconsole.
 pub struct Conpty {
     pub handle: HPCON,
+    #[cfg(feature = "writer-probe")]
+    resizing: std::sync::Arc<std::sync::Mutex<bool>>,
     api: ConptyApi,
 }
 
@@ -120,6 +122,10 @@ impl Conpty {
         // Drain through backend closure. A close before startup negotiation can miss the
         // attaching client while OpenConsole waits for a DA1 response for three seconds.
         output.drain_on_close();
+        #[cfg(feature = "writer-probe")]
+        {
+            *self.resizing.lock().unwrap() = false;
+        }
         if let Some(startup) = startup {
             startup.wait();
         }
@@ -174,7 +180,12 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
     if result != S_OK {
         return Err(Error::other(format!("CreatePseudoConsole failed: {result:#x}")));
     }
-    let conpty = Conpty { handle: pty_handle, api };
+    let conpty = Conpty {
+        handle: pty_handle,
+        api,
+        #[cfg(feature = "writer-probe")]
+        resizing: std::sync::Arc::new(std::sync::Mutex::new(true)),
+    };
 
     let mut success;
 
@@ -310,7 +321,15 @@ fn start_pipes(
         (None, None, None)
     };
     let mut output = UnblockedReader::new(output, PIPE_CAPACITY, request)?;
-    match UnblockedWriter::new(input, PIPE_CAPACITY, reply) {
+    #[cfg(feature = "writer-probe")]
+    let probe = super::writer_probe::take(conpty.handle, conpty.api.resize, conpty.resizing.clone());
+    match UnblockedWriter::new(
+        input,
+        PIPE_CAPACITY,
+        reply,
+        #[cfg(feature = "writer-probe")]
+        probe,
+    ) {
         Ok(input) => Ok((conpty, output, input, startup)),
         Err(error) => {
             conpty.close(&mut output, startup);
@@ -413,7 +432,12 @@ pub fn handoff(server: HANDLE, reference: HANDLE, signal: HANDLE) -> Result<(Pty
         ))));
     }
     // The pseudoconsole owns the three from here.
-    let conpty = Conpty { handle: pty_handle, api };
+    let conpty = Conpty {
+        handle: pty_handle,
+        api,
+        #[cfg(feature = "writer-probe")]
+        resizing: std::sync::Arc::new(std::sync::Mutex::new(true)),
+    };
     let mut watched: HANDLE = ptr::null_mut();
     let copied = unsafe {
         let process = GetCurrentProcess();

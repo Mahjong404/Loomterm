@@ -404,6 +404,11 @@ impl Pty {
         bytes: impl Into<Cow<'static, [u8]>>,
         limit: Option<usize>,
     ) -> std::io::Result<Option<MetadataChange>> {
+        // Exercise the real input entry points without consuming legacy records.
+        #[cfg(test)]
+        if let Some(probe) = self.worker.probe.get() {
+            return probe.input(bytes.into().into_owned(), limit).map(|()| None);
+        }
         let mut metadata = self.metadata.lock().expect("pty: metadata");
         let bytes = bytes.into();
         // The scanner can hold Term. Metadata precedes Worker when both are held.
