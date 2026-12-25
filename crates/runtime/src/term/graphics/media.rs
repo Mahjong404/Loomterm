@@ -67,8 +67,18 @@ fn read(file: &mut File, real: &Path, offset: u32, size: u32) -> Result<Vec<u8>,
     read_to(file, size).map_err(|error| format!("{real:?}: {error}"))
 }
 
+// Only the R0 probe's worker opts into a pause at the actual file read.
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static BEFORE_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Exactly `size` bytes, or to the end when 0.
 fn read_to(file: &mut File, size: u32) -> Result<Vec<u8>, String> {
+    #[cfg(test)]
+    if let Some(hook) = BEFORE_READ.take() {
+        hook();
+    }
     let size = size as usize;
     if size > MAX {
         return Err(format!("{size} bytes pass {MAX}"));

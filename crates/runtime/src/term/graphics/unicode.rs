@@ -96,7 +96,11 @@ fn id(color: Option<Color>) -> u32 {
 
 /// The placeholder runs the screen shows, as Ghostty reads them.
 pub fn runs<T>(term: &Term<T>) -> Vec<Run> {
-    let offset = term.grid().display_offset() as i32;
+    runs_at(term, term.grid().display_offset())
+}
+
+pub(super) fn runs_at<T>(term: &Term<T>, offset: usize) -> Vec<Run> {
+    let offset = offset.min(term.history_size()) as i32;
     let mut runs = Vec::new();
     for row in 0..term.screen_lines() {
         let line = &term.grid()[Line(row as i32 - offset)];
