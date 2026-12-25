@@ -385,6 +385,8 @@ struct Fixture {
 
 impl Fixture {
     fn start(&mut self) {
+        #[cfg(windows)]
+        loomterm_runtime::term::pty::beside_test().expect("stage ConPTY before spawning the daemon");
         self.children.push(
             Command::new(env::current_exe().unwrap())
                 .args([

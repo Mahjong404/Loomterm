@@ -7,6 +7,9 @@ license = "MIT"
 description = "Loomterm's terminal engine and PTY runtime"
 publish = false
 
+[features]
+test-conpty = []
+
 [dependencies]
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 anyhow = "1"

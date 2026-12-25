@@ -420,8 +420,8 @@ fn start(launch: &Launch, env: HashMap<String, String>, size: WindowSize) -> std
 }
 
 /// A test runs from a folder of its own; ConPTY goes beside it once.
-#[cfg(all(windows, test))]
-pub(super) fn beside_test() -> std::io::Result<()> {
+#[cfg(all(windows, any(test, feature = "test-conpty")))]
+pub fn beside_test() -> std::io::Result<()> {
     static COPIED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     COPIED
         .get_or_init(|| {

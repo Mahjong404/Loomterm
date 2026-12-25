@@ -29,7 +29,7 @@ fn conpty() {
     } else if named(2) == build {
         None
     } else if named(3) == build {
-        // A shared one: PROFILE/build/PACKAGE/HASH/out.
+        // Cargo 1.100: PROFILE/build/PACKAGE/HASH/out. Tests stage their own files.
         Some(up(4))
     } else {
         panic!(
@@ -54,9 +54,11 @@ fn conpty() {
                 place.push(&target);
             }
             place.push(profile.file_name().expect("a profile name"));
-            // This cargo always uses ./target.
+            // Shared build caches may be separate from the executable target directory.
             let manifest = env::var("CARGO_MANIFEST_DIR").expect("build: no manifest folder");
-            let profile = PathBuf::from(manifest).join("../../target").join(place);
+            let root = PathBuf::from(manifest).join("../..");
+            let target_dir = env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into());
+            let profile = root.join(target_dir).join(place);
             vec![profile.clone(), profile.join("examples")]
         }
     };
