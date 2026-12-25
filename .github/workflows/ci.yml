@@ -1,7 +1,7 @@
 name: CI
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'stage/**']
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   push:
     branches: [main]
@@ -103,6 +103,7 @@ jobs:
           "LOOMTERM_TEST_POWERSHELL=$exe" >> $env:GITHUB_ENV
       - name: Check formatting
         run: cargo fmt --all -- --check
+      # INV-01: extend the check in the PR introducing each headless crate.
       - name: Check the headless Runtime dependency closure
         shell: bash
         run: |

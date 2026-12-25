@@ -2,7 +2,7 @@ name: Linux packages
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'stage/**']
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
     paths:
       - '.github/workflows/linux-packages.yml'
@@ -25,6 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Additional packaging validation, independent of the four-platform CI gate.
   packages:
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
