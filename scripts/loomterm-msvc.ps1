@@ -6,21 +6,29 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 
+$manifest = Join-Path $repoRoot 'rust-toolchain.toml'
+$channel = Select-String -LiteralPath $manifest -Pattern '^\s*channel\s*=\s*"(\d+\.\d+\.\d+)"\s*(?:#.*)?$'
+if (@($channel).Count -ne 1) {
+    throw "Expected one pinned Rust channel in $manifest"
+}
+$release = $channel.Matches[0].Groups[1].Value
+$toolchain = "$release-x86_64-pc-windows-msvc"
+
 if (!$RustBin) {
     $rustup = Get-Command rustup.exe -ErrorAction SilentlyContinue
     if ($rustup) {
-        $cargoPath = & $rustup.Source which cargo --toolchain 1.98.1-x86_64-pc-windows-msvc
+        $cargoPath = & $rustup.Source which cargo --toolchain $toolchain
         if ($LASTEXITCODE -eq 0 -and $cargoPath) { $RustBin = Split-Path -Parent $cargoPath }
     }
     if (!$RustBin) {
-        $RustBin = Join-Path $env:USERPROFILE '.rustup\toolchains\1.98.1-x86_64-pc-windows-msvc\bin'
+        $RustBin = Join-Path $env:USERPROFILE ".rustup\toolchains\$toolchain\bin"
     }
 }
 $rustRoot = (Resolve-Path -LiteralPath $RustBin).Path
 $cargo = Join-Path $rustRoot 'cargo.exe'
 $rustc = Join-Path $rustRoot 'rustc.exe'
 if (!(Test-Path -LiteralPath $cargo) -or !(Test-Path -LiteralPath $rustc)) {
-    throw "Rust 1.98.1 MSVC binaries were not found in $rustRoot"
+    throw "Rust $release MSVC binaries were not found in $rustRoot"
 }
 $rustVersion = (& $rustc --version --verbose | Out-String)
 if ($rustVersion -notmatch 'host: x86_64-pc-windows-msvc') {
@@ -59,7 +67,7 @@ if ((Get-Command link.exe).Source -notlike "$env:VCToolsInstallDir*\link.exe") {
 if (!$env:INCLUDE -or !$env:LIB -or !$env:WindowsSdkDir) {
     throw 'The MSVC environment is missing INCLUDE, LIB, or WindowsSdkDir.'
 }
-if ((& $rustc --version) -notlike 'rustc 1.98.1 *') { throw 'The project requires Rust 1.98.1.' }
+if ($rustVersion -notlike "rustc $release *") { throw "The project requires Rust $release." }
 
 function Invoke-LoomtermCargo([string[]]$Arguments) {
     & $cargo @Arguments

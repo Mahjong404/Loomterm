@@ -207,6 +207,7 @@ impl<W: Write + Send + 'static> UnblockedWriter<W> {
         mut sink: W,
         pipe_capacity: usize,
         startup: Option<Reply>,
+        #[cfg(feature = "writer-probe")] probe: Option<super::writer_probe::Bound>,
     ) -> io::Result<Self> {
         // Create a new pipe.
         let (mut reader, writer) = pipe(pipe_capacity);
@@ -219,6 +220,11 @@ impl<W: Write + Send + 'static> UnblockedWriter<W> {
         let worker = thread::Builder::new().name("alacritty-tty-writer-thread".into()).spawn(move || {
             if let Some(startup) = startup {
                 startup.write(&mut sink);
+            }
+            #[cfg(feature = "writer-probe")]
+            if let Some(probe) = probe {
+                probe.run(&mut sink);
+                return;
             }
             let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
             let mut context = Context::from_waker(&waker);

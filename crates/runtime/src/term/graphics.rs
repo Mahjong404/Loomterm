@@ -8,6 +8,8 @@ mod load;
 mod media;
 mod place;
 mod put;
+#[cfg(test)]
+mod r0_views;
 mod relate;
 mod reply;
 mod store;

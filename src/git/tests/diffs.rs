@@ -21,6 +21,7 @@ fn lined(
         new,
         text: text.to_string().into(),
         words,
+        no_newline: false,
     }
 }
 
@@ -68,7 +69,10 @@ fn diffs_read_as_ely_stretches() {
             line(Same, (Some(1), Some(1)), "one"),
             line(Same, (Some(2), Some(2)), "the new line"),
             line(Same, (Some(3), Some(3)), "three"),
-            line(Added, (None, Some(4)), "four"),
+            DiffLine {
+                no_newline: true,
+                ..line(Added, (None, Some(4)), "four")
+            },
         ],
     );
     assert_eq!(unstaged, Some(vec![expected]));
@@ -206,7 +210,10 @@ fn hunks_number_lines_skip_markers_and_stop_at_the_next_file() {
         vec![
             line(Removed, (Some(3), None), "x"),
             line(Added, (None, Some(3)), "y"),
-            line(Added, (None, Some(4)), "z"),
+            DiffLine {
+                no_newline: true,
+                ..line(Added, (None, Some(4)), "z")
+            },
         ],
     );
     let second = hunk("@@ -0,0 +1 @@", vec![line(Added, (None, Some(1)), "b")]);

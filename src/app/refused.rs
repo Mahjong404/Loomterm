@@ -18,7 +18,7 @@ impl Render for Refused {
 }
 
 /// Logs `error`, shows it, and quits once the dialog is answered.
-pub fn refused(error: &anyhow::Error, cx: &mut App) -> anyhow::Result<()> {
+pub fn refused(error: &anyhow::Error, cx: &mut App) -> gpui::Task<anyhow::Result<()>> {
     log::error!("{error:#}");
     // The settings may be what failed, so their language may be unknown.
     if !cx.has_global::<I18n>() {
@@ -32,7 +32,7 @@ pub fn refused(error: &anyhow::Error, cx: &mut App) -> anyhow::Result<()> {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         ..WindowOptions::default()
     };
-    cx.open_window(options, |window, cx| {
+    let opening = cx.open_window(options, move |window, cx| {
         let answer = window.prompt(
             PromptLevel::Critical,
             &title,
@@ -52,6 +52,6 @@ pub fn refused(error: &anyhow::Error, cx: &mut App) -> anyhow::Result<()> {
             true
         });
         cx.new(|_| Refused)
-    })?;
-    Ok(())
+    });
+    cx.spawn(async move |_| opening.await.map(|_| ()))
 }

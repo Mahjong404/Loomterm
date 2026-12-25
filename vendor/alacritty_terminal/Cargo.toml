@@ -8,9 +8,11 @@ description = "Library for writing terminal emulators"
 homepage = "https://alacritty.org"
 repository = "https://github.com/alacritty/alacritty"
 edition = "2024"
-rust-version = "1.85.0"
+rust-version = "1.95"
 
 [features]
+# Private to the Loomterm runtime test harness.
+writer-probe = []
 default = ["serde"]
 serde = ["dep:serde", "bitflags/serde", "vte/serde"]
 

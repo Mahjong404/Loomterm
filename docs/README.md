@@ -12,6 +12,7 @@
 | [上游](zh_cn/upstream.md) | 来源、固定版本、平台 Fork、本地修改、兼容性和许可证。依赖与工具链变化时更新。 |
 | [未来功能](zh_cn/todo.md) | 按功能组织的用户已确认设想及明确延期的产品缺陷，维护规则见该文档。 |
 | [安装](zh_cn/install.md) / [功能](zh_cn/features.md) / [快捷键](zh_cn/keys.md) / [开发](zh_cn/develop.md) | Loomterm 当前安装与卸载、用户功能、默认快捷键、开发构建和验收。 |
+| maybe-todo.md | 不确定的远期设想，仅中文维护，Git 忽略。其他维护规则同 [TODO](zh_cn/todo.md)。 |
 | handoff.md | 规划侧每轮覆盖任务基线、边界与验收条件。执行侧只读，Git 忽略。 |
 | quick-look.md | 执行侧每轮覆盖详细报告、验证记录与下一步。仅留本地，Git 忽略。 |
 | `clear.md` | 本地工程空间维护 SOP 入口，由专门的清理会话维护。Git 忽略此文件。 |
@@ -33,7 +34,7 @@
 
 在 `docs/quick-look.md` 与聊天中保留“重要文档变更”。报告逐项记录 `architecture.md`、`adr.md`、`design.md`、`todo.md` 的实质变化、性质、影响和链接，双语可合报。聊天仅列核心状态、异常与待裁决项、重要文档变更简报和报告链接。四类均未变时简要说明。重大设计与 TODO 仍遵守原有授权要求。
 
-执行侧将基线、详细实验和性能口径、提交、PR 与 CI 链接、重跑依据与结果、审查入口、限制和下一步覆盖写入本地报告。按 [AGENTS.md](../AGENTS.md) 自主完成授权内可逆无损的工程工作。仅在不可回滚或高风险外部与系统动作、设计初审或二次编排发现实质问题、指定交付门禁时停下确认。可感知交互用真实 Windows 桌面的隔离构建审查。验证深度不授予合并权限，构建相关 Ready PR 仍跑四平台 CI，文档 PR 走轻量检查。
+执行侧将基线、详细实验和性能口径、提交、PR 与 CI 链接、重跑依据与结果、审查入口、限制和下一步覆盖写入本地报告。按 [AGENTS.md](../AGENTS.md) 自主完成授权内可逆无损的工程工作。仅在不可回滚或高风险外部与系统动作、设计初审或二次编排发现实质问题、指定交付门禁时停下确认。授权批次内自主验证和集成可感知变更，保留 Windows 隔离构建与证据，批次或阶段完成后集中审查，中途不等待人工目检。阶段入干与发行候选仍须明确许可。验证深度不授予合并权限，构建相关 Ready PR 仍跑四平台 CI，文档 PR 走轻量检查。
 
 ### 界面问题截图
 
@@ -51,6 +52,7 @@
 | [Upstream](en_us/upstream.md) | Provenance, version pins, platform forks, local patches, compatibility, and licenses. Update when dependencies or toolchains change. |
 | [Future features](en_us/todo.md) | User-confirmed ideas and explicitly deferred product defects, grouped by function and maintained under the rules in that document. |
 | [Install](en_us/install.md) / [Features](en_us/features.md) / [Keys](en_us/keys.md) / [Development](en_us/develop.md) | Current Loomterm installation and removal, product features, default shortcuts, and development build and acceptance guides. |
+| maybe-todo.md | Tentative long-term ideas, in Chinese only and ignored by Git. Other [TODO](en_us/todo.md) maintenance rules apply. |
 | handoff.md | Planning replaces the local brief each round with the baseline, scope and acceptance criteria. Executors only read it. Git ignores it. |
 | quick-look.md | Executors replace this local report each round with detailed results, evidence and next steps. Git ignores it. |
 | `clear.md` | Local workspace cleanup instructions maintained in dedicated cleanup sessions. Git ignores this file. |
@@ -72,7 +74,7 @@ State the design, evidence, implementation, and consequences directly. Distingui
 
 Keep an “Important document changes” section in both `docs/quick-look.md` and chat. Record the nature, impact and links for substantive changes to `architecture.md`, `adr.md`, `design.md` and `todo.md` in the report. Cover translations together. Limit chat to status, exceptions or decisions, a short document summary and the report link. Say when all four are unchanged. Existing approval rules for major designs and TODO entries still apply.
 
-Executors replace the local report with baselines, experiments, performance conditions, commits, PR and CI links, retry reasons and outcomes, review access, limits and next steps. Follow [AGENTS.md](../AGENTS.md) autonomously for authorized, reversible work that preserves data. Pause for irreversible or high-risk external or system actions, substantive issues discovered during initial design review or replanning, and explicit delivery gates. Review user-facing interactions on the actual Windows desktop with isolated data. Validation levels grant no merge permission. Build-related ready PRs still run four-platform CI. Documentation PRs use lightweight checks.
+Executors replace the local report with baselines, experiments, performance conditions, commits, PR and CI links, retry reasons and outcomes, review access, limits and next steps. Follow [AGENTS.md](../AGENTS.md) autonomously for authorized, reversible work that preserves data. Pause for irreversible or high-risk external or system actions, substantive issues discovered during initial design review or replanning, and explicit delivery gates. Validate and integrate user-facing changes autonomously within an authorized batch. Retain the isolated Windows build and evidence for review at batch or stage completion. Do not wait for mid-batch visual approval. Stage merges to `main` and release candidates require explicit permission. Validation levels grant no merge permission. Build-related ready PRs still run four-platform CI. Documentation PRs use lightweight checks.
 
 ### Screenshots for interface issues
 

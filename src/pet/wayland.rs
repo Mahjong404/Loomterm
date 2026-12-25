@@ -98,7 +98,7 @@ fn reanchor(main: WindowHandle<Workspace>, shown: &Shown, cx: &mut App) -> anyho
         let spot = spot(window, at);
         (spot, reach(spot.0, window.scale_factor()).0)
     })?;
-    let Some(pet) = *shown.borrow() else {
+    let Some(pet) = shown.borrow().handle else {
         return Ok(());
     };
     if pet
@@ -112,7 +112,8 @@ fn reanchor(main: WindowHandle<Workspace>, shown: &Shown, cx: &mut App) -> anyho
         "to stand where the window's size, state or scale, or a drag, puts her",
         cx,
     );
-    *shown.borrow_mut() = open_pet(main, cx);
+    shown.borrow_mut().handle = None;
+    open_pet(main, shown, cx);
     Ok(())
 }
 
