@@ -2,7 +2,7 @@
 name = "loomterm"
 version.workspace = true
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 license = "MIT"
 description = "Loomterm terminal workspace based on ELYTerminal."
 repository = "https://github.com/Mahjong404/Loomterm"

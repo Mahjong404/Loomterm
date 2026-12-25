@@ -16,7 +16,7 @@ Use GPUI and GPUI Platform 0.3.14 with ELY's Windows, macOS, and Linux forks. El
 
 Adopt the features and dependency pins from ELYTerminal 0.2.8. Use the pinned Alacritty Terminal 0.26.0 and VTE 0.15.0 forks, ELY's Unix PTY, Microsoft ConPTY 1.24.261001001, and existing shell integration. Adapt ELY's Frame, Paint, Glyph, fonts, and graphics renderer to the Client data source. Loomterm owns its process lifecycle, local IPC, and data contracts. [Pins, platform patches, and licensing](upstream.md)
 
-The product name and the per-platform config, data, and cache directories use `Loomterm`. The directories carry Loomterm's data format. Windows development uses Rust 1.98.1 `x86_64-pc-windows-msvc`, with GNU/MinGW retained as a fallback. [Build validation](develop.md#build-and-check)
+The product name and the per-platform config, data, and cache directories use `Loomterm`. The directories carry Loomterm's data format. Windows development uses Rust 1.100.1 `x86_64-pc-windows-msvc`, with GNU/MinGW retained as a fallback. [Build validation](develop.md#build-and-check)
 
 ## 3. System structure
 

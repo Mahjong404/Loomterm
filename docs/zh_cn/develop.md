@@ -2,7 +2,7 @@
 
 简体中文 · [English](../en_us/develop.md)
 
-使用 [rust-toolchain.toml](../../rust-toolchain.toml) 固定的 Rust 和 `Cargo.lock`。修改前阅读 [工程规则](../../AGENTS.md) 和 [Architecture](architecture.md)。
+使用 [rust-toolchain.toml](../../rust-toolchain.toml) 固定的 Rust 1.100.1 和 `Cargo.lock`。修改前阅读 [工程规则](../../AGENTS.md) 和 [Architecture](architecture.md)。
 
 ## 构建与检查
 

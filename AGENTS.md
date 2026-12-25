@@ -25,7 +25,7 @@ Loomterm 是面向开发者、终端重度用户及 AI Coding Agent 工作流的
 
 ## 3. 技术栈
 
-- Rust 1.98.1，Edition 2024。
+- Rust 1.100.1，Edition 2024。
 - ELYTerminal 0.2.8 为功能和依赖基线。
 - GPUI 0.3.14 为统一 GUI Framework，保留 ELY 平台 Fork。
 - Ely-GPUI-Components 为主要组件库。

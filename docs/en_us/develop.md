@@ -2,7 +2,7 @@
 
 [简体中文](../zh_cn/develop.md) · English
 
-Use the Rust version pinned in [rust-toolchain.toml](../../rust-toolchain.toml) and dependencies in `Cargo.lock`. Read the [engineering rules](../../AGENTS.md) and [Architecture](architecture.md) before editing.
+Use Rust 1.100.1 pinned in [rust-toolchain.toml](../../rust-toolchain.toml) and dependencies in `Cargo.lock`. Read the [engineering rules](../../AGENTS.md) and [Architecture](architecture.md) before editing.
 
 ## Build and check
 

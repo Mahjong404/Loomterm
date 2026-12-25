@@ -25,7 +25,7 @@ ELY's `font-kit`, `wayland`, `x11`, and upstream platform forks remain in use. T
 
 The vendored Alacritty source retains the pinned ELY fork. Loomterm maintains Worker exit outcomes, Windows PTY handle ownership, pipe draining and cleanup, scrollback maintenance, and live updates of defaults that preserve protocol state. See the [local Alacritty source](../../vendor/alacritty_terminal) for implementation and licenses.
 
-[rust-toolchain.toml](../../rust-toolchain.toml) pins Rust 1.98.1. Cargo packages declare a minimum of 1.98. Windows uses MSVC by default, with GNU and MinGW available as a fallback. See [Development](develop.md) for build, packaging, and native validation entry points.
+[rust-toolchain.toml](../../rust-toolchain.toml) pins Rust 1.100.1. The root package requires Rust 1.100. Runtime and Daemon still declare 1.98. Windows uses MSVC by default, with GNU and MinGW available as a fallback. See [Development](develop.md) for build, packaging, and native validation entry points.
 
 Loomterm implements default Terminal selection through its own COM activation and Daemon adoption path. Settings no longer exposes the upstream update action. The product flag keeps the inherited background updater disabled. Loomterm publishes its releases on its own GitHub repository.
 
