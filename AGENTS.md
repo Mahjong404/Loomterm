@@ -20,7 +20,8 @@ Loomterm 是面向开发者、终端重度用户及 AI Coding Agent 工作流的
 - [Upstream](docs/zh_cn/upstream.md) 记录来源、依赖和构建基线。
 - [TODO](docs/zh_cn/todo.md) 记录用户确认的未来功能。
 
-本地 `docs/handoff.md` 是规划侧交接书，`docs/quick-look.md` 是执行侧报告，`docs/clear.md` 是工程清理 SOP。
+本地 `docs/maybe-todo.md` 仅用中文记录尚不确定的远期设想。
+`docs/handoff.md` 是规划侧交接书，`docs/quick-look.md` 是执行侧报告，`docs/clear.md` 是工程清理 SOP。
 英文技术文档位于 `docs/en_us/`。根目录 README 提供项目介绍及开发入口。
 
 ## 3. 技术栈
@@ -130,7 +131,8 @@ Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继
 - 按风险选取可重复的测试，完成本地审查和验收后集中推送候选，减少重复 CI。
 - Ready PR 执行所需 CI。构建相关候选验证 Windows x64、Windows ARM64、Linux x64 和 macOS ARM64。
 - Windows x64 MSVC 本地及远端 CI 是构建相关变更的合并门槛。其他平台例外须在合并前说明并获用户许可。
-- 确认托管 Runner 容量、排队取消或平台临时网络等基础设施故障时，自主运行 `gh run rerun <run-id> --failed`，同一 Head 最多两次，记录原因、链接和结果。仍失败则报告阻塞。真实缺陷按授权诊断修复，禁止用重跑掩盖失败。
+- 阶段内普通代码 PR 保留四平台格式、INV-01、Clippy、测试与构建。涉及打包的变更、阶段入干和发行候选须验证完整打包。阶段内 Linux 打包按需手动触发。
+- 托管 Runner 未分配、零步骤取消且注解确认容量不足时，自主执行 `gh run rerun <run-id> --failed -R Mahjong404/Loomterm`，同一 Head 最多 5 次，连续重跑间隔约 20–25 分钟。已分配 Runner 的临时网络或平台故障最多重跑 2 次。记录每次原因、链接和结果，仍失败则报告阻塞。真实缺陷按授权诊断修复，禁止用重跑掩盖。
 - 使用隔离的产品数据目录和可控的测试进程。
 - 改动系统注册、Explorer 或 PATH 的测试须在隔离环境运行或获得明确授权。
 - 保持基线和新实现的性能测试条件可比。
@@ -158,7 +160,7 @@ Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继
 
 - Architecture 描述正式设计，Design 记录当前详细设计。
 - ADR 记录重要决策的理由和影响，Upstream 记录来源及兼容性。
-- TODO 只记录用户确认的未来功能，新增或补充内容须经同意。
+- TODO 只记录用户确认的未来功能，新增或补充内容须经同意。`docs/maybe-todo.md` 由 Git 忽略，除语言和收录范围外遵循 TODO 维护规则。
 - `docs/handoff.md` 由规划侧每轮覆盖，执行侧只读。`docs/quick-look.md` 由执行侧每轮覆盖。两者均留在本地，不入 Git。
 - 新增独立技术文档须经用户同意。文档直接陈述设计、证据及影响。
 

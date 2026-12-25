@@ -12,6 +12,7 @@
 | [上游](zh_cn/upstream.md) | 来源、固定版本、平台 Fork、本地修改、兼容性和许可证。依赖与工具链变化时更新。 |
 | [未来功能](zh_cn/todo.md) | 按功能组织的用户已确认设想及明确延期的产品缺陷，维护规则见该文档。 |
 | [安装](zh_cn/install.md) / [功能](zh_cn/features.md) / [快捷键](zh_cn/keys.md) / [开发](zh_cn/develop.md) | Loomterm 当前安装与卸载、用户功能、默认快捷键、开发构建和验收。 |
+| maybe-todo.md | 不确定的远期设想，仅中文维护，Git 忽略。其他维护规则同 [TODO](zh_cn/todo.md)。 |
 | handoff.md | 规划侧每轮覆盖任务基线、边界与验收条件。执行侧只读，Git 忽略。 |
 | quick-look.md | 执行侧每轮覆盖详细报告、验证记录与下一步。仅留本地，Git 忽略。 |
 | `clear.md` | 本地工程空间维护 SOP 入口，由专门的清理会话维护。Git 忽略此文件。 |
@@ -51,6 +52,7 @@
 | [Upstream](en_us/upstream.md) | Provenance, version pins, platform forks, local patches, compatibility, and licenses. Update when dependencies or toolchains change. |
 | [Future features](en_us/todo.md) | User-confirmed ideas and explicitly deferred product defects, grouped by function and maintained under the rules in that document. |
 | [Install](en_us/install.md) / [Features](en_us/features.md) / [Keys](en_us/keys.md) / [Development](en_us/develop.md) | Current Loomterm installation and removal, product features, default shortcuts, and development build and acceptance guides. |
+| maybe-todo.md | Tentative long-term ideas, in Chinese only and ignored by Git. Other [TODO](en_us/todo.md) maintenance rules apply. |
 | handoff.md | Planning replaces the local brief each round with the baseline, scope and acceptance criteria. Executors only read it. Git ignores it. |
 | quick-look.md | Executors replace this local report each round with detailed results, evidence and next steps. Git ignores it. |
 | `clear.md` | Local workspace cleanup instructions maintained in dedicated cleanup sessions. Git ignores this file. |
