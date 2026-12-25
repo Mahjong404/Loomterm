@@ -14,6 +14,8 @@ Use Ely-GPUI-Components first and gpui-kit where needed. In preflight, both comp
 
 The 0.2.8 port aligns Ely and Kit on GPUI 0.3.14. The Commands palette reuses keyboard actions. Terminal commands and shell input-mode resets run in the Daemon Runtime. Record the upstream release SHA separately so future ports can compare against the last imported version. [Upstream and versions](upstream.md)
 
+In v0.1.0 R0, removal of the unused `gpui-kit` dependency supersedes the supplemental component choice above.
+
 ### Prefer MSVC on Windows
 
 Use MSVC and Visual Studio Build Tools to align Windows compilation, execution, and system integration validation. Retain GNU and MinGW as a fallback. [Build and validation](develop.md#build-and-check)
