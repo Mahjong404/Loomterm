@@ -181,13 +181,13 @@ fn a_fresh_environment_requires_independent_launcher_enrollment() {
     #[cfg(windows)]
     let program = ["cmd.exe", "/d", "/c", "exit 0"];
     #[cfg(unix)]
-    let program = ["/bin/true"];
+    let program = ["/bin/sh", "-c", "exit 0"];
     let mut args = vec!["new", "--background", "--"];
     args.extend(program);
     let background = ok(&root, &args);
     let key = background["request_id"].as_str().unwrap();
     assert_eq!(ok(&root, &["inspect", "--request-id", key]), background);
-    ok(
+    let result = ok(
         &root,
         &[
             "wait",
@@ -196,5 +196,6 @@ fn a_fresh_environment_requires_independent_launcher_enrollment() {
             "5s",
         ],
     );
+    assert_eq!(result["exit_code"], 0, "{result}");
     stop(&root)
 }
