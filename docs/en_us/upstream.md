@@ -19,7 +19,7 @@ The Cargo workspace defines the Loomterm product version. Windows executable met
 | OpenConsoleProxy | Windows Terminal 1.25.3131.0 |
 | Windows MSVC | Visual Studio Build Tools 2022 17.14.45, v143 14.44.35207, Windows SDK 10.0.26100.0 |
 
-Kit enables `component` and `assets` with default features off. Its sibling crates share the same Git revision. ELY's `font-kit`, `wayland`, `x11`, and upstream platform forks remain in use. The application currently loads Ely's UI and assets. Kit-specific initialization follows the first Kit component.
+ELY's `font-kit`, `wayland`, `x11`, and upstream platform forks remain in use. The application loads Ely's UI and assets.
 
 ## Local patches and toolchain
 
@@ -34,4 +34,4 @@ Loomterm implements default Terminal selection through its own COM activation an
 - ELYTerminal and Ely-GPUI-Components use MIT. Preserve the root LICENSE, LICENSE-GHOSTTY, and upstream asset notices.
 - The GPUI platform forks and Alacritty Terminal use Apache-2.0. VTE is Apache-2.0 OR MIT. Use Cargo.lock for exact sources and versions and generate notices from the dependencies enabled for release.
 - The Windows binaries ship with Microsoft MIT licensing. [ConPTY provenance and SHA-256](../../vendor/conpty/README.md) · [Windows binary license](../../vendor/conpty/LICENSE)
-- JetBrains Mono, Nerd Fonts, and the relevant Ely fonts and icons carry asset-specific notices. Kit includes icons under Lucide's license.
+- JetBrains Mono, Nerd Fonts, and the relevant Ely fonts and icons carry asset-specific notices.

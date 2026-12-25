@@ -19,7 +19,7 @@ Loomterm 产品版本由 Cargo Workspace 统一声明。Windows EXE 元数据和
 | OpenConsoleProxy | Windows Terminal 1.25.3131.0 |
 | Windows MSVC | Visual Studio Build Tools 2022 17.14.45，v143 14.44.35207，Windows SDK 10.0.26100.0 |
 
-Kit 开启 `component`、`assets`，关闭默认 Features。Kit 同仓库组件由同一 Git 修订锁定。保留 ELY 原本的 `font-kit`、`wayland`、`x11` 及上游平台 Fork。当前程序从 Ely 加载界面及资产，采用 Kit 组件时再接入其必要初始化。
+保留 ELY 原本的 `font-kit`、`wayland`、`x11` 及上游平台 Fork。程序从 Ely 加载界面及资产。
 
 ## 本地修改与工具链
 
@@ -34,4 +34,4 @@ Alacritty 的本地源码沿用固定 ELY Fork。Loomterm 维护 Worker 退出�
 - ELYTerminal 及 Ely-GPUI-Components 采用 MIT。保留根 LICENSE、LICENSE-GHOSTTY，以及上游资产版权。
 - GPUI 各平台 Fork、Alacritty Terminal 采用 Apache-2.0。VTE 为 Apache-2.0 OR MIT。完整依赖来源及版本见 Cargo.lock，发行包随附对应的第三方许可通知。
 - Windows 原生文件、SHA-256 与 MIT 许可见 [ConPTY 来源](../../vendor/conpty/README.md) 和 [Windows 原生文件许可](../../vendor/conpty/LICENSE)。
-- 上游随资源附带 JetBrains Mono、Nerd Font、Ely 组件嵌入字体及图标许可。Kit 的图标含 Lucide 的独立许可。保留相应的文本和版权声明。
+- 上游随资源附带 JetBrains Mono、Nerd Font、Ely 组件嵌入字体及图标许可。保留相应的文本和版权声明。
