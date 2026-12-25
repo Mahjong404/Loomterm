@@ -3760,6 +3760,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-api"
+version = "0.0.1"
+dependencies = [
+ "loom-core",
+]
+
+[[package]]
+name = "loom-core"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "loom-platform"
+version = "0.0.1"
+dependencies = [
+ "dirs 7.0.0",
+ "getrandom 0.3.4",
+ "libc",
+ "loom-core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "socket2",
+ "tempfile",
+ "toml 1.1.8+spec-1.1.0",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "loomterm"
 version = "0.0.1"
 dependencies = [
