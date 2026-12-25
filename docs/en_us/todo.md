@@ -11,10 +11,15 @@
 
 - Restore the work environment and tasks after a Daemon crash, external termination, or restart, in conjunction with Terminal History recovery.
 - Support recoverable AI Coding Agent sessions, task context, and progress to reduce dependence on the original process staying alive.
+- Restore manual Group management controls and advanced organization rules while retaining single membership.
+- Offer Repository assignment by active Pane. Keep all Panes in the Tab as the default basis for assignment.
 
 ## Distribution and portable edition
 
-- Support a portable Loomterm edition. The Client discovers, starts, and connects to the Daemon automatically, without a Windows lifecycle choice, login entry, system service, or prestarted Daemon.
+- Support a portable Loomterm edition. The Client discovers, starts, and connects to the Daemon automatically, without a Windows lifecycle choice, login entry, system service, or prestarted Daemon. Refine data classification in portable and safe modes, protect against storage media failures and support in-place automatic updates for portable installations.
+- Register named environments, manage defaults, resolve alias conflicts and locate environments and versions.
+- Support native macOS notarization and silent updates, trusted official DEB/RPM repositories and AppImage updates on Linux. Evaluate winget, Homebrew, npm and other distribution channels.
+- From 1.x onward, assess Stable interfaces and support windows for previous protocols based on stability. Leave compatibility periods open until then.
 
 ## CLI
 
@@ -27,6 +32,9 @@
 
 ## GUI
 
+- Offer a left sidebar layout combining Files and Git. Improve working directory tracking and manual navigation.
+- Improve native file management and Markdown and file previews, drawing on omni-previewer and Arke.
+- Extract LoomUI as a shared design system from Loomterm, Loomtable and related products. Maintain it independently when appropriate, with examples and a showcase site. Explore motion design including dot-matrix and linear Agent status animations and LUMEN physical damping.
 - Revisit the temporarily disabled pet module after Client and Daemon separation.
 
 ### Settings / About
@@ -43,6 +51,18 @@
 
 - Fix click-through and focus in the search field. A click may reach the Terminal content beneath the field and leave it unfocused. Investigate and fix after Client and Daemon separation.
 - Fix intermittent failure to open search with Ctrl+Shift+F. The trigger conditions and cause are still unknown. Investigate and fix after Client and Daemon separation.
+
+## Agents, permissions and extensions
+
+- Explore low-interruption Approve-for-me authorization, limited task-scoped memory, revocation and safeguards against exceeding permissions.
+- Offer two independent optional official extensions. The AI Reviewer must never override deterministic denials. The curated MCP extension shares the CLI authorization, command and error models.
+- Add basic, enhanced and native integrations for mainstream Agents according to demonstrated value.
+
+## Remote and multi-device use
+
+- Control multiple Hosts over SSH, identify logical repositories across Hosts, organize lightweight cross-Host Groups in Home and recover after disconnections. Avoid grouping repositories by folder name alone.
+- Improve Desktop Client control of remote Services and usability on poor connections.
+- Control a computer’s Client or Service from phones and tablets with touch, zoom and input support.
 
 ## Maintenance
 
