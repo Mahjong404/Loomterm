@@ -44,17 +44,15 @@ impl Shell {
     }
 
     fn owns_group(&self, group: i32, pid: u32) -> bool {
-        if u32::try_from(group) == Ok(pid) {
-            return true;
-        }
+        let owns = u32::try_from(group) == Ok(pid);
         #[cfg(target_os = "macos")]
-        if self.login {
+        if !owns && self.login {
             return crate::term::unix::parent(group)
                 .ok()
                 .and_then(|parent| u32::try_from(parent).ok())
                 == Some(pid);
         }
-        false
+        owns
     }
 
     #[cfg(unix)]
