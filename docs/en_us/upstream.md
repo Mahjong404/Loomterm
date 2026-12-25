@@ -8,18 +8,22 @@ The Cargo workspace defines the Loomterm product version. Windows executable met
 
 | Dependency | Pin or source |
 | --- | --- |
-| Ely-GPUI-Components | 0.2.0, `b1c64203be48be77df70c26ee89efeb66fbca043`, primary UI components |
-| GPUI and GPUI Platform | `=0.3.14`, retaining ELY's platform features and patches |
-| Windows GPUI fork | `6bf3f0f6df98194042cc63ca1f15c23fbc08f8bb` |
-| macOS GPUI fork | `e43b723425b0f9574cd64ba9428da3e80d2dcbdc` |
-| Linux GPUI fork | `f2b1f3c3bb843750d585bddf611ff587dc4f55e3` |
+| Ely-GPUI-Components | 0.2.0, [0cc3a837e1759833d2e7f5a12fba0c20a087bfba](https://github.com/ELY-Open-Source/Ely-GPUI-Components/commit/0cc3a837e1759833d2e7f5a12fba0c20a087bfba) |
+| GPUI / GPUI Platform | Upstream `=0.3.0` baseline with `gpui_platform` from crates.io |
+| GPUI patches | [ely-gpui-pre ade769f7d412d659060cad217ebc63d29b592494](https://github.com/ELY-Open-Source/ely-gpui-pre/commit/ade769f7d412d659060cad217ebc63d29b592494) |
 | Alacritty Terminal | 0.26.0 from `a322b1b279168222bcad4b211dcdb04315524bcf`, in `vendor/alacritty_terminal` |
 | VTE | 0.15.0, `8fa83a9b51cadcad3269e1ef3ab059672d875983` |
 | ConPTY and OpenConsole | Microsoft.Windows.Console.ConPTY 1.24.261001001 |
 | OpenConsoleProxy | Windows Terminal 1.25.3131.0 |
 | Windows MSVC | Visual Studio Build Tools 2022 17.14.45, v143 14.44.35207, Windows SDK 10.0.26100.0 |
 
-ELY's `font-kit`, `wayland`, `x11`, and upstream platform forks remain in use. The application loads Ely's UI and assets.
+Keep `font-kit`, `wayland` and `x11`. The root [Cargo.toml](../../Cargo.toml) mirrors Ely's pinned `[patch.crates-io]` entries. Upgrade or revert these five packages together.
+
+- `gpui` corrects nested overlay and window control hit testing and aligns the AccessKit API.
+- `gpui_platform_windows` covers file clipboard writes, transparent window borders, key mapping and DirectWrite fallback. `gpui_renderer_d3d11` recognizes the Basic Render Driver.
+- `gpui_platform_linux` covers Wayland input and selections, X11 clipboard and XIM. `gpui_platform_macos` covers mixed pasteboard entries, windows and accessibility.
+
+The components share the same GPUI. Check `cargo tree --locked -i gpui --target all` and retest mixed file copies and nested overlay clicks before removing the patches.
 
 ## Local patches and toolchain
 

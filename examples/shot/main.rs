@@ -42,10 +42,9 @@ fn main() {
         .run(move |cx: &mut gpui::App| {
             ely_gpui_component::init(cx).expect("Ely starts");
             app::start(cx).expect("the app starts");
-            let main: AnyWindowHandle = app::open(launch, written, cx)
-                .expect("the window opens")
-                .into();
+            let opening = app::open(launch, written, cx).expect("the terminal starts");
             cx.spawn(async move |cx| {
+                let main: AnyWindowHandle = opening.await.expect("the window opens").into();
                 let number = |aim: AnyWindowHandle, cx: &mut gpui::AsyncApp| {
                     let number = aim.update(cx, |_, window, _| capture::number(window));
                     number.expect("the window lives").expect("a window number")

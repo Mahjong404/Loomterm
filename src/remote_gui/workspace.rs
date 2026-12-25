@@ -59,7 +59,7 @@ pub fn open_workspace(
     root: PathBuf,
     asked: super::app::args::Args,
     cx: &mut App,
-) -> anyhow::Result<()> {
+) -> super::app::Startup {
     super::app::start_gui(cx)?;
     let settings = SettingsStore::get(cx);
     let theme = themes::active(settings, cx.window_appearance(), cx);
@@ -89,52 +89,60 @@ pub fn open_workspace(
         Connection::open_workspace(root, LaunchDefaults::new(settings, &theme))?;
     let quit = connection.clone();
     let mut completed = Some(completed);
-    let window = super::app::open_main_window(cx, |window, cx| {
+    let window = super::app::open_main_window(cx, move |window, cx| {
         cx.new(|cx| {
             super::app::keep_bounds(window, cx);
             RemoteWorkspace::new(connection, updates, theme, initial, window, cx)
         })
     });
-    if let Err(error) = window {
-        quit.close();
-        return Err(error);
-    }
-    cx.on_system_notification_response(|response, cx| {
-        for handle in cx
-            .windows()
-            .into_iter()
-            .filter_map(|w| w.downcast::<RemoteWorkspace>())
-        {
-            let handled = handle.update(cx, |workspace, window, cx| {
-                workspace.pressed(&response.tag, window, cx)
+    Ok(cx.spawn(async move |cx| {
+        let result = match window {
+            Ok(opening) => opening.await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = result {
+            quit.close();
+            return Err(error);
+        }
+        cx.update(move |cx| {
+            cx.on_system_notification_response(|response, cx| {
+                for handle in cx
+                    .windows()
+                    .into_iter()
+                    .filter_map(|w| w.downcast::<RemoteWorkspace>())
+                {
+                    let handled = handle.update(cx, |workspace, window, cx| {
+                        workspace.pressed(&response.tag, window, cx)
+                    });
+                    if handled.unwrap_or(false) {
+                        break;
+                    }
+                }
             });
-            if handled.unwrap_or(false) {
-                break;
-            }
-        }
-    });
-    cx.on_app_quit(move |_| {
-        quit.close();
-        let completed = completed.take();
-        async move {
-            if let Some(completed) = completed {
-                let _ = completed.await;
-            }
-        }
-    })
-    .detach();
-    cx.on_window_closed(|cx, _| {
-        if cx
-            .windows()
-            .iter()
-            .all(|w| w.downcast::<RemoteWorkspace>().is_none())
-        {
-            cx.quit();
-        }
-    })
-    .detach();
-    cx.activate(true);
-    Ok(())
+            cx.on_app_quit(move |_| {
+                quit.close();
+                let completed = completed.take();
+                async move {
+                    if let Some(completed) = completed {
+                        let _ = completed.await;
+                    }
+                }
+            })
+            .detach();
+            cx.on_window_closed(|cx, _| {
+                if cx
+                    .windows()
+                    .iter()
+                    .all(|w| w.downcast::<RemoteWorkspace>().is_none())
+                {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
+        Ok(())
+    }))
 }
 
 pub fn open_dropped_folder(url: &str, cx: &mut App) -> Option<anyhow::Result<()>> {

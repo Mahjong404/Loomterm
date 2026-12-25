@@ -27,7 +27,7 @@ Loomterm 是面向开发者、终端重度用户及 AI Coding Agent 工作流的
 
 - Rust 1.100.1，Edition 2024。
 - ELYTerminal 0.2.8 为功能和依赖基线。
-- GPUI 0.3.14 为统一 GUI Framework，保留 ELY 平台 Fork。
+- GPUI 0.3.0 与 Ely 共用一套类型。根 Workspace 统一固定 ELY 的核心、三个桌面后端和 D3D11 补丁。
 - Ely-GPUI-Components 为主要组件库。
 - Alacritty Terminal 0.26.0 提供终端状态及 EventLoop，VTE 0.15.0 解析终端协议。
 - 保留 ELY 的 Terminal Engine 和 VTE Fork。

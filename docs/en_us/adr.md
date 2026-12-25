@@ -16,6 +16,8 @@ The 0.2.8 port aligns Ely and Kit on GPUI 0.3.14. The Commands palette reuses ke
 
 In v0.1.0 R0, removal of the unused `gpui-kit` dependency supersedes the supplemental component choice above.
 
+R0.2 moves to GPUI 0.3.0. The upstream implementation drops files on Windows clipboard writes and delivers clicks through a dialog to a lower control. Replacing only the platform backends produces incompatible AccessKit types. The root workspace therefore pins the [same patches](upstream.md) as Ely to preserve a single type system.
+
 ### Prefer MSVC on Windows
 
 Use MSVC and Visual Studio Build Tools to align Windows compilation, execution, and system integration validation. Retain GNU and MinGW as a fallback. [Build and validation](develop.md#build-and-check)

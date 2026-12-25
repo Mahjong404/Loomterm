@@ -20,12 +20,12 @@ anyhow = "1"
 base64 = "0.22"
 base64-simd = "0.8"
 dirs = "7"
-ely-gpui-component = { git = "https://github.com/ELY-Open-Source/Ely-GPUI-Components.git", rev = "b1c64203be48be77df70c26ee89efeb66fbca043" }
+ely-gpui-component = { git = "https://github.com/ELY-Open-Source/Ely-GPUI-Components.git", rev = "0cc3a837e1759833d2e7f5a12fba0c20a087bfba" }
 env_logger = "0.11"
 futures = "0.3"
 getrandom = "0.3"
-gpui = { package = "gpui-pre", version = "=0.3.14", default-features = false }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"] }
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
 loomterm-daemon = { path = "crates/daemon" }
@@ -77,12 +77,15 @@ loomterm-runtime = { path = "crates/runtime", features = ["test-conpty"] }
 windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_IO", "Win32_System_JobObjects"] }
 
 [patch.crates-io]
+# Keep GPUI and the desktop backends on Ely's matching AccessKit and window APIs.
+gpui = { git = "https://github.com/ELY-Open-Source/ely-gpui-pre.git", rev = "ade769f7d412d659060cad217ebc63d29b592494" }
+gpui_platform_windows = { git = "https://github.com/ELY-Open-Source/ely-gpui-pre.git", rev = "ade769f7d412d659060cad217ebc63d29b592494" }
+gpui_platform_macos = { git = "https://github.com/ELY-Open-Source/ely-gpui-pre.git", rev = "ade769f7d412d659060cad217ebc63d29b592494" }
+gpui_platform_linux = { git = "https://github.com/ELY-Open-Source/ely-gpui-pre.git", rev = "ade769f7d412d659060cad217ebc63d29b592494" }
+gpui_renderer_d3d11 = { git = "https://github.com/ELY-Open-Source/ely-gpui-pre.git", rev = "ade769f7d412d659060cad217ebc63d29b592494" }
 alacritty_terminal = { path = "vendor/alacritty_terminal" }
 vte = { git = "https://github.com/ELY-Open-Source/vte.git", rev = "8fa83a9b51cadcad3269e1ef3ab059672d875983" }
 xim-ctext = { path = "vendor/xim-ctext" }
-gpui-pre-windows = { git = "https://github.com/ELY-Open-Source/gpui-pre-windows.git", rev = "6bf3f0f6df98194042cc63ca1f15c23fbc08f8bb" }
-gpui-pre-macos = { git = "https://github.com/ELY-Open-Source/gpui-pre-macos.git", rev = "e43b723425b0f9574cd64ba9428da3e80d2dcbdc" }
-gpui-pre-linux = { git = "https://github.com/ELY-Open-Source/gpui-pre-linux.git", rev = "f2b1f3c3bb843750d585bddf611ff587dc4f55e3" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))'] }

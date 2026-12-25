@@ -16,6 +16,8 @@ Ely-GPUI-Components 是主要组件库，gpui-kit 按需补充。两者跟随同
 
 v0.1.0 R0 已移除源码零引用的 `gpui-kit`，取代上述补充组件方案。
 
+R0.2 将 GPUI 更新到 0.3.0。官方实现会丢失 Windows 剪贴板文件，并让低层控件收到上层对话框的点击。仅替换平台后端又造成 AccessKit 类型冲突。根 Workspace 因此采用与 Ely 同一提交的[统一补丁](upstream.md)，保持单一类型体系。
+
 ### Windows 以 MSVC 为首选
 
 Windows 原生开发使用 MSVC 和 Visual Studio Build Tools，保证编译、运行及系统组件验收使用相同工具链。保留 GNU／MinGW 后备路径。[构建与验证](develop.md#构建与检查)

@@ -8,18 +8,22 @@ Loomterm 产品版本由 Cargo Workspace 统一声明。Windows EXE 元数据和
 
 | 依赖 | 固定版本或来源 |
 | --- | --- |
-| Ely-GPUI-Components | 0.2.0，`b1c64203be48be77df70c26ee89efeb66fbca043`，首选 UI 组件 |
-| GPUI / GPUI Platform | `=0.3.14`，保留 ELY 的平台 Features 和 Patch |
-| Windows GPUI Fork | `6bf3f0f6df98194042cc63ca1f15c23fbc08f8bb` |
-| macOS GPUI Fork | `e43b723425b0f9574cd64ba9428da3e80d2dcbdc` |
-| Linux GPUI Fork | `f2b1f3c3bb843750d585bddf611ff587dc4f55e3` |
+| Ely-GPUI-Components | 0.2.0，[0cc3a837e1759833d2e7f5a12fba0c20a087bfba](https://github.com/ELY-Open-Source/Ely-GPUI-Components/commit/0cc3a837e1759833d2e7f5a12fba0c20a087bfba) |
+| GPUI / GPUI Platform | 官方 `=0.3.0` 基线，`gpui_platform` 使用 crates.io |
+| GPUI 统一补丁 | [ely-gpui-pre ade769f7d412d659060cad217ebc63d29b592494](https://github.com/ELY-Open-Source/ely-gpui-pre/commit/ade769f7d412d659060cad217ebc63d29b592494) |
 | Alacritty Terminal | 0.26.0，源自 `a322b1b279168222bcad4b211dcdb04315524bcf`，由 `vendor/alacritty_terminal` 提供 |
 | VTE | 0.15.0，`8fa83a9b51cadcad3269e1ef3ab059672d875983` |
 | ConPTY 与 OpenConsole | Microsoft.Windows.Console.ConPTY 1.24.261001001 |
 | OpenConsoleProxy | Windows Terminal 1.25.3131.0 |
 | Windows MSVC | Visual Studio Build Tools 2022 17.14.45，v143 14.44.35207，Windows SDK 10.0.26100.0 |
 
-保留 ELY 原本的 `font-kit`、`wayland`、`x11` 及上游平台 Fork。程序从 Ely 加载界面及资产。
+保留 `font-kit`、`wayland` 和 `x11`。根 [Cargo.toml](../../Cargo.toml) 的 `[patch.crates-io]` 与 Ely 的固定提交一致。以下五个包一起升级和回退。
+
+- `gpui` 修正嵌套弹层和窗口控件命中顺序，同步 AccessKit 接口。
+- `gpui_platform_windows` 处理文件剪贴板、透明窗口边框、键位和 DirectWrite 回退。`gpui_renderer_d3d11` 补充 Basic Render Driver 识别。
+- `gpui_platform_linux` 覆盖 Wayland 输入与选区、X11 剪贴板和 XIM。`gpui_platform_macos` 覆盖混合 Pasteboard、窗口和辅助功能。
+
+组件库使用同一套 GPUI。复核时检查 `cargo tree --locked -i gpui --target all`，并在移除补丁前回归文件混合复制和嵌套弹层点击。
 
 ## 本地修改与工具链
 

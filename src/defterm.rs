@@ -140,7 +140,11 @@ pub fn listen(cx: &mut App) -> anyhow::Result<()> {
     com::register(sender)?;
     cx.spawn(async move |cx| {
         while let Some(handoff) = handed.next().await {
-            if let Err(error) = cx.update(|cx| crate::app::adopt(handoff, cx)) {
+            let result = match cx.update(|cx| crate::app::adopt(handoff, cx)) {
+                Ok(opening) => opening.await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
                 log::error!("{error:#}");
             }
         }
