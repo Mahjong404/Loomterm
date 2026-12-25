@@ -14,7 +14,7 @@ PACKAGING = ("packaging/", "assets/icons/", "scripts/windows-zip.ps1", "scripts/
              "scripts/release-licenses.py", ".github/workflows/ci.yml")
 DOC = re.compile(r"AGENTS\.md|README(?:\.[^/]+)?\.md|docs/.+\.md", re.DOTALL)
 GUI = re.compile(r"^(ely-gpui|gpui|ash |d3d12 |metal |wgpu|windows[-_]capture)", re.MULTILINE)
-NO_RUNTIME = {"loom-core", "loom-api", "loom-platform", "loom-protocol", "loomterm-cli"}
+NO_RUNTIME = {"loom-core", "loom-api", "loom-platform", "loom-protocol", "loomterm-cli", "loom-client", "loomterm-handoff"}
 
 
 def classify(event, branch, files=(), ready=True, scope="auto", package=False):
@@ -68,7 +68,7 @@ def check(scope):
         tree = subprocess.check_output([
             "cargo", "tree", "--locked", "-p", name, "--edges", "normal,build", "--prefix", "none",
         ]).decode("utf-8")
-        if GUI.search(tree) or (name in NO_RUNTIME and re.search(r"^loom(?:term)?-runtime ", tree, re.M)):
+        if GUI.search(tree) or (name in NO_RUNTIME and re.search(r"^loom(?:(?:term)?-runtime|-provider) ", tree, re.M)):
             sys.exit(f"INV-01 dependency violation in {name}\n{tree}")
         print(f"INV-01 {name} OK", flush=True)
         args.extend(["-p", name])

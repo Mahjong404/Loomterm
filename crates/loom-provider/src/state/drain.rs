@@ -1,0 +1,164 @@
+use super::*;
+use loom_protocol::Result;
+
+#[derive(Clone, Copy)]
+pub(super) enum Phase {
+    Ready,
+    IfIdle(Instant),
+    Wait(Instant),
+    Terminate(Instant),
+    Failed,
+    Closed,
+}
+
+fn stopping() -> LoomError {
+    LoomError::new(ErrorCode::ProviderStopping, "draining")
+}
+fn conflict() -> LoomError {
+    LoomError::new(ErrorCode::Conflict, "invalid_drain_transition")
+}
+
+impl State {
+    pub fn closed(&self) -> bool {
+        matches!(self.phase, Phase::Closed)
+    }
+    pub(super) fn status(&self) -> serde_json::Value {
+        let desired = self.store.policy().provider.mode;
+        let (name, reason) = match self.phase {
+            Phase::Ready => ("ready", None),
+            Phase::IfIdle(_) => ("draining", Some("if_idle")),
+            Phase::Wait(_) => ("draining", Some("wait")),
+            Phase::Terminate(_) => ("draining", Some("terminate")),
+            Phase::Failed => ("drain_failed", None),
+            Phase::Closed => ("stopped", None),
+        };
+        json!({"state":name,"drain":reason,"env_id":self.hello.env_id,
+        "instance_id":self.hello.instance_id,"host_id":self.store.host_id(),
+        "provider_mode":self.mode,"pending_mode":(self.mode!=desired).then_some(desired),
+        "active":self.live.len(),"active_clients":self.connections.saturating_sub(1),
+        "surviving_ids":self.live.keys().collect::<Vec<_>>(),
+        "policy_error":self.store.policy_error(),"storage_fault":self.store.is_faulted(),
+        "layout_saved":self.unsaved.is_none(),"storage_err":self.storage_error})
+    }
+
+    pub(crate) fn admit(&mut self, action: &Action) -> Result<()> {
+        let create = matches!(action, Action::New { .. } | Action::Handoff { .. });
+        let attach = matches!(action, Action::Attach { .. } | Action::Subscribe { .. });
+        match self.phase {
+            Phase::Closed => return Err(stopping()),
+            Phase::IfIdle(_) if create => {
+                self.phase = Phase::Ready;
+                self.idle = Instant::now();
+            }
+            Phase::Wait(_) if create => return Err(stopping()),
+            Phase::Failed if create => return Err(stopping()),
+            Phase::Terminate(_)
+                if create
+                    || attach
+                    || matches!(
+                        action,
+                        Action::Interrupt { .. }
+                            | Action::Send { .. }
+                            | Action::Resize { .. }
+                            | Action::Key { .. }
+                            | Action::Paste { .. }
+                    ) =>
+            {
+                return Err(stopping());
+            }
+            _ => {}
+        }
+        if create
+            && self.mode == ProviderMode::Local
+            && self.store.policy().provider.mode != self.mode
+        {
+            return Err(stopping());
+        }
+        Ok(())
+    }
+
+    pub(super) fn advance_drain(&mut self) {
+        let empty = self.live.is_empty();
+        let now = Instant::now();
+        match self.phase {
+            Phase::Ready
+                if self.mode == ProviderMode::Service
+                    && self.connections == 0
+                    && empty
+                    && self.idle.elapsed().as_secs()
+                        >= self.store.policy().provider.idle_exit_secs =>
+            {
+                self.phase = Phase::IfIdle(now);
+            }
+            Phase::Wait(deadline) | Phase::Terminate(deadline) if !empty && now >= deadline => {
+                self.phase = Phase::Failed
+            }
+            _ => {}
+        }
+    }
+
+    /// Called only by the admission owner, after dispatching the queue.
+    /// No accepts occur between the successful commit and listener drop.
+    pub fn settle(&mut self) {
+        if !self.live.is_empty() {
+            return;
+        }
+        match self.phase {
+            Phase::IfIdle(start)
+                if self.connections == 0 && start.elapsed() >= Duration::from_millis(30) => {}
+            Phase::Wait(_) | Phase::Terminate(_) => {}
+            _ => return,
+        }
+        match self.store.mark_stopped() {
+            Ok(()) => self.phase = Phase::Closed,
+            Err(e) => {
+                self.storage_error = Some(e);
+                self.phase = Phase::Failed;
+            }
+        }
+    }
+
+    pub fn terminate(&mut self) {
+        for t in self.live.values_mut() {
+            t.stop();
+        }
+        self.phase = Phase::Terminate(Instant::now() + Duration::from_secs(10));
+    }
+
+    pub(super) fn stop(&mut self, a: &Action) -> Response {
+        match a {
+            Action::StopIfIdle => {
+                if !self.live.is_empty() || self.connections > 1 {
+                    return Err(LoomError::new(ErrorCode::Busy, "work_or_clients"));
+                }
+                if !matches!(self.phase, Phase::Ready | Phase::IfIdle(_)) {
+                    return Err(stopping());
+                }
+                self.phase = Phase::IfIdle(Instant::now());
+            }
+            Action::StopWait if matches!(self.phase, Phase::Ready | Phase::IfIdle(_)) => {
+                self.phase = Phase::Wait(Instant::now() + Duration::from_secs(300));
+            }
+            Action::StopCancel if matches!(self.phase, Phase::Wait(_) | Phase::Failed) => {
+                self.phase = Phase::Ready;
+                self.idle = Instant::now();
+            }
+            Action::StopTerminate => self.terminate(),
+            Action::StopRetry if self.store.is_faulted() => {
+                let w = self.workspace().clone();
+                self.store.retry_workspace(&w)?;
+                self.unsaved = None;
+                self.storage_error = None;
+                if matches!(self.phase, Phase::Failed) {
+                    self.phase = Phase::Wait(Instant::now() + Duration::from_secs(300));
+                }
+            }
+            // An explicit exit leaves the crash marker intact on failed storage.
+            Action::StopForce if matches!(self.phase, Phase::Failed) && self.live.is_empty() => {
+                self.phase = Phase::Closed
+            }
+            _ => return Err(conflict()),
+        }
+        Ok(self.status())
+    }
+}

@@ -292,6 +292,18 @@ impl SafeStore {
         })
     }
 
+    /// A retry is allowed only against the exact commit we still hold.
+    /// A directory replacement or conflicting external edit remains a fault.
+    pub fn retry_workspace(&mut self, workspace: &Workspace) -> Result<()> {
+        self.writer.check()?;
+        let (env, layout) = load(&self.writer.root)?.ok_or_else(|| fault("environment_missing"))?;
+        if env.header != self.env.header || layout.header != self.layout.header {
+            return Err(fault("file_commit_conflict"));
+        }
+        self.failed = false;
+        self.save_workspace(workspace)
+    }
+
     pub fn mark_stopped(&mut self) -> Result<()> {
         self.commit_layout(Layout {
             running_instance: None,

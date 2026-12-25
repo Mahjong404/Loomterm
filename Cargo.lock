@@ -274,6 +274,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
+name = "arc-swap"
+version = "1.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "arg_enum_proc_macro"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3799,6 +3808,25 @@ dependencies = [
  "loom-core",
  "serde",
  "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "loom-provider"
+version = "0.0.1"
+dependencies = [
+ "alacritty_terminal",
+ "arc-swap",
+ "loom-api",
+ "loom-core",
+ "loom-platform",
+ "loom-protocol",
+ "loomterm-runtime",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "toml 1.1.8+spec-1.1.0",
+ "uuid",
 ]
 
 [[package]]
@@ -3907,15 +3935,7 @@ dependencies = [
 name = "loomterm-service"
 version = "0.0.1"
 dependencies = [
- "alacritty_terminal",
- "loom-api",
- "loom-core",
- "loom-platform",
- "loom-protocol",
- "loomterm-runtime",
- "serde_json",
- "sha2 0.10.9",
- "uuid",
+ "loom-provider",
 ]
 
 [[package]]

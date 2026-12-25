@@ -171,10 +171,7 @@ impl Workspace {
 }
 
 impl SplitLayout {
-    pub(crate) fn visit<'a, E>(
-        &'a self,
-        f: &mut impl FnMut(&'a Pane) -> Result<(), E>,
-    ) -> Result<(), E> {
+    pub fn visit<'a, E>(&'a self, f: &mut impl FnMut(&'a Pane) -> Result<(), E>) -> Result<(), E> {
         match self {
             Self::Leaf(p) => f(p),
             Self::Split { first, second, .. } => {

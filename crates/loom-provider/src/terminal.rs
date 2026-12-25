@@ -1,4 +1,4 @@
-//! R1 headless PTY adapter. The service owns the terminal until the Runtime
+//! Headless PTY adapter. The provider owns the terminal until the Runtime
 //! finishes draining output and releases the child, even after a stop request.
 use std::{io::ErrorKind, path::Path, time::Duration};
 

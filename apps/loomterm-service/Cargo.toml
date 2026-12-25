@@ -6,15 +6,4 @@ license = "MIT"
 publish = false
 
 [dependencies]
-loom-api = { path = "../../crates/loom-api" }
-loom-core = { path = "../../crates/loom-core" }
-loom-platform = { path = "../../crates/loom-platform" }
-loom-protocol = { path = "../../crates/loom-protocol" }
-alacritty_terminal = {version="=0.26.0", default-features=false}
-loomterm-runtime = { path = "../../crates/runtime" }
-serde_json = "1"
-sha2 = "0.10"
-uuid = { version = "1", features = ["v7"] }
-
-[target.'cfg(windows)'.dev-dependencies]
-loomterm-runtime = { path = "../../crates/runtime", features = ["test-conpty"] }
+loom-provider = { path = "../../crates/loom-provider" }
