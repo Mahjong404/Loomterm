@@ -95,6 +95,24 @@ impl Drop for Host {
 #[test]
 #[ignore = "bounded interactive PTY fixture"]
 fn interactive() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Console::{
+            ENABLE_PROCESSED_INPUT, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE,
+            SetConsoleCtrlHandler, SetConsoleMode,
+        };
+        // The runner can pass down an ignore-Ctrl+C flag. Establish the
+        // fixture's interrupt contract before announcing readiness. This
+        // changes only the PTY child and its own isolated console.
+        // SAFETY: the borrowed input handle stays open for the fixture's life.
+        unsafe {
+            let input = GetStdHandle(STD_INPUT_HANDLE);
+            let mut mode = 0;
+            assert_ne!(GetConsoleMode(input, &mut mode), 0);
+            assert_ne!(SetConsoleMode(input, mode | ENABLE_PROCESSED_INPUT), 0);
+            assert_ne!(SetConsoleCtrlHandler(None, 0), 0);
+        }
+    }
     thread::spawn(|| {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             if line == "ping" {
