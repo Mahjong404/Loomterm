@@ -12,7 +12,7 @@ The product supports one active GUI Client, one main window with auxiliary windo
 
 ## 2. Technology and upstream boundaries
 
-Use GPUI and GPUI Platform 0.3.14 with ELY's Windows, macOS, and Linux forks. Ely-GPUI-Components 0.2.0 is the primary component library. Use gpui-kit 0.11.0 as a supplement, with `component` and `assets` enabled and default features off. Both libraries share the same GPUI type system. Initialize Kit assets and theme where used, with Ely taking precedence for shared asset paths.
+Use GPUI and GPUI Platform 0.3.14 with ELY's Windows, macOS, and Linux forks. Ely-GPUI-Components 0.2.0 is the primary component library. The application and components share a single GPUI type system.
 
 Adopt the features and dependency pins from ELYTerminal 0.2.8. Use the pinned Alacritty Terminal 0.26.0 and VTE 0.15.0 forks, ELY's Unix PTY, Microsoft ConPTY 1.24.261001001, and existing shell integration. Adapt ELY's Frame, Paint, Glyph, fonts, and graphics renderer to the Client data source. Loomterm owns its process lifecycle, local IPC, and data contracts. [Pins, platform patches, and licensing](upstream.md)
 

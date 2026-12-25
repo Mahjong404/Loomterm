@@ -9,7 +9,6 @@ The Cargo workspace defines the Loomterm product version. Windows executable met
 | Dependency | Pin or source |
 | --- | --- |
 | Ely-GPUI-Components | 0.2.0, `b1c64203be48be77df70c26ee89efeb66fbca043`, primary UI components |
-| gpui-kit | 0.11.0, `e97fe438129c5e4ccab504f2e6fafd9a4e396bba`, supplemental UI components |
 | GPUI and GPUI Platform | `=0.3.14`, retaining ELY's platform features and patches |
 | Windows GPUI fork | `6bf3f0f6df98194042cc63ca1f15c23fbc08f8bb` |
 | macOS GPUI fork | `e43b723425b0f9574cd64ba9428da3e80d2dcbdc` |
@@ -20,7 +19,7 @@ The Cargo workspace defines the Loomterm product version. Windows executable met
 | OpenConsoleProxy | Windows Terminal 1.25.3131.0 |
 | Windows MSVC | Visual Studio Build Tools 2022 17.14.45, v143 14.44.35207, Windows SDK 10.0.26100.0 |
 
-Kit enables `component` and `assets` with default features off. Its sibling crates share the same Git revision. ELY's `font-kit`, `wayland`, `x11`, and upstream platform forks remain in use. The application currently loads Ely's UI and assets. Kit-specific initialization follows the first Kit component.
+ELY's `font-kit`, `wayland`, `x11`, and upstream platform forks remain in use. The application loads Ely's UI and assets.
 
 ## Local patches and toolchain
 
@@ -33,6 +32,6 @@ Loomterm implements default Terminal selection through its own COM activation an
 ## Licenses
 
 - ELYTerminal and Ely-GPUI-Components use MIT. Preserve the root LICENSE, LICENSE-GHOSTTY, and upstream asset notices.
-- gpui-kit, the GPUI platform forks, and Alacritty Terminal use Apache-2.0. VTE is Apache-2.0 OR MIT. Use Cargo.lock for exact sources and versions and generate notices from the dependencies enabled for release.
+- The GPUI platform forks and Alacritty Terminal use Apache-2.0. VTE is Apache-2.0 OR MIT. Use Cargo.lock for exact sources and versions and generate notices from the dependencies enabled for release.
 - The Windows binaries ship with Microsoft MIT licensing. [ConPTY provenance and SHA-256](../../vendor/conpty/README.md) · [Windows binary license](../../vendor/conpty/LICENSE)
-- JetBrains Mono, Nerd Fonts, and the relevant Ely fonts and icons carry asset-specific notices. Kit includes icons under Lucide's license.
+- JetBrains Mono, Nerd Fonts, and the relevant Ely fonts and icons carry asset-specific notices.

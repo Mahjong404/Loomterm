@@ -15,7 +15,6 @@ members = ["crates/daemon", "crates/runtime"]
 version = "0.0.1"
 
 [dependencies]
-gpui-kit = { git = "https://github.com/longbridge/gpui-kit.git", rev = "e97fe438129c5e4ccab504f2e6fafd9a4e396bba", default-features = false, features = ["component", "assets"] }
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 anyhow = "1"
 base64 = "0.22"

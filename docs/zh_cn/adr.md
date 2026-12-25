@@ -14,6 +14,8 @@ Ely-GPUI-Components 是主要组件库，gpui-kit 按需补充。两者跟随同
 
 命令面板使用现有的快捷键 Action，终端命令和输入模式重置由 Daemon Runtime 执行，使手动操作和 Shell 集成共用同一终端状态。
 
+v0.1.0 R0 已移除源码零引用的 `gpui-kit`，取代上述补充组件方案。
+
 ### Windows 以 MSVC 为首选
 
 Windows 原生开发使用 MSVC 和 Visual Studio Build Tools，保证编译、运行及系统组件验收使用相同工具链。保留 GNU／MinGW 后备路径。[构建与验证](develop.md#构建与检查)

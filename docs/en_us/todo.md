@@ -29,6 +29,12 @@
 
 - Revisit the temporarily disabled pet module after Client and Daemon separation.
 
+### Settings / About
+
+- Use a centered, rounded card at the top of About, following Winc’s Settings layout. Show the app icon, Loomterm name, version and architecture.
+- Add an Updates card below it. Explain that the automatic update toggle enables checks at startup and periodically, with a prompt when a new version is available. Include a Software Update status row and a Check for Updates button.
+- Keep the current Loomterm Links section styling.
+
 ### Desktop Notifications
 
 - Clear the Windows taskbar Requesting Attention state associated with a desktop notification after the user clicks the notification banner and successfully navigates to its originating Terminal or page.

@@ -28,7 +28,7 @@ Loomterm 是面向开发者、终端重度用户及 AI Coding Agent 工作流的
 - Rust 1.98.1，Edition 2024。
 - ELYTerminal 0.2.8 为功能和依赖基线。
 - GPUI 0.3.14 为统一 GUI Framework，保留 ELY 平台 Fork。
-- Ely-GPUI-Components 为主要组件库，gpui-kit 0.11.0 按需补充。
+- Ely-GPUI-Components 为主要组件库。
 - Alacritty Terminal 0.26.0 提供终端状态及 EventLoop，VTE 0.15.0 解析终端协议。
 - 保留 ELY 的 Terminal Engine 和 VTE Fork。
 - Windows 使用固定的 bundled ConPTY。
@@ -144,7 +144,7 @@ Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继
 - 重构每阶段从最新 `main` 建立 `stage/rN`（如 `stage/r0`）。从阶段分支切出小分支，以独立 PR 回到该阶段，Squash 提交保留精简英文和中文说明。
 - 阶段汇总 PR 从 `stage/rN` 合入 `main`，使用完整英中双语 Merge Commit，说明交付范围、用户影响、验证、限制与回退方式。须取得用户明确许可。
 - PR 合并前说明实现、用户可感知变化、当前候选的本地和远端验收、限制以及重要文档变更，按用户已明确的授权和放行条件执行，保留指定确认节点。
-- GUI、输入、绘制、滚动等可感知变更须在用户真实 Windows 桌面打开最终候选 Build，使用隔离数据并保留审查窗口。纯 Runtime、Daemon、IPC、CI 或文档变更走功能和验收告知。
+- 授权批次内的 GUI、输入、绘制和滚动变更自主完成隔离验证与集成。保留 Windows 原生候选和验收证据，批次或阶段结束后统一提交审查，中途不等待人工目检。阶段合入 `main` 与发行候选仍须用户明确许可。
 - 新 Squash 提交优先使用 Conventional Commits。Tag、发行说明和记录归属遵循[项目记录](docs/README.md#项目记录)。
 - 合并前核对 PR Head、base 和 CI。合并后同步本地 `main`，清理已合并分支。
 - 远端操作优先使用 GitHub connector。保留本地提交 SHA 时沿用已授权的真实 Windows Git 工作流。
@@ -173,6 +173,6 @@ Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继
 - 优先保障性能、可用性和资源占用，按当前需求推进。
 - 代码、验收和必要文档齐备后及时集成。
 - 对授权内可逆、无损的常规工作自主推进，包括无冲突 PR 更新、隔离验证、格式、Lint、编译与测试修复，以及 第 7 节 允许的 CI 重跑。
-- 仅在不可回滚或高风险外部与系统操作、首次审阅设计或二次编排发现实质矛盾或高风险、明确交付门禁（阶段入干、真实桌面目检等）停下确认。指出证据、影响和可选方案。
+- 仅在不可回滚或高风险外部与系统操作、首次审阅设计或二次编排发现实质矛盾或高风险、最终交付门禁（阶段入干、发行候选）停下确认。指出证据、影响和可选方案。
 - 先读规划侧的 `docs/handoff.md`。将详细核查、实验记录、基线表、提交与 PR、CI 链接和重跑、验收结果、限制、重要文档变更与下一步覆盖写入 `docs/quick-look.md`。聊天只报核心状态、异常或待裁决项、重要文档变更摘要和报告链接。
 - 按本地 `docs/clear.md` 管理临时产物和工程空间。
