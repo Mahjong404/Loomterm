@@ -121,7 +121,7 @@ Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继
 按风险选择验证深度，复用测试和 Smoke。验证深度不自动授予合并权限。
 
 - V1 静态审查、格式、差异、链接与引用检查。涉及代码至少运行针对性 `cargo check`。
-- V2 相关 crate 编译、格式、Clippy、单测和 INV-01 依赖闭包检查。新无头 crate 首次入仓的同一 PR 扩展门禁。
+- V2 相关 crate 编译、格式、Clippy、单测和 INV-01 依赖闭包检查。无头成员由 Workspace 自动纳入门禁。首次入仓时核对依赖约束。
 - V3 在隔离的 `LOOMTERM_ROOT` 下验证真实子进程、PTY、IPC 与负向路径。
 - V4 真实平台专项实验、故障注入、资源与性能观测，核对阶段候选四平台 CI gate。R0 专项原型不代表产品验收。
 - V5 Release 构建、真实 Windows 桌面隔离人工审查及安装、升级、卸载全链路验收。
@@ -131,7 +131,7 @@ Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继
 - 按风险选取可重复的测试，完成本地审查和验收后集中推送候选，减少重复 CI。
 - Ready PR 执行所需 CI。构建相关候选验证 Windows x64、Windows ARM64、Linux x64 和 macOS ARM64。
 - Windows x64 MSVC 本地及远端 CI 是构建相关变更的合并门槛。其他平台例外须在合并前说明并获用户许可。
-- 阶段内普通代码 PR 保留四平台格式、INV-01、Clippy、测试与构建。涉及打包的变更、阶段入干和发行候选须验证完整打包。阶段内 Linux 打包按需手动触发。
+- 阶段里程碑通过 PR 或 `gh workflow run ci.yml --ref stage/rN -f scope=headless` 复核四平台。纯无头改动验证格式、INV-01、无头 Clippy 和测试。其他代码改动使用 `scope=full` 覆盖整个 Workspace 和构建，阶段收口必须再跑一次 full。打包改动加 `-f package=true`，Linux 打包按需手动触发。
 - 托管 Runner 未分配、零步骤取消且注解确认容量不足时，自主执行 `gh run rerun <run-id> --failed -R Mahjong404/Loomterm`，同一 Head 最多 5 次，连续重跑间隔约 20–25 分钟。已分配 Runner 的临时网络或平台故障最多重跑 2 次。记录每次原因、链接和结果，仍失败则报告阻塞。真实缺陷按授权诊断修复，禁止用重跑掩盖。
 - 使用隔离的产品数据目录和可控的测试进程。
 - 改动系统注册、Explorer 或 PATH 的测试须在隔离环境运行或获得明确授权。
@@ -143,12 +143,12 @@ Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继
 `origin` 指向 `Mahjong404/Loomterm`，`upstream` 指向 `ELY-Open-Source/ELYTerminal`。
 `main` 是正式集成分支。普通功能从最新 `main` 建立 `features/<name>`，按 GitHub Flow 经 PR、CI 和 Squash and Merge 回到 `main`。
 
-- 重构每阶段从最新 `main` 建立 `stage/rN`（如 `stage/r0`）。从阶段分支切出小分支，以独立 PR 回到该阶段，Squash 提交保留精简英文和中文说明。
-- 阶段汇总 PR 从 `stage/rN` 合入 `main`，使用完整英中双语 Merge Commit，说明交付范围、用户影响、验证、限制与回退方式。须取得用户明确许可。
+- 重构每阶段从最新 `main` 建立 `stage/rN`，禁止强推与删除。完成本地验收后可直接推进细粒度提交、合入本地小分支或使用阶段内 PR。提交保留精简英中双语说明。
+- 保持 `main` 保护。阶段汇总 PR 从 `stage/rN` 合入 `main` 前必须通过完整四平台 CI（`scope=full`、`package=true`）、`CI gate` 和 `linux-packages.yml`，使用完整英中双语 Merge Commit，说明交付范围、用户影响、验证、限制与回退方式。须取得用户明确许可。
 - PR 合并前说明实现、用户可感知变化、当前候选的本地和远端验收、限制以及重要文档变更，按用户已明确的授权和放行条件执行，保留指定确认节点。
 - 授权批次内的 GUI、输入、绘制和滚动变更自主完成隔离验证与集成。保留 Windows 原生候选和验收证据，批次或阶段结束后统一提交审查，中途不等待人工目检。阶段合入 `main` 与发行候选仍须用户明确许可。
 - 新 Squash 提交优先使用 Conventional Commits。Tag、发行说明和记录归属遵循[项目记录](docs/README.md#项目记录)。
-- 合并前核对 PR Head、base 和 CI。合并后同步本地 `main`，清理已合并分支。
+- 合并前核对 PR Head、base 和 CI。合并后同步本地 `main`，清理允许删除的已合并分支。
 - 远端操作优先使用 GitHub connector。保留本地提交 SHA 时沿用已授权的真实 Windows Git 工作流。
 - 保留用户已有改动。凭据、私有数据、构建产物和临时报告留在本地。
 

@@ -25,7 +25,7 @@
 
 ### 项目记录
 
-- Git Commit 保存精确的变更。普通功能通过 GitHub Flow 和 Squash 合入 `main`。重构阶段内小 PR 以精简英中双语 Squash 提交合入 `stage/rN`。阶段汇总 PR 经用户明确许可，以完整双语 Merge Commit 合入 `main`。新 Squash 提交优先使用 Conventional Commits，例如 `feat`、`fix`、`perf`、`refactor`、`docs`、`test`、`build`、`ci`、`chore`。保留既有提交历史。
+- Git Commit 保存精确的变更。普通功能通过 GitHub Flow 和 Squash 合入 `main`。`stage/rN` 禁止强推与删除。完成本地验收后可直接提交、合入本地小分支或使用 PR，保留精简英中双语说明。里程碑通过 PR 或 `gh workflow run ci.yml --ref stage/rN` 复核四平台，纯无头可选 `-f scope=headless`，收口必跑 `-f scope=full`。阶段汇总 PR 通过全量四平台 CI（`full`、`package=true`）、`CI gate` 与 `linux-packages.yml` 并经用户明确许可，以完整双语 Merge Commit 合入 `main`。新 Squash 提交优先使用 Conventional Commits，例如 `feat`、`fix`、`perf`、`refactor`、`docs`、`test`、`build`、`ci`、`chore`。保留既有提交历史。
 - PR 记录交付内容、设计、用户影响、审查、验收、限制及关联 Issue。Issue 记录复现、讨论和跟踪结果。
 - 正式版本按 SemVer 命名，`vX.Y.Z` Tag 固定实际发布的提交。发布后保留 Tag 和资产，修复通过新版本交付。
 - [GitHub Releases](https://github.com/Mahjong404/Loomterm/releases) 是正式用户更新日志的权威来源。根据相邻 Tag 的实际变更和相关 PR、Issue，筛选用户关心的变化，编写中英文 Release Notes。目前不并行维护手工 CHANGELOG。
@@ -65,7 +65,7 @@ State the design, evidence, implementation, and consequences directly. Distingui
 
 ### Project records
 
-- Git commits record the exact changes. Use GitHub Flow and squash regular features into `main`. Squash small refactoring PRs into `stage/rN` with concise English and Chinese summaries. A stage PR requires explicit user approval and a merge commit with full English and Chinese descriptions to enter `main`. Prefer Conventional Commits for new squash commits, such as `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, and `chore`. Keep existing history.
+- Git commits record the exact changes. Use GitHub Flow and squash regular features into `main`. Protect `stage/rN` from deletion and force pushes. After local validation, commit directly, integrate a local branch or use a PR with concise English and Chinese summaries. Verify milestones on four platforms by PR or `gh workflow run ci.yml --ref stage/rN`. Use `-f scope=headless` for headless work and always run `-f scope=full` at stage close. A stage PR requires full four-platform CI (`full`, `package=true`), `CI gate`, `linux-packages.yml`, explicit user approval and a merge commit with full English and Chinese descriptions to enter `main`. Prefer Conventional Commits for new squash commits, such as `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, and `chore`. Keep existing history.
 - A PR records what shipped, its design, user impact, review, validation, limits, and related issues. An issue records reproduction, discussion, and resolution.
 - Releases follow SemVer. Tags use `vX.Y.Z` and identify the actual release commit. Keep published tags and assets intact. Deliver fixes in a new version.
 - [GitHub Releases](https://github.com/Mahjong404/Loomterm/releases) is the authoritative user-facing changelog. Use the changes between consecutive tags and their PRs and issues to write English and Chinese notes for users. This project keeps a single release history in GitHub Releases.
