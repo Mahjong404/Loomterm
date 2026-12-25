@@ -424,7 +424,7 @@ impl BoundedInput {
         limit: usize,
     ) -> io::Result<Self> {
         queued
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
                 used.checked_add(bytes.len()).filter(|next| *next <= limit)
             })
             .map_err(|_| io::Error::new(ErrorKind::WouldBlock, "Terminal input queue is full"))?;

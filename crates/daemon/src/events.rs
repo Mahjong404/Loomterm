@@ -53,7 +53,7 @@ impl Journal {
         if wait_ms != 0 && state.sequence == after {
             if self
                 .waiting
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                     (n < WAITERS).then_some(n + 1)
                 })
                 .is_err()
