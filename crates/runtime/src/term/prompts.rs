@@ -451,7 +451,11 @@ pub fn start<T>(term: &Term<T>, line: i32) -> Option<i32> {
 
 /// The display offset that puts the prompt before or after the view's top at the top, as Ghostty jumps.
 pub fn jump<T>(term: &Term<T>, up: bool) -> Option<usize> {
-    let top = -(term.grid().display_offset() as i32);
+    jump_from(term, term.grid().display_offset(), up)
+}
+
+pub(super) fn jump_from<T>(term: &Term<T>, offset: usize, up: bool) -> Option<usize> {
+    let top = -(offset.min(term.history_size()) as i32);
     let (first, last) = (term.topmost_line().0, term.bottommost_line().0);
     let number = |line: i32| prompt(&term.grid()[Line(line)]);
     let found = if up {
