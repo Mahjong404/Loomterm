@@ -170,12 +170,11 @@ pub(crate) fn start_gui(cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub type Opening<V> = Task<anyhow::Result<WindowHandle<V>>>;
+pub type Startup = anyhow::Result<Task<anyhow::Result<()>>>;
+
 /// Opens the main window running `launch`, started for `program`.
-pub fn open(
-    launch: Launch,
-    program: Program,
-    cx: &mut App,
-) -> anyhow::Result<WindowHandle<Workspace>> {
+pub fn open(launch: Launch, program: Program, cx: &mut App) -> anyhow::Result<Opening<Workspace>> {
     let (pty, events) = spawn(
         &launch,
         (80, 24),
@@ -188,7 +187,7 @@ pub fn open(
 
 /// A session Windows handed over: a new row in the main window, else the first one.
 #[cfg(windows)]
-pub fn adopt(handoff: crate::defterm::Handoff, cx: &mut App) -> anyhow::Result<()> {
+pub fn adopt(handoff: crate::defterm::Handoff, cx: &mut App) -> Startup {
     let crate::defterm::Handoff {
         pty,
         launcher,
@@ -214,32 +213,37 @@ pub fn adopt(handoff: crate::defterm::Handoff, cx: &mut App) -> anyhow::Result<(
             main.update(cx, |workspace, window, cx| {
                 workspace.adopt(started, window, cx)
             })?;
-            main
+            Task::ready(Ok(main))
         }
         None => open_started(started, Program::default(), cx)?,
     };
-    main.update(cx, |_, window, _| window.activate_window())?;
-    cx.activate(true);
-    // A copy COM started may lack Windows' leave to take the front.
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(SETTLE).await;
-        let front = main.update(cx, |_, window, _| {
-            let front = window.is_window_active();
-            if !front {
-                window.request_attention();
-            }
-            front
-        });
-        match front {
-            Ok(true) => log::info!("app: a handed session's window is in front"),
-            Ok(false) => {
-                log::warn!("app: Windows kept a handed session's window behind; it flashes")
-            }
-            Err(error) => log::error!("app: a handed session's window went: {error:#}"),
-        }
-    })
-    .detach();
-    Ok(())
+    Ok(cx.spawn(async move |cx| {
+        let main = main.await?;
+        main.update(cx, |_, window, _| window.activate_window())?;
+        cx.update(|cx| cx.activate(true));
+        // A copy COM started may lack Windows' leave to take the front.
+        cx.update(|cx| {
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(SETTLE).await;
+                let front = main.update(cx, |_, window, _| {
+                    let front = window.is_window_active();
+                    if !front {
+                        window.request_attention();
+                    }
+                    front
+                });
+                match front {
+                    Ok(true) => log::info!("app: a handed session's window is in front"),
+                    Ok(false) => {
+                        log::warn!("app: Windows kept a handed session's window behind; it flashes")
+                    }
+                    Err(error) => log::error!("app: a handed session's window went: {error:#}"),
+                }
+            })
+        })
+        .detach();
+        Ok(())
+    }))
 }
 
 /// The folder a `file://` URL the system hands over names, as macOS does a folder dropped on the icon.
@@ -271,8 +275,8 @@ fn open_started(
     (pty, events, launch): (crate::term::Pty, crate::term::Events, Launch),
     program: Program,
     cx: &mut App,
-) -> anyhow::Result<WindowHandle<Workspace>> {
-    open_main_window(cx, |window, cx| {
+) -> anyhow::Result<Opening<Workspace>> {
+    open_main_window(cx, move |window, cx| {
         cx.new(|cx| {
             keep_bounds(window, cx);
             Workspace::new((pty, events, launch), program, window, cx)
@@ -282,8 +286,8 @@ fn open_started(
 
 pub(crate) fn open_main_window<V: Render + 'static>(
     cx: &mut App,
-    view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
-) -> anyhow::Result<WindowHandle<V>> {
+    view: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> anyhow::Result<Opening<V>> {
     let (bounds, display_id) = opening_bounds(cx);
     let background = blur::appearance(SettingsStore::get(cx));
     let least = px(*settings::WINDOW.start());
@@ -305,19 +309,22 @@ pub(crate) fn open_main_window<V: Render + 'static>(
     // Windows' wheel settings, read where gpui reads its own.
     #[cfg(windows)]
     crate::term::keep_wheel()?;
-    let window = cx.open_window(options, |window, cx| {
+    let opening = cx.open_window(options, move |window, cx| {
         window.set_app_id(APP_ID);
         window
             .observe_window_appearance(|_, cx| themes::apply(cx))
             .detach();
         view(window, cx)
-    })?;
-    log::info!(
-        "app: main window open at {:?}, blur: {background:?} on {}",
-        bounds,
-        std::env::consts::OS
-    );
-    Ok(window)
+    });
+    Ok(cx.spawn(async move |_| {
+        let window = opening.await?;
+        log::info!(
+            "app: main window open at {:?}, blur: {background:?} on {}",
+            bounds,
+            std::env::consts::OS
+        );
+        Ok(window)
+    }))
 }
 
 /// The kept size and place on its display, else centered on the primary.

@@ -14,7 +14,7 @@ Loomterm 继承 ELYTerminal 的 Emulator、GUI 和平台基础设施。Herdr 状
 
 | 层 | 选型与原则 |
 | --- | --- |
-| GUI Runtime | GPUI / GPUI Platform 0.3.14，保留 ELY 的 Windows、macOS、Linux 平台 Fork |
+| GUI Runtime | GPUI / GPUI Platform 0.3.0，根 Workspace 统一固定 [ELY 补丁](upstream.md) |
 | GUI 组件 | Ely-GPUI-Components 0.2.0 |
 | 语言 | Rust，工具链按固定上游和兼容性验证确定 |
 | Terminal Engine | ELYTerminal 当前采用的 Alacritty Terminal Fork |
@@ -30,7 +30,7 @@ Client 和 Daemon 使用产品名称 `Loomterm` 和各平台独立的配置、�
 
 采用 ELYTerminal 0.2.8 的功能与依赖。Terminal Engine 固定 Alacritty Terminal 0.26.0，VTE 固定 0.15.0，Windows 使用 Microsoft ConPTY 1.24.261001001。完整 SHA、Features、平台 Patch 和许可见 [上游来源](upstream.md)。
 
-复用现有 ELYTerminal 界面及交互。新增 UI 使用 Ely-GPUI-Components，与应用共用 GPUI 0.3.14。沿用上游设计与许可证，保留可追踪的源码变更。
+复用现有 ELYTerminal 界面及交互。新增 UI 使用 Ely-GPUI-Components，与应用共用 GPUI 0.3.0。沿用上游设计与许可证，保留可追踪的源码变更。
 
 ## 3. 总体架构
 

@@ -28,7 +28,7 @@ fn application() -> gpui::Application {
 }
 
 /// Starts the app; on macOS a folder `dropped` on the icon before it started names the first session's.
-fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
+fn run(dropped: &mut Vec<String>, cx: &mut App) -> app::Startup {
     let mode = std::env::args_os().nth(1);
     let workspace_flag = mode.as_deref() == Some(std::ffi::OsStr::new("--workspace"));
     let embedded = mode.as_deref() == Some(std::ffi::OsStr::new("--embedded"));
@@ -45,7 +45,7 @@ fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
         log::info!("app: COM started this copy for a console session");
         app::start(cx)?;
         loomterm::defterm::listen(cx)?;
-        return wait_for_handoff(cx);
+        return Ok(gpui::Task::ready(wait_for_handoff(cx)));
     }
     let (root, mut asked) = if !embedded {
         let args = std::env::args_os().skip(1 + usize::from(workspace_flag));
@@ -101,11 +101,13 @@ fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
                     written: false,
                 };
                 let main = app::open(started, program, cx)?;
-                main.update(cx, |workspace, window, cx| {
-                    workspace.restore(saved, window, cx)
-                })?;
-                cx.activate(true);
-                return Ok(());
+                return Ok(cx.spawn(async move |cx| {
+                    main.await?.update(cx, |workspace, window, cx| {
+                        workspace.restore(saved, window, cx)
+                    })?;
+                    cx.update(|cx| cx.activate(true));
+                    Ok(())
+                }));
             }
             Err(error) => log::error!("sessions: the first pane left does not start: {error:#}"),
         }
@@ -138,13 +140,16 @@ fn run(dropped: &mut Vec<String>, cx: &mut App) -> anyhow::Result<()> {
         (launch, program)
     };
     let main = app::open(launch, program, cx)?;
-    if let Some(title) = asked.title {
-        main.update(cx, |workspace, window, cx| {
-            workspace.name_shown(title, window, cx)
-        })?;
-    }
-    cx.activate(true);
-    Ok(())
+    Ok(cx.spawn(async move |cx| {
+        let main = main.await?;
+        if let Some(title) = asked.title {
+            main.update(cx, |workspace, window, cx| {
+                workspace.name_shown(title, window, cx)
+            })?;
+        }
+        cx.update(|cx| cx.activate(true));
+        Ok(())
+    }))
 }
 
 /// The sessions the last run left, while the settings ask for them, and their first pane's program, arguments and folder.
@@ -206,14 +211,19 @@ fn main() {
         while let Ok(url) = urls.try_recv() {
             dropped.push(url);
         }
-        if let Err(error) = run(&mut dropped, cx) {
-            if let Err(shown) = app::refused(&error, cx) {
-                log::error!("app: the refusal shows no dialog: {shown:#}");
-                std::process::exit(1);
-            }
-            return;
-        }
+        let startup = run(&mut dropped, cx);
         cx.spawn(async move |cx| {
+            let result = match startup {
+                Ok(opening) => opening.await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
+                if let Err(shown) = cx.update(|cx| app::refused(&error, cx)).await {
+                    log::error!("app: the refusal shows no dialog: {shown:#}");
+                    std::process::exit(1);
+                }
+                return;
+            }
             let later = futures::stream::iter(dropped).chain(urls);
             futures::pin_mut!(later);
             while let Some(url) = later.next().await {

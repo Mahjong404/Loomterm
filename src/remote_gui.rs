@@ -71,7 +71,7 @@ pub fn state_dir(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Pat
     Ok(root)
 }
 
-pub fn open(root: PathBuf, cx: &mut App) -> anyhow::Result<()> {
+pub fn open(root: PathBuf, cx: &mut App) -> app::Startup {
     app::register_fonts(cx)?;
     crate::settings::SettingsStore::init(cx)?;
     crate::i18n::init(cx);
@@ -102,55 +102,59 @@ pub fn open(root: PathBuf, cx: &mut App) -> anyhow::Result<()> {
         }),
         ..Default::default()
     };
-    let window = cx.open_window(options, |window, cx| {
+    let window = cx.open_window(options, move |window, cx| {
         window.set_app_id(app::APP_ID);
         cx.new(|cx| RemoteTerminal::new(connection, Some(updates), theme, window, cx))
     });
-    if let Err(error) = window {
-        quit.close();
-        return Err(error).context("open Loomterm remote window");
-    }
-    cx.set_app_identity(app::APP_ID, "Loomterm");
-    cx.on_system_notification_response(|response, cx| {
-        let tag = response.tag;
-        for window in cx
-            .windows()
-            .into_iter()
-            .filter_map(|window| window.downcast::<RemoteTerminal>())
-        {
-            if window
-                .update(cx, |view, window, cx| {
-                    if view.notification_pressed(&tag, cx) {
-                        window.activate_window();
-                        true
-                    } else {
-                        false
+    Ok(cx.spawn(async move |cx| {
+        if let Err(error) = window.await {
+            quit.close();
+            return Err(error).context("open Loomterm remote window");
+        }
+        cx.update(move |cx| {
+            cx.set_app_identity(app::APP_ID, "Loomterm");
+            cx.on_system_notification_response(|response, cx| {
+                let tag = response.tag;
+                for window in cx
+                    .windows()
+                    .into_iter()
+                    .filter_map(|window| window.downcast::<RemoteTerminal>())
+                {
+                    if window
+                        .update(cx, |view, window, cx| {
+                            if view.notification_pressed(&tag, cx) {
+                                window.activate_window();
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                        .unwrap_or(false)
+                    {
+                        break;
                     }
-                })
-                .unwrap_or(false)
-            {
-                break;
-            }
-        }
-    });
-    cx.on_app_quit(move |_| {
-        quit.close();
-        let completed = completed.take();
-        async move {
-            if let Some(completed) = completed {
-                let _ = completed.await;
-            }
-        }
-    })
-    .detach();
-    cx.on_window_closed(|cx, _| {
-        if cx.windows().is_empty() {
-            cx.quit();
-        }
-    })
-    .detach();
-    cx.activate(true);
-    Ok(())
+                }
+            });
+            cx.on_app_quit(move |_| {
+                quit.close();
+                let completed = completed.take();
+                async move {
+                    if let Some(completed) = completed {
+                        let _ = completed.await;
+                    }
+                }
+            })
+            .detach();
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
+        Ok(())
+    }))
 }
 
 struct RemoteTerminal {

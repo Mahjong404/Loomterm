@@ -73,13 +73,25 @@ fn open_window(cx: &mut App) {
         window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
     };
-    match cx.open_window(options, |window, cx| {
+    struct OpeningSettings;
+    impl gpui::Global for OpeningSettings {}
+    if cx.has_global::<OpeningSettings>() {
+        return;
+    }
+    cx.set_global(OpeningSettings);
+    let opening = cx.open_window(options, |window, cx| {
         window.set_app_id(APP_ID);
         cx.new(|cx| SettingsWindow::new(window, cx))
-    }) {
-        Ok(_) => log::info!("settings: the window opens"),
-        Err(error) => log::error!("settings: the window did not open: {error:#}"),
-    }
+    });
+    cx.spawn(async move |cx| {
+        let result = opening.await;
+        cx.update(|cx| cx.remove_global::<OpeningSettings>());
+        match result {
+            Ok(_) => log::info!("settings: the window opens"),
+            Err(error) => log::error!("settings: the window did not open: {error:#}"),
+        }
+    })
+    .detach();
 }
 
 /// The settings window: categories in one column, the open one's rows in the next, each scrolling on its own.
