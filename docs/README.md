@@ -12,7 +12,8 @@
 | [上游](zh_cn/upstream.md) | 来源、固定版本、平台 Fork、本地修改、兼容性和许可证。依赖与工具链变化时更新。 |
 | [未来功能](zh_cn/todo.md) | 按功能组织的用户已确认设想及明确延期的产品缺陷，维护规则见该文档。 |
 | [安装](zh_cn/install.md) / [功能](zh_cn/features.md) / [快捷键](zh_cn/keys.md) / [开发](zh_cn/develop.md) | Loomterm 当前安装与卸载、用户功能、默认快捷键、开发构建和验收。 |
-| `zh_cn/quick-look.md` | 本地即时报告。每次覆盖当前内容，会话回复给出文件路径。Git 忽略各语言目录中的报告。 |
+| handoff.md | 规划侧每轮覆盖任务基线、边界与验收条件。执行侧只读，Git 忽略。 |
+| quick-look.md | 执行侧每轮覆盖详细报告、验证记录与下一步。仅留本地，Git 忽略。 |
 | `clear.md` | 本地工程空间维护 SOP 入口，由专门的清理会话维护。Git 忽略此文件。 |
 
 编辑 `docs/` 前，先读本页，再查找已有文档及对应章节或条目。优先更新现有内容，重叠内容合并到职责对应的文档。移动或删除重复、失效内容时一并修正引用。正式技术文档在 `zh_cn/` 和 `en_us/` 中使用相同文件名。先写中文，同次更新英文的技术语义、状态和链接。项目简介和开发入口放在根目录中英文 README。
@@ -23,18 +24,16 @@
 
 ### 项目记录
 
-- Git Commit 保存精确的变更。功能通过 GitHub Flow 和 Squash and Merge 交付。新 Squash 提交优先使用 Conventional Commits，例如 `feat`、`fix`、`perf`、`refactor`、`docs`、`test`、`build`、`ci`、`chore`。保留既有提交历史。
+- Git Commit 保存精确的变更。普通功能通过 GitHub Flow 和 Squash 合入 `main`。重构阶段内小 PR 以精简英中双语 Squash 提交合入 `stage/rN`。阶段汇总 PR 经用户明确许可，以完整双语 Merge Commit 合入 `main`。新 Squash 提交优先使用 Conventional Commits，例如 `feat`、`fix`、`perf`、`refactor`、`docs`、`test`、`build`、`ci`、`chore`。保留既有提交历史。
 - PR 记录交付内容、设计、用户影响、审查、验收、限制及关联 Issue。Issue 记录复现、讨论和跟踪结果。
 - 正式版本按 SemVer 命名，`vX.Y.Z` Tag 固定实际发布的提交。发布后保留 Tag 和资产，修复通过新版本交付。
 - [GitHub Releases](https://github.com/Mahjong404/Loomterm/releases) 是正式用户更新日志的权威来源。根据相邻 Tag 的实际变更和相关 PR、Issue，筛选用户关心的变化，编写中英文 Release Notes。目前不并行维护手工 CHANGELOG。
 
 ### 重要文档变更
 
-交付时在会话回复中用“重要文档变更”小节显著告知对 `architecture.md`、`adr.md`、`design.md`、`todo.md` 的实质性变更，包括条目的新增、修改、删除、合并、移动和替换。逐项写明文档、变更性质、主要内容、对当前设计和后续开发的影响，并链接对应文档。中英文可合并汇报。四类文档均无实质性变化时简洁说明。
+在 `docs/quick-look.md` 与聊天中保留“重要文档变更”。报告逐项记录 `architecture.md`、`adr.md`、`design.md`、`todo.md` 的实质变化、性质、影响和链接，双语可合报。聊天仅列核心状态、异常与待裁决项、重要文档变更简报和报告链接。四类均未变时简要说明。重大设计与 TODO 仍遵守原有授权要求。
 
-在 Quick Look 也保留独立的“重要文档变更”小节。项目阶段、交付、实现、本地验收、各平台 CI、PR 状态、审查入口、性能、问题和下一步按本轮实际需要组织。性能数据附负载、构建模式和测量口径。会话回复与 Quick Look 各自包含告知，重大设计及 TODO 变更仍须事先获得原规则要求的授权。
-
-工程变更通过 GitHub Flow 和 Squash and Merge 交付。构建相关候选在 Ready PR 中接受多平台 CI，文档候选采用轻量检查。合并前报告最终候选的实现、CI 和验收限制，并等待用户许可。涉及可感知交互时，在用户 Windows 桌面打开隔离数据的实际构建供审查。PR 承载工程变更说明，Quick Look 仅更新当下状态。
+执行侧将基线、详细实验和性能口径、提交、PR 与 CI 链接、重跑依据与结果、审查入口、限制和下一步覆盖写入本地报告。按 [AGENTS.md](../AGENTS.md) 自主完成授权内可逆无损的工程工作。仅在不可回滚或高风险外部与系统动作、设计初审或二次编排发现实质问题、指定交付门禁时停下确认。可感知交互用真实 Windows 桌面的隔离构建审查。验证深度不授予合并权限，构建相关 Ready PR 仍跑四平台 CI，文档 PR 走轻量检查。
 
 ### 界面问题截图
 
@@ -52,7 +51,8 @@
 | [Upstream](en_us/upstream.md) | Provenance, version pins, platform forks, local patches, compatibility, and licenses. Update when dependencies or toolchains change. |
 | [Future features](en_us/todo.md) | User-confirmed ideas and explicitly deferred product defects, grouped by function and maintained under the rules in that document. |
 | [Install](en_us/install.md) / [Features](en_us/features.md) / [Keys](en_us/keys.md) / [Development](en_us/develop.md) | Current Loomterm installation and removal, product features, default shortcuts, and development build and acceptance guides. |
-| `zh_cn/quick-look.md` | Local project snapshot. Replace the previous snapshot on each write and link the file from the chat. Git ignores quick-look files in both language directories. |
+| handoff.md | Planning replaces the local brief each round with the baseline, scope and acceptance criteria. Executors only read it. Git ignores it. |
+| quick-look.md | Executors replace this local report each round with detailed results, evidence and next steps. Git ignores it. |
 | `clear.md` | Local workspace cleanup instructions maintained in dedicated cleanup sessions. Git ignores this file. |
 
 Before editing `docs/`, read this page and look for an existing document and corresponding section or entry. Update it first and consolidate overlaps under the responsible document. Fix links when moving or removing duplicate or obsolete content. Use matching filenames in `zh_cn/` and `en_us/` for formal technical documents. Write Chinese first and update the English technical meaning, status, and links in the same change. Keep the project introduction and developer entry points in the two root READMEs.
@@ -63,18 +63,16 @@ State the design, evidence, implementation, and consequences directly. Distingui
 
 ### Project records
 
-- Git commits record the exact changes. Deliver features with GitHub Flow and Squash and Merge. Prefer Conventional Commits for new squash commits, such as `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, and `chore`. Keep existing history.
+- Git commits record the exact changes. Use GitHub Flow and squash regular features into `main`. Squash small refactoring PRs into `stage/rN` with concise English and Chinese summaries. A stage PR requires explicit user approval and a merge commit with full English and Chinese descriptions to enter `main`. Prefer Conventional Commits for new squash commits, such as `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, and `chore`. Keep existing history.
 - A PR records what shipped, its design, user impact, review, validation, limits, and related issues. An issue records reproduction, discussion, and resolution.
 - Releases follow SemVer. Tags use `vX.Y.Z` and identify the actual release commit. Keep published tags and assets intact. Deliver fixes in a new version.
 - [GitHub Releases](https://github.com/Mahjong404/Loomterm/releases) is the authoritative user-facing changelog. Use the changes between consecutive tags and their PRs and issues to write English and Chinese notes for users. This project keeps a single release history in GitHub Releases.
 
 ### Important document changes
 
-At delivery, give substantive changes to `architecture.md`, `adr.md`, `design.md`, and `todo.md` a prominent “Important document changes” section in the session reply. Cover additions, edits, removals, merges, moves, and replacements. Name each document, describe the type and substance of the change, explain its effect on current design and future work, and link the document. Report paired translations together. State briefly when all four are substantively unchanged.
+Keep an “Important document changes” section in both `docs/quick-look.md` and chat. Record the nature, impact and links for substantive changes to `architecture.md`, `adr.md`, `design.md` and `todo.md` in the report. Cover translations together. Limit chat to status, exceptions or decisions, a short document summary and the report link. Say when all four are unchanged. Existing approval rules for major designs and TODO entries still apply.
 
-Give Quick Look its own “Important document changes” section. Organize project stage, delivery, implementation, local acceptance, per-platform CI, PR status, review access, performance, issues, and next work as the task warrants. Describe workload, build mode, and measurement boundaries for performance results. Include the notice in both places. Existing approval requirements for major design changes and TODO entries still apply.
-
-Use GitHub Flow and Squash and Merge. A ready PR runs multi-platform CI for build changes and lightweight validation for documentation. Before merging, report the final candidate's implementation, CI results, and acceptance limits, and wait for the user's approval. For changes to user-facing interaction, open the actual build with isolated data on the user's Windows desktop for review. Keep the engineering change description in the PR and the current status in Quick Look.
+Executors replace the local report with baselines, experiments, performance conditions, commits, PR and CI links, retry reasons and outcomes, review access, limits and next steps. Follow [AGENTS.md](../AGENTS.md) autonomously for authorized, reversible work that preserves data. Pause for irreversible or high-risk external or system actions, substantive issues discovered during initial design review or replanning, and explicit delivery gates. Review user-facing interactions on the actual Windows desktop with isolated data. Validation levels grant no merge permission. Build-related ready PRs still run four-platform CI. Documentation PRs use lightweight checks.
 
 ### Screenshots for interface issues
 

@@ -20,7 +20,7 @@ Loomterm 是面向开发者、终端重度用户及 AI Coding Agent 工作流的
 - [Upstream](docs/zh_cn/upstream.md) 记录来源、依赖和构建基线。
 - [TODO](docs/zh_cn/todo.md) 记录用户确认的未来功能。
 
-本地 `docs/zh_cn/quick-look.md` 提供最近项目状态，`docs/clear.md` 提供工程清理 SOP。
+本地 `docs/handoff.md` 是规划侧交接书，`docs/quick-look.md` 是执行侧报告，`docs/clear.md` 是工程清理 SOP。
 英文技术文档位于 `docs/en_us/`。根目录 README 提供项目介绍及开发入口。
 
 ## 3. 技术栈
@@ -117,11 +117,20 @@ cargo fmt --all -- --check
 用 `cargo test --locked -p loomterm-runtime` 独立验证 Runtime。默认入口和进程内对照的 Smoke 命令见[开发指南](docs/zh_cn/develop.md#原生验收)。
 Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继承的外部目标配置。
 
-- 优先复用测试和 Smoke，按改动范围增加针对性回归。
+按风险选择验证深度，复用测试和 Smoke。验证深度不自动授予合并权限。
+
+- V1 静态审查、格式、差异、链接与引用检查。涉及代码至少运行针对性 `cargo check`。
+- V2 相关 crate 编译、格式、Clippy、单测和 INV-01 依赖闭包检查。新无头 crate 首次入仓的同一 PR 扩展门禁。
+- V3 在隔离的 `LOOMTERM_ROOT` 下验证真实子进程、PTY、IPC 与负向路径。
+- V4 真实平台专项实验、故障注入、资源与性能观测，核对阶段候选四平台 CI gate。R0 专项原型不代表产品验收。
+- V5 Release 构建、真实 Windows 桌面隔离人工审查及安装、升级、卸载全链路验收。
+
+执行要求
+
 - 按风险选取可重复的测试，完成本地审查和验收后集中推送候选，减少重复 CI。
 - Ready PR 执行所需 CI。构建相关候选验证 Windows x64、Windows ARM64、Linux x64 和 macOS ARM64。
 - Windows x64 MSVC 本地及远端 CI 是构建相关变更的合并门槛。其他平台例外须在合并前说明并获用户许可。
-- 区分静态检查、模拟测试和实际原生验证。
+- 确认托管 Runner 容量、排队取消或平台临时网络等基础设施故障时，自主运行 `gh run rerun <run-id> --failed`，同一 Head 最多两次，记录原因、链接和结果。仍失败则报告阻塞。真实缺陷按授权诊断修复，禁止用重跑掩盖失败。
 - 使用隔离的产品数据目录和可控的测试进程。
 - 改动系统注册、Explorer 或 PATH 的测试须在隔离环境运行或获得明确授权。
 - 保持基线和新实现的性能测试条件可比。
@@ -130,10 +139,11 @@ Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继
 ## 8. Git 工作流
 
 `origin` 指向 `Mahjong404/Loomterm`，`upstream` 指向 `ELY-Open-Source/ELYTerminal`。
-`main` 是正式集成分支。独立功能从当前 `main` 建立 `features/<name>`。
+`main` 是正式集成分支。普通功能从最新 `main` 建立 `features/<name>`，按 GitHub Flow 经 PR、CI 和 Squash and Merge 回到 `main`。
 
-- 使用 GitHub Flow。集中提交并推送 Feature 分支，使用 PR、CI 和 Squash and Merge 交付至 `main`。
-- PR 合并前说明实现、用户可感知变化、当前候选的本地和远端验收、限制以及重要文档变更，等待用户许可。
+- 重构每阶段从最新 `main` 建立 `stage/rN`（如 `stage/r0`）。从阶段分支切出小分支，以独立 PR 回到该阶段，Squash 提交保留精简英文和中文说明。
+- 阶段汇总 PR 从 `stage/rN` 合入 `main`，使用完整英中双语 Merge Commit，说明交付范围、用户影响、验证、限制与回退方式。须取得用户明确许可。
+- PR 合并前说明实现、用户可感知变化、当前候选的本地和远端验收、限制以及重要文档变更，按用户已明确的授权和放行条件执行，保留指定确认节点。
 - GUI、输入、绘制、滚动等可感知变更须在用户真实 Windows 桌面打开最终候选 Build，使用隔离数据并保留审查窗口。纯 Runtime、Daemon、IPC、CI 或文档变更走功能和验收告知。
 - 新 Squash 提交优先使用 Conventional Commits。Tag、发行说明和记录归属遵循[项目记录](docs/README.md#项目记录)。
 - 合并前核对 PR Head、base 和 CI。合并后同步本地 `main`，清理已合并分支。
@@ -149,7 +159,7 @@ Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继
 - Architecture 描述正式设计，Design 记录当前详细设计。
 - ADR 记录重要决策的理由和影响，Upstream 记录来源及兼容性。
 - TODO 只记录用户确认的未来功能，新增或补充内容须经同意。
-- Quick Look 记录当前项目状态，每次覆盖并保留在本地。
+- `docs/handoff.md` 由规划侧每轮覆盖，执行侧只读。`docs/quick-look.md` 由执行侧每轮覆盖。两者均留在本地，不入 Git。
 - 新增独立技术文档须经用户同意。文档直接陈述设计、证据及影响。
 
 仅在长期开发规范、核心技术栈、主要源码结构、常用构建或阅读入口、Git 工作流变化时更新本文件。
@@ -162,5 +172,7 @@ Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继
 - 重大产品语义、架构约束及功能范围变更与用户确认。
 - 优先保障性能、可用性和资源占用，按当前需求推进。
 - 代码、验收和必要文档齐备后及时集成。
-- 用 Quick Look 记录实际结果、各平台 CI、PR 状态、审查入口、问题及下一项工作。
+- 对授权内可逆、无损的常规工作自主推进，包括无冲突 PR 更新、隔离验证、格式、Lint、编译与测试修复，以及 第 7 节 允许的 CI 重跑。
+- 仅在不可回滚或高风险外部与系统操作、首次审阅设计或二次编排发现实质矛盾或高风险、明确交付门禁（阶段入干、真实桌面目检等）停下确认。指出证据、影响和可选方案。
+- 先读规划侧的 `docs/handoff.md`。将详细核查、实验记录、基线表、提交与 PR、CI 链接和重跑、验收结果、限制、重要文档变更与下一步覆盖写入 `docs/quick-look.md`。聊天只报核心状态、异常或待裁决项、重要文档变更摘要和报告链接。
 - 按本地 `docs/clear.md` 管理临时产物和工程空间。
