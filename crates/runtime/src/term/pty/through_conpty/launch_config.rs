@@ -14,6 +14,51 @@ use crate::term::shell::{install, launch};
 const DEADLINE: Duration = Duration::from_secs(12);
 
 #[test]
+fn explicit_job_binds_the_shell_and_never_falls_back_to_unbound_creation() {
+    use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::{
+        JobObjects::{CreateJobObjectW, IsProcessInJob},
+        Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+
+    let launch = cmd();
+    let start = |job| {
+        spawn_in_job(
+            &launch,
+            (80, 24),
+            (8, 16),
+            RuntimeConfig::default(),
+            TerminalPalette::default(),
+            job,
+        )
+    };
+    // SAFETY: create a fresh unnamed Job with a single owned handle.
+    let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    assert!(!raw.is_null());
+    let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let (pty, _events) = start(job.as_handle()).unwrap();
+    // SAFETY: the command stays active until the test requests exit.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pty.pid) };
+    assert!(!process.is_null());
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let mut member = 0;
+    // SAFETY: both handles remain live and the membership slot is writable.
+    assert_ne!(
+        unsafe { IsProcessInJob(process.as_raw_handle(), job.as_raw_handle(), &mut member) },
+        0
+    );
+    assert_ne!(member, 0);
+    until("bound Shell", || grid_contains(&pty, "RUNTIME_READY"));
+    pty.user_input(b"exit 9\r".to_vec());
+    let Some(ShutdownOutcome::Exited(Some(status))) = pty.wait_for_shutdown(DEADLINE) else {
+        panic!("bound Shell did not exit");
+    };
+    assert_eq!(status.code(), Some(9));
+    // A process handle is not a Job. Creation must report the kernel error.
+    assert!(start(process.as_handle()).is_err());
+}
+
+#[test]
 fn windows_headless_launch_and_config() {
     isolated(
         "term::pty::through_conpty::launch_config::windows_headless_launch_and_config",

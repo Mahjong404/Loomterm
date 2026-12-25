@@ -15,6 +15,9 @@ members = [
     "crates/loom-core",
     "crates/loom-api",
     "crates/loom-platform",
+    "crates/loom-protocol",
+    "apps/loomterm-service",
+    "apps/loomterm-cli",
 ]
 
 [workspace.package]

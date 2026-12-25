@@ -3793,6 +3793,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-protocol"
+version = "0.0.1"
+dependencies = [
+ "loom-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "loomterm"
 version = "0.0.1"
 dependencies = [
@@ -3833,6 +3842,19 @@ dependencies = [
  "windows-sys 0.61.2",
  "x11rb",
  "xim-ctext",
+]
+
+[[package]]
+name = "loomterm-cli"
+version = "0.0.1"
+dependencies = [
+ "loom-core",
+ "loom-platform",
+ "loom-protocol",
+ "serde_json",
+ "tempfile",
+ "toml 1.1.8+spec-1.1.0",
+ "uuid",
 ]
 
 [[package]]
@@ -3879,6 +3901,21 @@ dependencies = [
  "socket2",
  "sysinfo 0.39.6",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "loomterm-service"
+version = "0.0.1"
+dependencies = [
+ "alacritty_terminal",
+ "loom-api",
+ "loom-core",
+ "loom-platform",
+ "loom-protocol",
+ "loomterm-runtime",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
 ]
 
 [[package]]
