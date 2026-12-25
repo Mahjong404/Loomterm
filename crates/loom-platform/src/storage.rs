@@ -321,3 +321,15 @@ pub fn launcher(root: &Path) -> Result<crate::ipc::ProcessIdentity> {
         .filter(crate::ipc::ProcessIdentity::is_live)
         .ok_or_else(missing)
 }
+
+/// Discovery can precede metadata initialization. In particular, a freshly
+/// enrolled Local environment must never spawn a Service to read its policy.
+pub fn offline_policy(root: &Path) -> Result<Policy> {
+    if let Some(root) = locate(root, false)?
+        && exists(&root.join("policy.toml"))?
+    {
+        Ok(policy::Snapshot::load(&root).policy)
+    } else {
+        Ok(Policy::default())
+    }
+}

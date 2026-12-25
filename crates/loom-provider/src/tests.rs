@@ -235,10 +235,13 @@ fn closing_and_reopening_covers_all_eight_policy_combinations() {
                 p.access.cli_workspace_api = cli;
                 policy_at(dir.path(), &p);
                 host.state
-                    .local(Request {
-                        request_id: Uuid::now_v7().to_string(),
-                        action: new_shell(dir.path()),
-                    })
+                    .local(
+                        &host.local,
+                        Request {
+                            request_id: Uuid::now_v7().to_string(),
+                            action: new_shell(dir.path()),
+                        },
+                    )
                     .unwrap();
                 assert_eq!(call(&mut host, List).is_ok(), cli);
                 call(&mut host, StopWait).unwrap();
@@ -316,4 +319,36 @@ fn partial_exit_contracts_only_dead_pane_and_timeout_preserves_survivor() {
         host.terminate();
         finish(&mut host);
     }
+}
+
+#[test]
+fn local_frames_retain_budget_without_copying_bytes() {
+    let (dir, host) = fixture(ProviderMode::Local);
+    let mut local = LocalBackend(host);
+    let target = call(local.host(), new_shell(dir.path())).unwrap()["terminal_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    local
+        .request(Request {
+            request_id: Uuid::now_v7().to_string(),
+            action: Subscribe {
+                target,
+                view_id: "local".into(),
+                control: true,
+            },
+        })
+        .unwrap();
+    let frame = local.snapshot("local").unwrap();
+    assert!(Arc::ptr_eq(&frame, &frame.clone()));
+    let mut frames = vec![frame];
+    while let Ok(frame) = local.snapshot("local") {
+        assert!(frames.len() < 32);
+        frames.push(frame);
+    }
+    assert_eq!(frames.len(), 16);
+    drop(frames);
+    local.snapshot("local").unwrap();
+    local.close();
+    finish(local.host());
 }

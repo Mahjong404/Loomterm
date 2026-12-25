@@ -7,3 +7,17 @@ publish = false
 
 [dependencies]
 loom-provider = { path = "../../crates/loom-provider" }
+
+[dev-dependencies]
+loom-client = { path = "../../crates/loom-client" }
+loom-protocol = { path = "../../crates/loom-protocol" }
+loom-platform = { path = "../../crates/loom-platform" }
+serde_json = "1"
+tempfile = "3"
+
+[target.'cfg(windows)'.dev-dependencies]
+loomterm-handoff = { path = "../loomterm-handoff", features = ["test-relay"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

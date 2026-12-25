@@ -13,7 +13,7 @@ const TAIL_BYTES: usize = 32 * 1024;
 const INPUT_BYTES: usize = 64 * 1024;
 
 pub struct Terminal {
-    pty: Pty,
+    pub(crate) pty: Pty,
     pub origin: Origin,
 }
 

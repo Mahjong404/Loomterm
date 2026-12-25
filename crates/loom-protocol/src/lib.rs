@@ -117,6 +117,9 @@ pub enum Action {
         view_id: String,
         control: bool,
     },
+    Unsubscribe {
+        view_id: String,
+    },
     RenewMedia {
         view_id: String,
     },
@@ -188,6 +191,7 @@ impl Action {
                 | Self::Read { .. }
                 | Self::Wait { .. }
                 | Self::Subscribe { .. }
+                | Self::Unsubscribe { .. }
                 | Self::RenewMedia { .. }
         )
     }

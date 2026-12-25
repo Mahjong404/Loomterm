@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod env;
 pub mod graphics;
 pub mod herdr;
+pub mod keys;
 pub mod marks;
 pub mod mouse;
 pub mod notify;
@@ -22,6 +23,7 @@ mod tap;
 mod titles;
 #[cfg(unix)]
 pub mod unix;
+pub mod views;
 #[cfg(windows)]
 pub mod wsl;
 

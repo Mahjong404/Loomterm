@@ -1,0 +1,16 @@
+[package]
+name = "loomterm-handoff"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+test-relay = []
+
+[target.'cfg(windows)'.dependencies]
+anyhow = "1"
+loom-client = { path = "../../crates/loom-client" }
+loom-platform = { path = "../../crates/loom-platform" }
+loom-protocol = { path = "../../crates/loom-protocol" }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Threading"] }

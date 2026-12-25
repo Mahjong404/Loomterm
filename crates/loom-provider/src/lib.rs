@@ -1,5 +1,10 @@
 //! Shared, single-owner admission loop. Transport workers never hold
 //! a borrow into the terminal map or the storage transaction.
+mod transport;
+pub use state::views::{LocalFrame, LocalImage};
+use transport::{Lease, Pending, exchange};
+#[cfg(windows)]
+mod handoff;
 mod ids;
 mod layout;
 mod ledger;
@@ -28,6 +33,7 @@ pub struct LocalBackend(Host);
 
 pub struct Host {
     state: State,
+    local: Lease,
     server: Option<Server>,
     hello: Hello,
     clients: Vec<thread::JoinHandle<()>>,
@@ -45,7 +51,7 @@ impl LocalBackend {
     }
     pub fn request(&mut self, req: Request) -> Response {
         self.0.state.connections = self.0.clients.len() + 1;
-        self.0.state.local(req)
+        self.0.state.local(&self.0.local, req)
     }
     pub fn close(&mut self) {
         self.0.state.terminate();
@@ -131,6 +137,7 @@ impl Host {
         let (queue, inbox) = mpsc::sync_channel(MAX_CLIENTS);
         Ok(Self {
             server: Some(server),
+            local: Lease::new(),
             state: State::new(store, hello.clone(), owner),
             hello,
             clients: Vec::new(),
@@ -165,18 +172,12 @@ impl Host {
         self.state.connections = self.clients.len();
         self.state.tick();
         if let Ok(pending) = self.inbox.try_recv() {
-            let Pending {
-                conn,
-                request,
-                return_to,
-            } = pending;
-            let principal = self.state.principal(conn.peer());
-            let reply = self.state.handle(principal, request);
-            let _ = return_to.send((conn, reply));
+            pending.dispatch(&mut self.state);
             return Ok(());
         }
         self.state.settle();
         if self.stopped() {
+            self.state.revoke_all();
             self.server.take();
             return Ok(());
         }
@@ -199,8 +200,25 @@ impl Host {
         Ok(())
     }
     pub fn run(&mut self) -> Result<()> {
+        let signal = if self.state.mode == ProviderMode::Service {
+            Some(loom_platform::shutdown::Shutdown::install().map_err(transport)?)
+        } else {
+            None
+        };
+        let mut shutting_down = false;
         while !self.stopped() {
+            if !shutting_down && signal.as_ref().is_some_and(|s| s.requested()) {
+                shutting_down = true;
+                self.terminate();
+            }
             self.step()?;
+        }
+        self.state.revoke_all();
+        self.server.take();
+        // Disconnect outstanding RPC reply waiters before joining workers.
+        self.inbox = mpsc::sync_channel(0).1;
+        if let Some(s) = signal {
+            s.complete();
         }
         for worker in self.clients.drain(..) {
             let _ = worker.join();
@@ -210,55 +228,5 @@ impl Host {
 }
 
 const MAX_CLIENTS: usize = 32;
-struct Pending {
-    conn: Connection,
-    request: Request,
-    return_to: mpsc::Sender<(Connection, Response)>,
-}
-
-fn exchange(mut conn: Connection, hello: &Hello, queue: &mpsc::SyncSender<Pending>) -> Result<()> {
-    conn.set_deadline(Instant::now() + Duration::from_secs(4));
-    let verified = match receive_open(&mut conn)? {
-        Open::Control(h) => Ok(h),
-        Open::Legacy => return reject_legacy(&mut conn),
-        Open::Media(_) => {
-            return loom_protocol::send_media_header(
-                &mut conn,
-                &Err(LoomError::new(ErrorCode::AccessDenied, "ticket_required")),
-            );
-        }
-    }
-    .and_then(|v| v.verify(hello))
-    .map(|_| hello);
-    send(&mut conn, &verified)?;
-    if verified.is_ok() {
-        let answer = match receive::<Request>(&mut conn) {
-            Ok(request) => {
-                let (return_to, client) = mpsc::channel();
-                let disconnected =
-                    || LoomError::new(ErrorCode::DeliveryUnknown, "service_unavailable");
-                queue
-                    .send(Pending {
-                        conn,
-                        request,
-                        return_to,
-                    })
-                    .map_err(|_| disconnected())?;
-                let (connection, reply) = client
-                    .recv_timeout(Duration::from_secs(10))
-                    .map_err(|_| disconnected())?;
-                conn = connection;
-                reply
-            }
-            Err(error) => Err(error),
-        };
-        conn.set_deadline(Instant::now() + Duration::from_secs(3));
-        send(&mut conn, &answer)?;
-    }
-    conn.set_deadline(Instant::now() + Duration::from_secs(1));
-    let _ = conn.finish_response();
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests;

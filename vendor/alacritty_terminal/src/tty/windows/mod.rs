@@ -52,7 +52,7 @@ pub fn new_in_job(
     conpty::new(config, window_size, Some(job))
 }
 
-pub use conpty::handoff;
+pub use conpty::{handoff, handoff_with_pipes};
 
 impl Pty {
     fn new(
@@ -171,6 +171,13 @@ impl EventedPty for Pty {
 impl OnResize for Pty {
     fn on_resize(&mut self, window_size: WindowSize) {
         self.backend.as_mut().unwrap().on_resize(window_size)
+    }
+
+    fn resize_checked(&mut self, window_size: WindowSize) -> io::Result<()> {
+        if self.conin.has_pending_input() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        self.backend.as_mut().unwrap().resize_checked(window_size)
     }
 }
 

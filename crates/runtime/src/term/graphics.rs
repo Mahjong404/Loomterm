@@ -9,13 +9,14 @@ mod media;
 mod place;
 mod put;
 #[cfg(test)]
-mod r0_views;
+pub(super) mod r0_views;
 mod relate;
 mod reply;
 mod store;
 #[cfg(test)]
 mod tests;
 mod unicode;
+pub(super) use unicode::bounded_runs;
 
 use std::{
     ops::Range,
@@ -37,6 +38,7 @@ pub use unicode::{PLACEHOLDER, Run, runs};
 /// Images and placements: the parser writes them, the view draws.
 #[derive(Debug)]
 pub struct Shared {
+    pub(super) observers: super::views::Observers,
     screens: [Screen; 2],
     alt: bool,
     /// A cell in pixels, as the pty reports it.
@@ -68,6 +70,7 @@ impl Graphics {
 
     fn limited(pid: u32, size: (usize, usize), cell: (u16, u16), limit: usize) -> Self {
         let shared = Shared {
+            observers: Default::default(),
             screens: [Screen::new(limit), Screen::new(limit)],
             alt: false,
             cell: (u32::from(cell.0), u32::from(cell.1)),
@@ -319,6 +322,7 @@ impl alacritty_terminal::term::Graphics for Graphics {
 
     fn scrolled(&mut self, region: &Range<Line>, lines: i32, oldest: Line) {
         let mut shared = self.lock();
+        shared.observers.scrolled(region, lines, oldest);
         let (cell, screen) = (shared.cell, shared.size.1);
         shared
             .screen()
@@ -329,6 +333,7 @@ impl alacritty_terminal::term::Graphics for Graphics {
         let pid = self.pid;
         let mut shared = self.lock();
         let (cell, lines) = (shared.cell, shared.size.1);
+        shared.observers.changed(change);
         match change {
             Change::Screen => shared.screen().screen_cleared(lines, cell),
             Change::History => shared.screen().history_cleared(cell),
@@ -349,13 +354,16 @@ impl alacritty_terminal::term::Graphics for Graphics {
     }
 
     fn anchors(&self) -> Vec<Point> {
-        let shared = self.lock();
-        shared.screens[usize::from(shared.alt)].anchors()
+        let mut shared = self.lock();
+        let mut anchors = shared.screens[usize::from(shared.alt)].anchors();
+        shared.observers.append_anchors(&mut anchors);
+        anchors
     }
 
     fn resized(&mut self, moved: &[Option<Point>], columns: usize, lines: usize) {
         let mut shared = self.lock();
-        shared.screen().resized(moved);
+        let placements = shared.observers.resized(moved);
+        shared.screen().resized(&moved[..placements]);
         shared.size = (columns, lines);
         log::debug!("graphics {}: resized to {columns} by {lines}", self.pid);
     }

@@ -424,6 +424,47 @@ fn add_windows_env_key_value_to_block(block: &mut Vec<u16>, key: &OsStr, value: 
 /// It lasts while any process stays attached, as the server does once the reference goes;
 /// gives back the input and output ends for the handing side.
 pub fn handoff(server: HANDLE, reference: HANDLE, signal: HANDLE) -> Result<(Pty, HANDLE, HANDLE)> {
+    let (conpty, child_watcher) = pack_handoff(server, reference, signal)?;
+    let (conout, conout_pty_handle) = miow::pipe::anonymous(0)?;
+    let (conin_pty_handle, conin) = miow::pipe::anonymous(0)?;
+    let (conpty, conout, conin, _) = start_pipes(conpty, conout, conin, false)?;
+    Ok((
+        Pty::new(conpty, conout, conin, child_watcher, false, None),
+        conin_pty_handle.into_raw_handle() as HANDLE,
+        conout_pty_handle.into_raw_handle() as HANDLE,
+    ))
+}
+
+/// Loomterm COM relay keeps the OpenConsole pipe ends until admission succeeds.
+/// The provider owns only duplicates; no return handles travel in IPC replies.
+pub fn handoff_with_pipes(
+    server: OwnedHandle,
+    reference: OwnedHandle,
+    signal: OwnedHandle,
+    output: OwnedHandle,
+    input: OwnedHandle,
+) -> Result<Pty> {
+    let (conpty, watcher) = pack_handoff(
+        server.into_raw_handle(),
+        reference.into_raw_handle(),
+        signal.into_raw_handle(),
+    )?;
+    // SAFETY: consume the caller's two owned synchronous pipe endpoints once.
+    let (conout, conin) = unsafe {
+        (
+            miow::pipe::AnonRead::from_raw_handle(output.into_raw_handle()),
+            miow::pipe::AnonWrite::from_raw_handle(input.into_raw_handle()),
+        )
+    };
+    let (conpty, conout, conin, _) = start_pipes(conpty, conout, conin, false)?;
+    Ok(Pty::new(conpty, conout, conin, watcher, false, None))
+}
+
+fn pack_handoff(
+    server: HANDLE,
+    reference: HANDLE,
+    signal: HANDLE,
+) -> Result<(Conpty, ChildExitWatcher)> {
     type PackFn = unsafe extern "system" fn(HANDLE, HANDLE, HANDLE, *mut HPCON) -> HRESULT;
     type ReleaseFn = unsafe extern "system" fn(HPCON) -> HRESULT;
     let close_all = |error: Error| {
@@ -477,22 +518,23 @@ pub fn handoff(server: HANDLE, reference: HANDLE, signal: HANDLE) -> Result<(Pty
     if result != S_OK {
         return Err(Error::other(format!("ConptyReleasePseudoConsole failed: {result:#x}")));
     }
-    let (conout, conout_pty_handle) = miow::pipe::anonymous(0)?;
-    let (conin_pty_handle, conin) = miow::pipe::anonymous(0)?;
-    let (conpty, conout, conin, _) = start_pipes(conpty, conout, conin, false)?;
-    Ok((
-        Pty::new(conpty, conout, conin, child_watcher, false, None),
-        conin_pty_handle.into_raw_handle() as HANDLE,
-        conout_pty_handle.into_raw_handle() as HANDLE,
-    ))
+    Ok((conpty, child_watcher))
 }
 
 impl OnResize for Conpty {
     fn on_resize(&mut self, window_size: WindowSize) {
+        if let Err(error) = self.resize_checked(window_size) {
+            log::debug!("{error}");
+        }
+    }
+
+    fn resize_checked(&mut self, window_size: WindowSize) -> Result<()> {
+        // SAFETY: The event loop exclusively owns this live pseudoconsole.
         let result = unsafe { (self.api.resize)(self.handle, window_size.into()) };
         if result != S_OK {
-            log::debug!("resizing pseudoconsole: {result:#x}");
+            return Err(Error::other(format!("resizing pseudoconsole: {result:#x}")));
         }
+        Ok(())
     }
 }
 

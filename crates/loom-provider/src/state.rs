@@ -4,7 +4,10 @@ use loom_core::{Policy, ProviderMode, Workspace};
 use std::sync::Arc;
 mod drain;
 use drain::Phase;
+#[cfg(test)]
+mod media_test;
 mod operations;
+pub(crate) mod views;
 
 pub struct PolicyAuthSnapshot {
     pub policy: Policy,
@@ -44,6 +47,7 @@ struct Completed {
 pub struct State {
     pub store: SafeStore,
     pub connections: usize,
+    views: views::Subscriptions,
     pub mode: ProviderMode,
     phase: Phase,
     ids: Issued,
@@ -73,6 +77,7 @@ impl State {
             hello,
             owner,
             connections: 0,
+            views: views::Subscriptions::default(),
             phase: Phase::Ready,
             idle: Instant::now(),
             live: BTreeMap::new(),
@@ -120,6 +125,7 @@ impl State {
         }
         self.requests.expire();
         self.advance_drain();
+        self.prune_views();
     }
 
     pub fn principal(&self, peer: Option<&Peer>) -> Principal {
@@ -134,12 +140,18 @@ impl State {
         if self.store.reload_policy() == Ok(true) {
             self.snapshot
                 .store(Arc::new(PolicyAuthSnapshot::from(&self.store)));
+            self.prune_views();
         }
     }
     pub fn handle(&mut self, principal: Principal, request: Request) -> Response {
         self.dispatch(principal, request, false)
     }
-    pub fn local(&mut self, request: Request) -> Response {
+    pub fn local(&mut self, lease: &crate::Lease, request: Request) -> Response {
+        self.tick();
+        self.refresh();
+        if Self::is_view(&request.action) {
+            return self.view_request(lease, None, &request.action);
+        }
         self.dispatch(Principal::Owner, request, true)
     }
     fn dispatch(&mut self, principal: Principal, request: Request, desktop: bool) -> Response {
@@ -347,3 +359,4 @@ impl State {
         self.phase = Phase::Wait(Instant::now());
     }
 }
+mod control;

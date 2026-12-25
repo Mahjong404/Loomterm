@@ -3776,6 +3776,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-client"
+version = "0.0.1"
+dependencies = [
+ "loom-core",
+ "loom-platform",
+ "loom-protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "loom-core"
 version = "0.0.1"
 dependencies = [
@@ -3794,6 +3807,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "signal-hook",
  "socket2",
  "tempfile",
  "toml 1.1.8+spec-1.1.0",
@@ -3818,6 +3832,7 @@ dependencies = [
  "alacritty_terminal",
  "arc-swap",
  "loom-api",
+ "loom-client",
  "loom-core",
  "loom-platform",
  "loom-protocol",
@@ -3827,6 +3842,7 @@ dependencies = [
  "tempfile",
  "toml 1.1.8+spec-1.1.0",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3876,6 +3892,7 @@ dependencies = [
 name = "loomterm-cli"
 version = "0.0.1"
 dependencies = [
+ "loom-client",
  "loom-core",
  "loom-platform",
  "loom-protocol",
@@ -3900,6 +3917,17 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "socket2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "loomterm-handoff"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "loom-client",
+ "loom-platform",
+ "loom-protocol",
  "windows-sys 0.61.2",
 ]
 
@@ -3935,7 +3963,15 @@ dependencies = [
 name = "loomterm-service"
 version = "0.0.1"
 dependencies = [
+ "libc",
+ "loom-client",
+ "loom-platform",
+ "loom-protocol",
  "loom-provider",
+ "loomterm-handoff",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

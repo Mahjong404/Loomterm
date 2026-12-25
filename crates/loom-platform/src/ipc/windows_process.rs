@@ -26,11 +26,15 @@ pub(crate) struct Process {
 
 impl Process {
     pub(crate) fn open(pid: u32) -> io::Result<Self> {
+        Self::with_rights(pid, 0)
+    }
+
+    fn with_rights(pid: u32, extra: u32) -> io::Result<Self> {
         // SAFETY: request both liveness and Job query access. OpenProcess
         // returns an owned non-inheritable handle on success.
         let raw = unsafe {
             OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | extra,
                 0,
                 pid,
             )
@@ -43,6 +47,36 @@ impl Process {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Ok(Self { handle, pid })
+    }
+
+    pub(super) fn matches_image(&self, install: &std::path::Path, names: &[&str]) -> bool {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        use windows_sys::Win32::System::Threading::{
+            PROCESS_NAME_WIN32, QueryFullProcessImageNameW,
+        };
+        let mut path = vec![0u16; 32768];
+        let mut len = path.len() as u32;
+        // SAFETY: the process handle and writable path buffer are live.
+        if unsafe {
+            QueryFullProcessImageNameW(
+                self.handle.as_raw_handle(),
+                PROCESS_NAME_WIN32,
+                path.as_mut_ptr(),
+                &mut len,
+            )
+        } == 0
+        {
+            return false;
+        }
+        let Ok(actual) = std::fs::canonicalize(OsString::from_wide(&path[..len as usize])) else {
+            return false;
+        };
+        names.iter().any(|name| {
+            install
+                .join(name)
+                .canonicalize()
+                .is_ok_and(|expected| actual == expected)
+        }) && self.identity().is_ok()
     }
 
     pub(crate) fn identity(&self) -> io::Result<ProcessIdentity> {
@@ -61,6 +95,27 @@ impl Process {
             pid: self.pid,
             started: (u64::from(birth.dwHighDateTime) << 32) | u64::from(birth.dwLowDateTime),
         })
+    }
+}
+
+impl super::super::Peer {
+    /// Only Handoff admission may duplicate from this authenticated relay.
+    /// Pin the original pipe client's process across the rights upgrade.
+    pub fn relay_process(&self) -> io::Result<OwnedHandle> {
+        use windows_sys::Win32::System::Threading::PROCESS_DUP_HANDLE;
+        let exe = std::env::current_exe()?;
+        let install = exe.parent().ok_or(io::ErrorKind::PermissionDenied)?;
+        if !self
+            .process
+            .matches_image(install, &["loomterm-handoff.exe"])
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let relay = Process::with_rights(self.identity.pid, PROCESS_DUP_HANDLE)?;
+        if relay.identity()? != self.identity || self.process.identity()? != self.identity {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(relay.handle)
     }
 }
 

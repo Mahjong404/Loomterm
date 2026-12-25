@@ -15,7 +15,12 @@ if (Test-Path Env:LOOMTERM_ROOT) {
 
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $daemon = Join-Path $build 'loomterm-daemon.exe'
-$handoff = Join-Path $build 'loomterm-handoff.exe'
+$handoff = Join-Path $build 'loomterm-legacy-handoff.exe'
+if (-not (Test-Path -LiteralPath $handoff -PathType Leaf) -and
+    -not (Test-Path -LiteralPath (Join-Path $build '.fingerprint') -PathType Container) -and
+    -not (Test-Path -LiteralPath (Join-Path $build 'loomterm-service.exe') -PathType Leaf)) {
+    $handoff = Join-Path $build 'loomterm-handoff.exe'
+}
 $gui = Join-Path $build 'loomterm.exe'
 foreach ($program in $daemon, $handoff, $gui) {
     if (-not (Test-Path -LiteralPath $program -PathType Leaf)) { throw "Missing $program" }

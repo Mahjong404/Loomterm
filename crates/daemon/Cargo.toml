@@ -7,6 +7,11 @@ license = "MIT"
 publish = false
 default-run = "loomterm-daemon"
 
+# The v0.1 Service relay owns the workspace's loomterm-handoff target.
+[[bin]]
+name = "loomterm-legacy-handoff"
+path = "src/bin/loomterm-handoff.rs"
+
 [dependencies]
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 anyhow = "1"

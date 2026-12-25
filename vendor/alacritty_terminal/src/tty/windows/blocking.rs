@@ -284,6 +284,11 @@ impl<W: Write + Send + 'static> UnblockedWriter<W> {
         *interest = None;
     }
 
+    /// piper advances its read head only after the sink write returns.
+    pub(super) fn has_pending_input(&self) -> bool {
+        !self.pipe.as_ref().unwrap().is_empty()
+    }
+
     /// Try to write to the writer.
     pub fn try_write(&mut self, buf: &[u8]) -> usize {
         let waker = Waker::from(self.interest.clone());

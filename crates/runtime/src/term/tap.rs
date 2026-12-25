@@ -383,6 +383,10 @@ impl<P: OnResize> OnResize for Tapped<P> {
     fn on_resize(&mut self, size: WindowSize) {
         self.inner.on_resize(size);
     }
+
+    fn resize_checked(&mut self, size: WindowSize) -> io::Result<()> {
+        self.inner.resize_checked(size)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -51,6 +51,9 @@ pub struct Peer {
 }
 
 impl Peer {
+    pub fn identity(&self) -> ProcessIdentity {
+        self.identity
+    }
     fn capture(pid: u32) -> io::Result<Self> {
         let process = native::Process::open(pid)?;
         let identity = process.identity()?;
