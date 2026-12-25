@@ -1,0 +1,10 @@
+[package]
+name = "loom-api"
+version.workspace = true
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[dependencies]
+loom-core = { path = "../loom-core" }

@@ -130,13 +130,48 @@ pub fn spawn(
     spawn_with_desktop(launch, (columns, lines), cell, config, palette, None)
 }
 
+/// Start a self-created ConPTY session inside its origin Job. Keep the
+/// Job alive for later membership queries. Failure never retries unbound.
+#[cfg(windows)]
+pub fn spawn_in_job(
+    launch: &Launch,
+    grid: (usize, usize),
+    cell: (u16, u16),
+    config: RuntimeConfig,
+    palette: TerminalPalette,
+    job: std::os::windows::io::BorrowedHandle<'_>,
+) -> anyhow::Result<(Pty, Events)> {
+    spawn_configured(launch, grid, cell, config, palette, None, Some(job))
+}
+
 pub fn spawn_with_desktop(
+    launch: &Launch,
+    grid: (usize, usize),
+    cell: (u16, u16),
+    config: RuntimeConfig,
+    palette: TerminalPalette,
+    desktop: Option<DesktopSink>,
+) -> anyhow::Result<(Pty, Events)> {
+    spawn_configured(
+        launch,
+        grid,
+        cell,
+        config,
+        palette,
+        desktop,
+        #[cfg(windows)]
+        None,
+    )
+}
+
+fn spawn_configured(
     launch: &Launch,
     (columns, lines): (usize, usize),
     cell: (u16, u16),
     config: RuntimeConfig,
     palette: TerminalPalette,
     desktop: Option<DesktopSink>,
+    #[cfg(windows)] job: Option<std::os::windows::io::BorrowedHandle<'_>>,
 ) -> anyhow::Result<(Pty, Events)> {
     // Windows reads the registry afresh, so a folder added since this process opened still reaches a session.
     #[cfg(windows)]
@@ -164,7 +199,14 @@ pub fn spawn_with_desktop(
         env
     };
     let size = fit(columns, lines, cell);
-    let raw = start(launch, env, size).map_err(|error| {
+    let raw = start(
+        launch,
+        env,
+        size,
+        #[cfg(windows)]
+        job,
+    )
+    .map_err(|error| {
         anyhow::anyhow!(
             "pty: cannot start {:?} in {}: {error}",
             launch.program,
@@ -395,7 +437,12 @@ fn start(launch: &Launch, env: HashMap<String, String>, size: WindowSize) -> std
 }
 
 #[cfg(windows)]
-fn start(launch: &Launch, env: HashMap<String, String>, size: WindowSize) -> std::io::Result<Raw> {
+fn start(
+    launch: &Launch,
+    env: HashMap<String, String>,
+    size: WindowSize,
+    job: Option<std::os::windows::io::BorrowedHandle<'_>>,
+) -> std::io::Result<Raw> {
     let options = tty::Options {
         shell: launch.program.clone().map(|(program, args)| {
             // alacritty puts the program into the command line as it is, and Windows reads the first word of it, so a path with a space needs its quotes.
@@ -413,7 +460,10 @@ fn start(launch: &Launch, env: HashMap<String, String>, size: WindowSize) -> std
     };
     #[cfg(test)]
     beside_test()?;
-    let pty = tty::new(&options, size, 0)?;
+    let pty = match job {
+        Some(job) => tty::new_in_job(&options, size, job)?,
+        None => tty::new(&options, size, 0)?,
+    };
     let dll = conpty()?;
     log::info!("pty: ConPTY is {}", dll.display());
     Ok(pty)

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io::{Error, Result};
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, IntoRawHandle, OwnedHandle};
 use std::sync::OnceLock;
 use std::{mem, ptr};
 
@@ -20,7 +20,8 @@ use windows_sys::{s, w};
 
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
-    InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION,
+    InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION,
     STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute,
 };
 
@@ -155,7 +156,7 @@ impl Drop for ProcessAttributes {
     }
 }
 
-pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
+pub fn new(config: &Options, window_size: WindowSize, job: Option<BorrowedHandle<'_>>) -> Result<Pty> {
     let api = ConptyApi::new();
     let mut pty_handle: HPCON = 0;
 
@@ -203,10 +204,15 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
     // PTY process does not inherit any handles from this Alacritty process.
     startup_info_ex.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
 
+    // The attribute list borrows this array through CreateProcessW and
+    // DeleteProcThreadAttributeList. The caller retains ownership of the Job.
+    let jobs = job.map(|handle| [handle.as_raw_handle() as HANDLE]);
+    let count = if jobs.is_some() { 2 } else { 1 };
+
     // Create the appropriately sized thread attribute list.
     unsafe {
         let failure =
-            InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size as *mut usize) > 0;
+            InitializeProcThreadAttributeList(ptr::null_mut(), count, 0, &mut size as *mut usize) > 0;
 
         // This call was expected to return false.
         if failure {
@@ -230,7 +236,7 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
     unsafe {
         success = InitializeProcThreadAttributeList(
             startup_info_ex.lpAttributeList,
-            1,
+            count,
             0,
             &mut size as *mut usize,
         ) > 0;
@@ -254,6 +260,25 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
         ) > 0;
 
         if !success {
+            return Err(Error::last_os_error());
+        }
+    }
+
+    if let Some(handles) = &jobs {
+        // SAFETY: the one-element HANDLE array and its borrowed handle
+        // remain live. Never fall back to creating an unbound process.
+        let updated = unsafe {
+            UpdateProcThreadAttribute(
+                startup_info_ex.lpAttributeList,
+                0,
+                PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+                handles.as_ptr().cast(),
+                mem::size_of_val(handles),
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        };
+        if updated == 0 {
             return Err(Error::last_os_error());
         }
     }

@@ -9,7 +9,16 @@ repository = "https://github.com/Mahjong404/Loomterm"
 publish = false
 
 [workspace]
-members = ["crates/daemon", "crates/runtime"]
+members = [
+    "crates/daemon",
+    "crates/runtime",
+    "crates/loom-core",
+    "crates/loom-api",
+    "crates/loom-platform",
+    "crates/loom-protocol",
+    "apps/loomterm-service",
+    "apps/loomterm-cli",
+]
 
 [workspace.package]
 version = "0.0.1"
