@@ -3,6 +3,15 @@ on:
   pull_request:
     branches: [main, 'stage/**']
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+    inputs:
+      scope:
+        type: choice
+        options: [auto, headless, full]
+        default: auto
+      package:
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -19,6 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       build: ${{ steps.changes.outputs.build }}
+      scope: ${{ steps.changes.outputs.scope }}
       package: ${{ steps.changes.outputs.package }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,30 +38,13 @@ jobs:
       - id: changes
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          TARGET_BRANCH: ${{ github.event.pull_request.base.ref }}
+          TARGET_BRANCH: ${{ github.event.pull_request.base.ref || github.ref_name }}
+          SCOPE: ${{ inputs.scope }}
+          PACKAGE: ${{ inputs.package }}
           READY_PR: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
         run: |
-          git diff --check "$BASE" HEAD
-          git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/loomterm-changes"
-          build=false
-          package=false
-          if [[ $READY_PR == true ]]; then
-            while IFS= read -r -d '' file; do
-              case "$file" in
-                AGENTS.md|README.md|README.*.md|docs/*.md) continue ;;
-                packaging/*|scripts/windows-zip.ps1|scripts/mac-app.sh|scripts/release-licenses.py|assets/icons/*|.github/workflows/ci.yml)
-                  package=true ;;
-              esac
-              build=true
-              # A later file may still require packaging on a stage branch.
-              if [[ $TARGET_BRANCH == main || $package == true ]]; then
-                package=true
-                break
-              fi
-            done < "$RUNNER_TEMP/loomterm-changes"
-          fi
-          echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "package=$package" >> "$GITHUB_OUTPUT"
+          python3 -B scripts/test_ci_scope.py
+          python3 scripts/ci_scope.py changes
 
   build:
     name: ${{ matrix.platform }}
@@ -114,25 +107,26 @@ jobs:
           "LOOMTERM_TEST_POWERSHELL=$exe" >> $env:GITHUB_ENV
       - name: Check formatting
         run: cargo fmt --all -- --check
-      # INV-01: extend the check in the PR introducing each headless crate.
-      - name: Check the headless Runtime dependency closure
+      - name: Check INV-01 and run headless Clippy and tests for headless scope
         shell: bash
+        env:
+          SCOPE: ${{ needs.changes.outputs.scope }}
         run: |
-          cargo tree --locked -p loomterm-runtime --edges normal,build --prefix none > "$RUNNER_TEMP/runtime-dependencies"
-          if grep -E '^(ely-gpui|gpui|ash |d3d12 |metal |wgpu|windows[-_]capture)' "$RUNNER_TEMP/runtime-dependencies"; then
-            echo 'A GUI or renderer dependency reached loomterm-runtime.'
-            exit 1
-          fi
+          python_bin=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then python_bin=python; fi
+          "$python_bin" scripts/ci_scope.py "$SCOPE"
       - name: Check Clippy
+        if: needs.changes.outputs.scope == 'full'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test on Linux
-        if: runner.os == 'Linux'
+        if: needs.changes.outputs.scope == 'full' && runner.os == 'Linux'
         run: xvfb-run -a sh scripts/check.sh test
       - name: Test
-        if: runner.os != 'Linux'
+        if: needs.changes.outputs.scope == 'full' && runner.os != 'Linux'
         shell: bash
         run: sh scripts/check.sh test
       - name: Build
+        if: needs.changes.outputs.scope == 'full'
         run: cargo build --locked
       - name: Build Windows ZIP
         if: needs.changes.outputs.package == 'true' && runner.os == 'Windows'
