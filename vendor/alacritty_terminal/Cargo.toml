@@ -11,6 +11,8 @@ edition = "2024"
 rust-version = "1.95"
 
 [features]
+# Private to the Loomterm runtime test harness.
+writer-probe = []
 default = ["serde"]
 serde = ["dep:serde", "bitflags/serde", "vte/serde"]
 

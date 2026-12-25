@@ -10,10 +10,10 @@ use crate::term::{
 };
 
 mod colors;
-mod console_probe;
+pub(super) mod console_probe;
 mod history;
 mod launch_config;
-mod lifecycle;
+pub(super) mod lifecycle;
 mod metadata;
 mod readiness;
 

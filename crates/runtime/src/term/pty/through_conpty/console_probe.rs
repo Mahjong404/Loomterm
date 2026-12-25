@@ -16,7 +16,11 @@ use super::{colors, history, metadata, readiness, *};
 
 const SCENARIO: &str = "LOOMTERM_CONPTY_TEST_SCENARIO";
 
-pub(super) fn launch(scenario: &str, cwd: &Path, extra_argument: Option<&str>) -> Launch {
+pub(in crate::term::pty) fn launch(
+    scenario: &str,
+    cwd: &Path,
+    extra_argument: Option<&str>,
+) -> Launch {
     let exe = std::env::current_exe().unwrap();
     let mut args = vec![
         "--exact".into(),
@@ -54,6 +58,25 @@ fn console_child() {
     let mut console = Console::open();
     console.send("CONSOLE_PROBE_READY\r\n");
     let code = match scenario.as_str() {
+        "writer" => {
+            console.send("\x1b]7501;state=done:id=job\x07WRITER_READY\r\n");
+            assert_eq!(console.read_until(b"g"), "abcg");
+            console.send("\x1b[c");
+            assert_eq!(
+                console.read_until(b"c"),
+                alacritty_terminal::term::PRIMARY_DEVICE_ATTRIBUTES
+            );
+            console.send("\x1b]7501;?\x07");
+            assert_eq!(console.read_until(b"\x1b\\"), crate::term::status::REPLY);
+            console.next();
+            console.send("\x1b[?2026hWRITER_FINAL\r\n");
+            0
+        }
+        "writer-block" => {
+            console.send("WRITER_READY\r\n");
+            std::thread::sleep(Duration::from_secs(30));
+            1
+        }
         "colors" => colors::child(&mut console, false),
         "colors-other" => colors::child(&mut console, true),
         "history" => history::child(&mut console),

@@ -31,6 +31,8 @@ struct State {
 
 #[derive(Default)]
 pub(crate) struct Worker {
+    #[cfg(test)]
+    pub(super) probe: OnceLock<super::writer_probe::Route>,
     state: Mutex<State>,
     finished: Condvar,
 }
@@ -103,6 +105,11 @@ impl Worker {
     pub(super) fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         let bytes = bytes.into();
         if !bytes.is_empty() {
+            #[cfg(test)]
+            if let Some(probe) = self.probe.get() {
+                probe.reply(bytes.into_owned());
+                return;
+            }
             self.send(Msg::Input(bytes));
         }
     }
