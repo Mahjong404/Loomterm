@@ -3872,6 +3872,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-ui"
+version = "0.0.1"
+dependencies = [
+ "gpui",
+ "loom-api",
+ "loom-core",
+]
+
+[[package]]
 name = "loomterm"
 version = "0.0.1"
 dependencies = [
@@ -3946,6 +3955,21 @@ dependencies = [
  "sha2 0.10.9",
  "socket2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "loomterm-desktop"
+version = "0.0.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "loom-client",
+ "loom-core",
+ "loom-platform",
+ "loom-protocol",
+ "loom-provider",
+ "loom-ui",
+ "serde_json",
 ]
 
 [[package]]

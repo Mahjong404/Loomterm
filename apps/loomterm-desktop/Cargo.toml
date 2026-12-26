@@ -1,0 +1,19 @@
+[package]
+name = "loomterm-desktop"
+version.workspace = true
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+loom-ui = { path = "../../crates/loom-ui" }
+loom-client = { path = "../../crates/loom-client" }
+loom-core = { path = "../../crates/loom-core" }
+loom-platform = { path = "../../crates/loom-platform" }
+loom-provider = { path = "../../crates/loom-provider" }
+loom-protocol = { path = "../../crates/loom-protocol" }
+serde_json = "1"
+

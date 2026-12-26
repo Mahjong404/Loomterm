@@ -21,6 +21,8 @@ members = [
     "apps/loomterm-handoff",
     "apps/loomterm-service",
     "apps/loomterm-cli",
+    "apps/loomterm-desktop",
+    "crates/loom-ui",
 ]
 
 [workspace.package]
