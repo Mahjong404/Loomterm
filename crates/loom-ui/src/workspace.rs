@@ -1,9 +1,13 @@
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, WindowAppearance, div, px, rgb,
+    Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, WindowAppearance, div, px, rgb,
 };
 
-use crate::{Breakpoints, ThemeTokens};
+use crate::{
+    AboutCard, AgentFilter, Breakpoints, SecurityEntry, TerminalGrid, TerminalInput, ThemeTokens,
+    UpdateStatus, group_panes, repository::RepositoryGroup, terminal_canvas::terminal_canvas,
+};
+use std::sync::mpsc;
 
 pub struct WorkspaceView {
     show_sidebar: bool,
@@ -12,7 +16,13 @@ pub struct WorkspaceView {
     settings_open: bool,
     theme: ThemeTokens,
     provider_status: String,
-    terminal_rows: Vec<String>,
+    terminal: TerminalGrid,
+    terminal_input: Option<mpsc::Sender<TerminalInput>>,
+    focus: FocusHandle,
+    repository_groups: Vec<RepositoryGroup>,
+    agent_filter: AgentFilter,
+    security: SecurityEntry,
+    about: AboutCard,
 }
 
 impl WorkspaceView {
@@ -25,6 +35,8 @@ impl WorkspaceView {
         } else {
             ThemeTokens::light()
         };
+        let focus = cx.focus_handle().tab_stop(true);
+        window.focus(&focus, cx);
         cx.notify();
         Self {
             show_sidebar: true,
@@ -33,21 +45,35 @@ impl WorkspaceView {
             settings_open: false,
             theme,
             provider_status: "Connecting to provider…".into(),
-            terminal_rows: vec![
-                "Loomterm Desktop".into(),
-                "Waiting for a terminal view.".into(),
-            ],
+            terminal: TerminalGrid {
+                rows: vec!["Waiting for a terminal view.".into()],
+                ..Default::default()
+            },
+            terminal_input: None,
+            focus,
+            repository_groups: group_panes([("loomterm-desktop-main".into(), None)]),
+            agent_filter: AgentFilter::All,
+            security: SecurityEntry::default(),
+            about: AboutCard::new(env!("CARGO_PKG_VERSION"), std::env::consts::ARCH),
         }
+    }
+
+    pub fn set_terminal_input(&mut self, input: mpsc::Sender<TerminalInput>) {
+        self.terminal_input = Some(input);
     }
 
     pub fn set_terminal_snapshot(
         &mut self,
         provider_status: impl Into<String>,
-        rows: Vec<String>,
+        terminal: TerminalGrid,
         cx: &mut Context<Self>,
     ) {
-        self.provider_status = provider_status.into();
-        self.terminal_rows = rows;
+        let provider_status = provider_status.into();
+        if self.provider_status == provider_status && self.terminal == terminal {
+            return;
+        }
+        self.provider_status = provider_status;
+        self.terminal = terminal;
         cx.notify();
     }
 
@@ -121,11 +147,44 @@ impl WorkspaceView {
                 cx,
             ))
             .child(div().flex_1())
-            .child(
-                div()
-                    .text_color(rgb(tokens.text_secondary))
-                    .child("Safety · trusted sessions and approvals"),
-            )
+            .child(div().text_color(rgb(tokens.text_secondary)).child(format!(
+                "Safety · {} trusted · {} approvals{}",
+                self.security.trusted().len(),
+                self.security.pending_approvals(),
+                if self.security.is_draining() {
+                    " · Draining(Wait)"
+                } else {
+                    ""
+                }
+            )))
+    }
+
+    fn repository_surface(&self, tokens: ThemeTokens) -> impl IntoElement {
+        let groups = self.repository_groups.iter().map(|group| {
+            div().text_color(rgb(tokens.text_secondary)).child(format!(
+                "{} · {} panes",
+                group.label,
+                group.panes.len()
+            ))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child("Repository · Agent · Terminals")
+            .child(format!("Agent filter · {:?}", self.agent_filter))
+            .children(groups)
+    }
+
+    fn files_surface(&self, tokens: ThemeTokens) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .text_color(rgb(tokens.text_primary))
+            .child("Files / Git · read only")
+            .child("Directory navigation stays within the selected root")
+            .child("Git status · loading on demand")
     }
 
     fn surface(&self, title: &'static str, body: impl IntoElement) -> impl IntoElement {
@@ -159,9 +218,29 @@ impl Render for WorkspaceView {
             .p(px(6.0))
             .bg(rgb(tokens.bg_window))
             .text_color(rgb(tokens.text_primary))
-            .child(self.topbar(narrow, cx));
+            .track_focus(&self.focus)
+            .child(self.topbar(narrow, cx))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, _| {
+                if this.settings_open {
+                    return;
+                }
+                let modifiers = event.keystroke.modifiers;
+                let bits = u8::from(modifiers.shift)
+                    | (u8::from(modifiers.alt) << 1)
+                    | (u8::from(modifiers.control) << 2)
+                    | (u8::from(modifiers.platform) << 3);
+                if let Some(input) = &this.terminal_input {
+                    let _ = input.send(TerminalInput::Key {
+                        key: event.keystroke.key.clone(),
+                        modifiers: bits,
+                    });
+                }
+            }));
 
         let mut content = div().flex_1().min_h(px(0.0)).flex().gap(px(7.0));
+        if narrow.vertical_split {
+            content = content.flex_col();
+        }
         let show_sidebar = self.show_sidebar && !narrow.sidebar_overlay;
         let show_files = self.show_files && !narrow.files_overlay;
         if show_sidebar {
@@ -173,7 +252,7 @@ impl Render for WorkspaceView {
                     .rounded(px(11.0))
                     .bg(rgb(tokens.bg_surface))
                     .p(px(12.0))
-                    .child("Repository · Agent · Terminals"),
+                    .child(self.repository_surface(tokens)),
             );
         }
         content = content.child(
@@ -181,15 +260,15 @@ impl Render for WorkspaceView {
                 "Terminal workspace",
                 div()
                     .flex_1()
+                    .min_h(px(0.0))
                     .rounded(px(7.0))
-                    .bg(rgb(tokens.bg_terminal))
-                    .p(px(12.0))
-                    .font_family("monospace")
-                    .children(
-                        self.terminal_rows
-                            .iter()
-                            .map(|row| div().line_height(px(20.0)).child(row.clone())),
-                    ),
+                    .overflow_hidden()
+                    .child(terminal_canvas(
+                        self.terminal.clone(),
+                        tokens.bg_terminal,
+                        tokens.text_primary,
+                        self.terminal_input.clone(),
+                    )),
             ),
         );
         if show_files {
@@ -201,7 +280,7 @@ impl Render for WorkspaceView {
                     .rounded(px(11.0))
                     .bg(rgb(tokens.bg_surface))
                     .p(px(12.0))
-                    .child("Files / Git · read only"),
+                    .child(self.files_surface(tokens)),
             );
         }
         root = root.child(content);
@@ -219,7 +298,7 @@ impl Render for WorkspaceView {
                     .bg(rgb(tokens.bg_surface))
                     .p(px(12.0))
                     .shadow_lg()
-                    .child("Repository · Agent · Terminals"),
+                    .child(self.repository_surface(tokens)),
             );
         }
         if self.show_files && narrow.files_overlay {
@@ -236,7 +315,7 @@ impl Render for WorkspaceView {
                     .bg(rgb(tokens.bg_surface))
                     .p(px(12.0))
                     .shadow_lg()
-                    .child("Files / Git · read only"),
+                    .child(self.files_surface(tokens)),
             );
         }
         if self.show_status {
@@ -265,7 +344,18 @@ impl Render for WorkspaceView {
                     .bg(rgb(tokens.bg_surface))
                     .p(px(16.0))
                     .shadow_lg()
-                    .child("Settings · About · Automatic update check"),
+                    .child(format!(
+                        "Settings · About · {} {} · Automatic update check · {}",
+                        self.about.product,
+                        self.about.version,
+                        match self.about.update_status {
+                            UpdateStatus::Idle => "ready",
+                            UpdateStatus::Checking => "checking",
+                            UpdateStatus::Available => "available",
+                            UpdateStatus::UpToDate => "up to date",
+                            UpdateStatus::Failed => "failed",
+                        }
+                    )),
             );
         }
         root

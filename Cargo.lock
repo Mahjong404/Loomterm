@@ -3878,6 +3878,8 @@ dependencies = [
  "gpui",
  "loom-api",
  "loom-core",
+ "serde",
+ "toml 0.8.23",
 ]
 
 [[package]]
