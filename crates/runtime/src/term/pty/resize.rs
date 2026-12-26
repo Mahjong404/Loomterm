@@ -28,6 +28,7 @@ impl Pty {
         columns: u16,
         lines: u16,
         pending: &Arc<AtomicBool>,
+        check: Option<super::CommitCheck>,
     ) -> io::Result<()> {
         let old = *self.reply_size.lock().expect("pty: reply size");
         let size = fit(
@@ -53,6 +54,7 @@ impl Pty {
 
         let request = CheckedResize {
             size,
+            check,
             claimed: Arc::clone(&claimed),
             complete: Box::new(move |result| {
                 if result.is_ok() {

@@ -358,7 +358,14 @@ impl Chunks {
             dry: 0,
             sink: io::sink(),
         };
-        Tapped::new(pty, sender, 1, Arc::default(), None)
+        Tapped::new(
+            pty,
+            sender,
+            1,
+            Arc::default(),
+            super::super::agent_signals::ShellCommands::default(),
+            None,
+        )
     }
 }
 
@@ -520,6 +527,7 @@ fn only_the_session_s_own_named_prompt_names_its_shell() {
             (&mut kitty, &mut titles, shell, &mut rewriter),
             &|| Some(group),
             &|_, _| false,
+            &ShellCommands::default(),
         );
         match heard.try_recv() {
             Ok(PtyEvent::Mark(_, holder)) => holder,
@@ -534,4 +542,34 @@ fn only_the_session_s_own_named_prompt_names_its_shell() {
     assert_eq!(prompt(b"133;A;aid=loomterm", 10, &mut shell), Holder::Shell);
     assert!(shell.named);
     assert_eq!(prompt(b"133;A", 10, &mut shell), Holder::Unknown);
+}
+
+#[test]
+fn sideband_keeps_command_output_and_facts_inside_split_markers() {
+    let mut tapped = Chunks::tapped([]);
+    for bytes in [
+        &b"old\x1b]133;C;aid=loomterm\x07\x1b[32mgreen\x1b[0m\r\n\x1b]7502;state=blo"[..],
+        b"cked;task=t;seq=2\x1b\\\x1b]133;D;0;aid=loomterm\x07outside\x1b]133;A;aid=loomterm\x07\x1b]133;B\x07",
+    ] {
+        let mut buf = vec![0; 4096];
+        buf[..bytes.len()].copy_from_slice(bytes);
+        tapped.pass(&mut buf, bytes.len());
+    }
+    let commands = tapped.commands;
+    assert_eq!(commands.output(1).as_deref(), Some("green\n"));
+    assert_eq!(
+        commands.snapshot().last_completed.unwrap().exit_code,
+        Some(0)
+    );
+    assert!(commands.arm_run().is_some());
+    assert!(matches!(
+        commands.take_agent_events().make_contiguous(),
+        [
+            crate::term::RuntimeAgentEvent::Report {
+                command_id: Some(1),
+                ..
+            },
+            crate::term::RuntimeAgentEvent::CommandEnded { command_id: 1 },
+        ]
+    ));
 }

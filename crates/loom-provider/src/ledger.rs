@@ -1,6 +1,5 @@
-//! The provider accepts mutations only from the verified owner. A future grant must
-//! partition this ledger by principal before permitting delegated writes.
-use loom_core::{ErrorCode, LoomError};
+//! Provider-owned receipts scoped to the verified principal and instance.
+use loom_core::{ErrorCode, LoomError, Principal};
 use loom_protocol::{Action, Request, Response, Result};
 use sha2::{Digest, Sha256};
 use std::{
@@ -21,7 +20,7 @@ struct Entry {
 
 #[derive(Default)]
 pub struct Ledger {
-    entries: BTreeMap<String, Entry>,
+    entries: BTreeMap<(Principal, String), Entry>,
     latest_clock: Duration,
 }
 
@@ -29,7 +28,7 @@ fn expired() -> LoomError {
     LoomError::new(ErrorCode::DeliveryUnknown, "request_expired_or_unknown")
 }
 
-fn digest(request: &Request) -> Result<[u8; 32]> {
+pub(crate) fn digest(request: &Request) -> Result<[u8; 32]> {
     let bytes = serde_json::to_vec(&request.action)
         .map_err(|_| LoomError::new(ErrorCode::Conflict, "invalid_payload"))?;
     Ok(Sha256::digest(bytes).into())
@@ -46,14 +45,18 @@ fn timestamp(id: &str) -> Result<Duration> {
 }
 
 impl Ledger {
-    pub fn lookup(&self, id: &str) -> Response {
-        self.entries.get(id).ok_or_else(expired)?.receipt.clone()
+    pub fn lookup(&self, principal: &Principal, id: &str) -> Response {
+        self.entries
+            .get(&(principal.clone(), id.into()))
+            .ok_or_else(expired)?
+            .receipt
+            .clone()
     }
 
-    pub fn prepare(&mut self, r: &Request) -> Result<Option<Response>> {
+    pub fn prepare(&mut self, principal: &Principal, r: &Request) -> Result<Option<Response>> {
         let id = &r.request_id;
         let created = timestamp(id)?;
-        if let Some(entry) = self.entries.get(id) {
+        if let Some(entry) = self.entries.get(&(principal.clone(), id.clone())) {
             if entry.digest != digest(r)? {
                 return Err(LoomError::new(ErrorCode::Conflict, "request_reused"));
             }
@@ -73,7 +76,23 @@ impl Ledger {
         }
         // Never evict a live operation or admit a new ID at the expense of
         // replay protection. Keep stop available even under saturation.
-        if self.entries.len() >= LIMIT
+        // Agent traffic cannot consume the reserve for revocation or
+        // an Owner taking back the keyboard. Retain their receipts too.
+        let limit = if *principal == Principal::Owner
+            && matches!(
+                r.action,
+                Action::AccessRevoke { .. }
+                    | Action::AccessHandback { .. }
+                    | Action::AccessDeny { .. }
+                    | Action::Attach { .. }
+                    | Action::Detach { .. }
+                    | Action::ApprovalSimulator { .. }
+            ) {
+            LIMIT + 128
+        } else {
+            LIMIT
+        };
+        if self.entries.len() >= limit
             && !matches!(
                 r.action,
                 Action::StopIfIdle
@@ -89,7 +108,7 @@ impl Ledger {
         Ok(None)
     }
 
-    pub fn record(&mut self, r: Request, receipt: &Response) -> Result<()> {
+    pub fn record(&mut self, principal: &Principal, r: Request, receipt: &Response) -> Result<()> {
         if !r.action.mutates()
             || matches!(
                 r.action,
@@ -118,7 +137,8 @@ impl Ledger {
             completed: terminal.is_none().then(Instant::now),
             terminal,
         };
-        self.entries.insert(r.request_id, entry);
+        self.entries
+            .insert((principal.clone(), r.request_id), entry);
         Ok(())
     }
 
@@ -137,7 +157,7 @@ impl Ledger {
         if let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) {
             self.latest_clock = self.latest_clock.max(now);
         }
-        self.entries.retain(|id, entry| {
+        self.entries.retain(|(_, id), entry| {
             entry.completed.is_none_or(|end| end.elapsed() < WINDOW)
                 || timestamp(id).is_ok_and(|start| self.latest_clock.saturating_sub(start) < WINDOW)
         })
@@ -159,18 +179,23 @@ mod tests {
         };
         let mut ledger = Ledger::default();
         let receipt = Ok(serde_json::json!({"terminal_id":"t"}));
-        ledger.record(req.clone(), &receipt).unwrap();
+        let owner = Principal::Owner;
+        ledger.record(&owner, req.clone(), &receipt).unwrap();
         ledger.expire();
-        assert_eq!(ledger.prepare(&req).unwrap(), Some(receipt));
+        assert_eq!(ledger.prepare(&owner, &req).unwrap(), Some(receipt));
         ledger.finish("t");
-        ledger.entries.get_mut(&req.request_id).unwrap().completed = Some(Instant::now() - WINDOW);
+        ledger
+            .entries
+            .get_mut(&(owner.clone(), req.request_id.clone()))
+            .unwrap()
+            .completed = Some(Instant::now() - WINDOW);
         ledger.expire();
         assert_eq!(
-            ledger.prepare(&req).unwrap_err().code,
+            ledger.prepare(&owner, &req).unwrap_err().code,
             ErrorCode::DeliveryUnknown
         );
         assert_eq!(
-            ledger.lookup(&req.request_id).unwrap_err().code,
+            ledger.lookup(&owner, &req.request_id).unwrap_err().code,
             ErrorCode::DeliveryUnknown
         );
     }

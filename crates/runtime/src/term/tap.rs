@@ -12,6 +12,7 @@ use futures::channel::mpsc::UnboundedSender;
 use polling::{Event, PollMode, Poller};
 
 use super::{
+    agent_signals::{AgentReport, ShellCommands},
     clipboard, marks,
     notify::{self, Kitty},
     prompts::{self, Prompts},
@@ -49,6 +50,7 @@ pub(crate) struct Tapped<P> {
     titles: Titles,
     events: UnboundedSender<PtyEvent>,
     metadata: Arc<Mutex<Metadata>>,
+    commands: ShellCommands,
     listener: Option<Listener>,
     pid: u32,
     last: Option<PathBuf>,
@@ -69,6 +71,7 @@ impl<P> Tapped<P> {
         events: UnboundedSender<PtyEvent>,
         pid: u32,
         metadata: Arc<Mutex<Metadata>>,
+        commands: ShellCommands,
         listener: Option<Listener>,
     ) -> Self {
         Self {
@@ -80,6 +83,7 @@ impl<P> Tapped<P> {
             titles: Titles::default(),
             events,
             metadata,
+            commands,
             listener,
             pid,
             last: None,
@@ -160,6 +164,8 @@ impl<P: EventedReadWrite> Tapped<P> {
         let (events, pid, last) = (&self.events, self.pid, &mut self.last);
         let (kitty, titles, shell) = (&mut self.kitty, &mut self.titles, &mut self.shell);
         let rewriter = &mut self.prompts;
+        let commands = &self.commands;
+        let mut offset = 0;
         #[cfg(unix)]
         let (holder, prompts) = (
             || {
@@ -173,7 +179,9 @@ impl<P: EventedReadWrite> Tapped<P> {
             || None,
             |group: Option<i32>, _| group.is_none() && nested(pid),
         );
-        self.scanner.feed(read, &mut |found| {
+        self.scanner.feed_indexed(read, &mut |found, end| {
+            commands.capture(&read[offset..end]);
+            offset = end;
             report(
                 found,
                 |event| Metadata::publish(&self.metadata, self.listener.as_ref(), events, event),
@@ -182,8 +190,10 @@ impl<P: EventedReadWrite> Tapped<P> {
                 (kitty, titles, shell, rewriter),
                 &holder,
                 &prompts,
+                commands,
             )
         });
+        commands.capture(&read[offset..]);
         let out = self.prompts.pass(&buf[..count]);
         let passed = out.len();
         buf[..passed].copy_from_slice(out);
@@ -195,6 +205,7 @@ impl<P: EventedReadWrite> Tapped<P> {
                 log::debug!("pty {pid}: a mouse mode after its session closed");
             }
         }
+        commands.screen(self.modes.alternate_screen);
         #[cfg(windows)]
         if self.modes.win32 != win32 {
             self.metadata.lock().expect("pty: metadata").win32_input = self.modes.win32;
@@ -243,7 +254,7 @@ impl<P: EventedReadWrite> Tapped<P> {
 }
 
 /// Sends the session what the scanner found, with `holder`'s group.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn report(
     found: Found,
     emit: impl FnOnce(PtyEvent),
@@ -252,6 +263,7 @@ fn report(
     (kitty, titles, shell, rewriter): (&mut Kitty, &mut Titles, &mut holder::Shell, &mut Prompts),
     holder: &dyn Fn() -> Option<i32>,
     prompts: &dyn Fn(Option<i32>, marks::Click) -> bool,
+    commands: &ShellCommands,
 ) {
     let event = match found {
         Found::Reset => {
@@ -281,7 +293,20 @@ fn report(
                     rewriter.heard(ends);
                 }
                 log::debug!("pty {pid}: {mark:?} held by {holder:?}");
+                let trusted = match mark {
+                    marks::Mark::Prompt(_) => holder == Holder::Shell && marks::named(body),
+                    marks::Mark::Output => marks::ours(body),
+                    marks::Mark::Done(_) => ends == Some(true) || marks::ours(body),
+                    marks::Mark::Input => false,
+                };
+                commands.mark(mark, trusted);
                 PtyEvent::Mark(mark, holder)
+            } else if let Some(rest) = body.strip_prefix(b"7502;") {
+                let Some(report) = AgentReport::parse(rest) else {
+                    return;
+                };
+                commands.report(report);
+                return;
             } else if let Some(status) = body
                 .strip_prefix(b"7501;")
                 .and_then(|rest| status::read(rest, length))
@@ -374,6 +399,13 @@ impl<P: EventedReadWrite> EventedReadWrite for Tapped<P> {
 }
 
 impl<P: EventedPty> EventedPty for Tapped<P> {
+    fn queue_commit(
+        &mut self,
+        work: alacritty_terminal::input::CommitWork,
+    ) -> Result<(), alacritty_terminal::input::CommitWork> {
+        self.inner.queue_commit(work)
+    }
+
     fn next_child_event(&mut self) -> Option<ChildEvent> {
         self.inner.next_child_event()
     }
@@ -426,7 +458,12 @@ impl Osc {
         self.state == State::Ground
     }
 
+    #[cfg(test)]
     pub fn feed(&mut self, bytes: &[u8], found: &mut impl FnMut(Found)) {
+        self.feed_indexed(bytes, &mut |event, _| found(event));
+    }
+
+    fn feed_indexed(&mut self, bytes: &[u8], found: &mut impl FnMut(Found, usize)) {
         let mut rest = bytes;
         while !rest.is_empty() {
             if self.state == State::Ground {
@@ -449,7 +486,7 @@ impl Osc {
                     State::Osc
                 }
                 (State::Escape, b'c') => {
-                    found(Found::Reset);
+                    found(Found::Reset, bytes.len() - rest.len());
                     State::Ground
                 }
                 (State::Escape, b'[') => {
@@ -461,12 +498,12 @@ impl Osc {
                 (State::Escape, 0x00..=0x17 | 0x19 | 0x1b..=0x1f | 0x7f..=0xff) => State::Escape,
                 (State::Escape, _) => State::Ground,
                 (State::Osc, 0x07 | 0x18 | 0x1a) => {
-                    self.finish(1, found);
+                    self.finish(1, &mut |event| found(event, bytes.len() - rest.len()));
                     State::Ground
                 }
                 // ESC ends the body, then reads as an escape: `\` makes ST, counted so.
                 (State::Osc, 0x1b) => {
-                    self.finish(2, found);
+                    self.finish(2, &mut |event| found(event, bytes.len() - rest.len()));
                     State::Escape
                 }
                 (State::Osc, 0x00..=0x06 | 0x08..=0x17 | 0x19 | 0x1c..=0x1f)
@@ -504,8 +541,8 @@ impl Osc {
                 }
                 (State::Csi, b't') => {
                     match self.first.filter(|_| self.fields <= PARAMS) {
-                        Some(22) => found(Found::Push),
-                        Some(23) => found(Found::Pop),
+                        Some(22) => found(Found::Push, bytes.len() - rest.len()),
+                        Some(23) => found(Found::Pop, bytes.len() - rest.len()),
                         _ => {}
                     }
                     State::Ground

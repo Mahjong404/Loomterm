@@ -18,6 +18,7 @@ use polling::{Event as PollingEvent, Events, PollMode, Poller};
 
 use crate::event::{self, Event, EventListener, WindowSize};
 use crate::grid::{Dimensions, HistoryActivity};
+use crate::input::{CommitCheck, CommitWork, PendingInput, Step};
 use crate::sync::FairMutex;
 use crate::term::Term;
 use crate::{thread, tty};
@@ -40,6 +41,7 @@ pub enum Msg {
     /// Data that should be written to the PTY.
     Input(Cow<'static, [u8]>),
     BoundedInput(BoundedInput),
+    Commit(CommitWork),
 
     /// Indicates that the `EventLoop` should shut down, as Alacritty is shutting down.
     Shutdown,
@@ -49,19 +51,7 @@ pub enum Msg {
     ResizeChecked(CheckedResize),
 }
 
-/// The submitter can cancel before dispatch and observe completion after
-/// dispatch. The callback commits the Grid before any subsequent parser read.
-pub struct CheckedResize {
-    pub size: WindowSize,
-    pub claimed: Arc<std::sync::atomic::AtomicBool>,
-    pub complete: Box<dyn FnOnce(io::Result<()>) + Send + Sync>,
-}
-
-impl fmt::Debug for CheckedResize {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("CheckedResize").field(&self.size).finish()
-    }
-}
+pub use crate::input::CheckedResize;
 
 /// Terminal process exit or an explicit stop request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,29 +119,31 @@ where
     /// Drain the channel.
     ///
     /// Returns `false` when a shutdown message was received.
-    fn drain_recv_channel(&mut self, state: &mut State) -> bool {
+    fn drain_recv_channel(&mut self, state: &mut State) -> io::Result<bool> {
+        let mut try_commit = false;
         while let Some(msg) = self.rx.recv() {
             match msg {
                 Msg::Input(input) => state.write_list.push_back(QueuedInput::Direct(input)),
                 Msg::BoundedInput(input) => state.write_list.push_back(QueuedInput::Bounded(input)),
                 Msg::Resize(window_size) => self.pty.on_resize(window_size),
                 Msg::ResizeChecked(request) => {
-                    if request.claimed.swap(true, Ordering::AcqRel) {
-                        continue;
-                    }
-                    // Do not overtake a queued or partially submitted write.
-                    let result = if state.needs_write() {
-                        Err(io::ErrorKind::WouldBlock.into())
-                    } else {
-                        self.pty.resize_checked(request.size)
-                    };
-                    (request.complete)(result);
+                    state.write_list.push_back(QueuedInput::Commit(CommitWork::resize(request)));
+                    try_commit = true;
                 },
-                Msg::Shutdown => return false,
+                Msg::Commit(work) => {
+                    state.write_list.push_back(QueuedInput::Commit(work));
+                    try_commit = true;
+                },
+                Msg::Shutdown => return Ok(false),
             }
         }
 
-        true
+        // A barrier or a now-denied pending write can advance on notification
+        // even when the Unix descriptor remains full.
+        if try_commit {
+            self.pty_write(state)?;
+        }
+        Ok(true)
     }
 
     #[inline]
@@ -234,6 +226,25 @@ where
         state.ensure_next();
 
         'write_many: while let Some(mut current) = state.take_current() {
+            if let QueuedInput::Commit(work) = current.source {
+                if let Err(work) = self.pty.queue_commit(work) {
+                    match work.into_resize() {
+                        Ok(request) => request.commit(|size| self.pty.resize_checked(size)),
+                        Err(mut work) => loop {
+                            match work.advance_input(self.pty.writer()) {
+                                Step::Progress => continue,
+                                Step::Complete => break,
+                                Step::Pending => {
+                                    state.set_current(Some(Writing::new(QueuedInput::Commit(work))));
+                                    break 'write_many;
+                                },
+                            }
+                        },
+                    }
+                }
+                state.goto_next();
+                continue;
+            }
             'write_one: loop {
                 match self.pty.writer().write(current.remaining_bytes()) {
                     Ok(0) => {
@@ -328,8 +339,10 @@ where
             }
 
             // Handle channel events, if there are any.
-            if !self.drain_recv_channel(&mut state) {
-                break Ok(LoopExit::Stopped);
+            match self.drain_recv_channel(&mut state) {
+                Ok(true) => (),
+                Ok(false) => break Ok(LoopExit::Stopped),
+                Err(err) => break Err(err),
             }
 
             for event in events.iter() {
@@ -427,13 +440,15 @@ struct Writing {
 enum QueuedInput {
     Direct(Cow<'static, [u8]>),
     Bounded(BoundedInput),
+    Commit(CommitWork),
 }
 
 impl AsRef<[u8]> for QueuedInput {
     fn as_ref(&self) -> &[u8] {
         match self {
             Self::Direct(bytes) => bytes.as_ref(),
-            Self::Bounded(input) => input.bytes.as_ref(),
+            Self::Bounded(input) => input.as_ref(),
+            Self::Commit(_) => unreachable!(),
         }
     }
 }
@@ -444,6 +459,12 @@ pub struct BoundedInput {
     queued: Arc<AtomicUsize>,
 }
 
+impl AsRef<[u8]> for BoundedInput {
+    fn as_ref(&self) -> &[u8] {
+        self.bytes.as_ref()
+    }
+}
+
 impl BoundedInput {
     fn reserve(
         bytes: Cow<'static, [u8]>,
@@ -452,7 +473,7 @@ impl BoundedInput {
     ) -> io::Result<Self> {
         queued
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
-                used.checked_add(bytes.len()).filter(|next| *next <= limit)
+                used.checked_add(bytes.len().max(1)).filter(|next| *next <= limit)
             })
             .map_err(|_| io::Error::new(ErrorKind::WouldBlock, "Terminal input queue is full"))?;
         Ok(Self { bytes, queued: queued.clone() })
@@ -462,7 +483,7 @@ impl BoundedInput {
 impl Drop for BoundedInput {
     fn drop(&mut self) {
         // The budget follows the allocation through both worker queues and partial PTY writes.
-        self.queued.fetch_sub(self.bytes.len(), Ordering::Relaxed);
+        self.queued.fetch_sub(self.bytes.len().max(1), Ordering::Relaxed);
     }
 }
 
@@ -524,6 +545,20 @@ pub struct EventLoopSender {
 }
 
 impl EventLoopSender {
+    pub fn send_commit(
+        &self,
+        bytes: Vec<u8>,
+        check: Option<CommitCheck>,
+        limit: usize,
+    ) -> io::Result<PendingInput> {
+        let input = BoundedInput::reserve(bytes.into(), &self.queued_input, limit)?;
+        let (work, pending) = CommitWork::input(input, check);
+        match self.send(Msg::Commit(work)) {
+            Ok(()) | Err(EventLoopSendError::Io(_)) => Ok(pending),
+            Err(EventLoopSendError::Send(_)) => Err(ErrorKind::BrokenPipe.into()),
+        }
+    }
+
     pub fn send_bounded_input(
         &self,
         bytes: Cow<'static, [u8]>,

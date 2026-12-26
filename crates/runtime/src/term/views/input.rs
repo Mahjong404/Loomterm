@@ -1,5 +1,6 @@
 use super::*;
 use crate::term::keys::{self, Action, Key, Kitty};
+use crate::term::pty::{CommitCheck, PendingInput};
 use alacritty_terminal::term::TermMode;
 
 const INPUT_LIMIT: usize = 64 * 1024;
@@ -61,17 +62,54 @@ fn key_bytes(name: &str, modifiers: u8, mode: TermMode) -> io::Result<Vec<u8>> {
         .ok_or_else(|| invalid("unsupported logical key"))
 }
 
+impl Pty {
+    /// Non-visual CLI input still uses the authority's current keyboard mode.
+    pub fn submit_key(
+        &self,
+        key: &str,
+        modifiers: u8,
+        check: CommitCheck,
+    ) -> io::Result<PendingInput> {
+        let term = self.term.lock();
+        self.submit_input(key_bytes(key, modifiers, *term.mode())?, check)
+    }
+}
+
 impl Views {
     /// Accepts a key press, with Shift=1, Alt=2, Ctrl=4 and Super=8.
     pub fn key(&self, pty: &Pty, id: &str, key: &str, modifiers: u8) -> io::Result<()> {
-        self.submit(pty, id, None, |mode| key_bytes(key, modifiers, mode))
+        self.submit_key(pty, id, key, modifiers, Arc::new(|| Ok(())))
+            .map(drop)
     }
 
     pub fn paste(&self, pty: &Pty, id: &str, text: &str, revision: u64) -> io::Result<()> {
+        self.submit_paste(pty, id, text, revision, Arc::new(|| Ok(())))
+            .map(drop)
+    }
+
+    pub fn submit_key(
+        &self,
+        pty: &Pty,
+        id: &str,
+        key: &str,
+        modifiers: u8,
+        check: CommitCheck,
+    ) -> io::Result<PendingInput> {
+        self.submit(pty, id, None, check, |mode| key_bytes(key, modifiers, mode))
+    }
+
+    pub fn submit_paste(
+        &self,
+        pty: &Pty,
+        id: &str,
+        text: &str,
+        revision: u64,
+        check: CommitCheck,
+    ) -> io::Result<PendingInput> {
         if text.is_empty() || text.len() > INPUT_LIMIT {
             return Err(invalid("invalid paste length"));
         }
-        self.submit(pty, id, Some(revision), |mode| {
+        self.submit(pty, id, Some(revision), check, |mode| {
             let bytes = keys::paste(text, mode.contains(TermMode::BRACKETED_PASTE));
             if bytes.len() > INPUT_LIMIT {
                 return Err(invalid("encoded paste exceeds input budget"));
@@ -87,8 +125,9 @@ impl Views {
         pty: &Pty,
         id: &str,
         revision: Option<u64>,
+        check: CommitCheck,
         encode: impl FnOnce(TermMode) -> io::Result<Vec<u8>>,
-    ) -> io::Result<()> {
+    ) -> io::Result<PendingInput> {
         self.check(pty)?;
         let term = pty.term.lock();
         {
@@ -99,6 +138,6 @@ impl Views {
             }
         }
         let bytes = encode(*term.mode())?;
-        pty.try_view_input(bytes, INPUT_LIMIT)
+        pty.submit_input(bytes, check)
     }
 }

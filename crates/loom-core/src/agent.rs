@@ -66,7 +66,8 @@ pub struct AgentSignal {
     pub source: StateSource,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReadKey {
     pub terminal_id: TerminalId,
     pub session_id: AgentSessionId,

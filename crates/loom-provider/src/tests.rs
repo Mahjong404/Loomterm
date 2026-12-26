@@ -352,3 +352,121 @@ fn local_frames_retain_budget_without_copying_bytes() {
     local.close();
     finish(local.host());
 }
+
+#[test]
+fn agent_focus_requires_live_bound_view_and_exact_publication() {
+    let (dir, mut host) = fixture(ProviderMode::Local);
+    let target = call(&mut host, new_shell(dir.path())).unwrap()["terminal_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut local = LocalBackend(host);
+    let req = |action| Request {
+        request_id: Uuid::now_v7().to_string(),
+        action,
+    };
+    let view_id = "reader".to_owned();
+    let subscribed = local
+        .request(req(Subscribe {
+            target: target.clone(),
+            view_id: view_id.clone(),
+            control: false,
+        }))
+        .unwrap();
+    let emit = |seq| AgentEmit {
+        target: target.clone(),
+        fact: loom_core::AgentFact::Done,
+        task_id: None,
+        source_seq: Some(seq),
+        reason: "complete".into(),
+    };
+    let record = |r: serde_json::Value| {
+        serde_json::from_value::<loom_core::AgentStateRecord>(r["agent"].clone()).unwrap()
+    };
+    let first = record(local.request(req(emit(1))).unwrap());
+    assert!(first.unread());
+    let report = |epoch, modal_occluded, surface_ready, presented| FocusReport {
+        view_id: view_id.clone(),
+        presented,
+        report: loom_core::FocusReport {
+            gui_lease_id: subscribed["gui_lease_id"].as_str().unwrap().into(),
+            window_id: "window".into(),
+            tab_id: Some(target.clone()),
+            pane_id: Some(format!("pane_{target}")),
+            window_focused: true,
+            modal_occluded,
+            surface_ready,
+            focus_epoch: epoch,
+        },
+    };
+    for (n, modal, ready) in [(1, true, true), (2, false, false)] {
+        let ack = local
+            .request(req(report(n, modal, ready, first.read_key())))
+            .unwrap();
+        assert_eq!(ack["consumed"], false);
+    }
+    let second = record(local.request(req(emit(2))).unwrap());
+    assert!(second.unread());
+    assert!(
+        local
+            .request(req(report(3, false, true, first.read_key())))
+            .is_err()
+    );
+    assert!(
+        local
+            .request(req(report(2, false, true, second.read_key())))
+            .is_err()
+    );
+    let queried = local
+        .request(req(AgentList {
+            target: Some(target.clone()),
+        }))
+        .unwrap();
+    assert_eq!(queried["agents"][0]["unread_epoch"], second.published_epoch);
+    let ack = local
+        .request(req(report(4, false, true, second.read_key())))
+        .unwrap();
+    assert_eq!(ack["consumed"], true);
+    assert!(!record(local.request(req(emit(3))).unwrap()).unread());
+    let other = local.request(req(new_shell(dir.path()))).unwrap()["terminal_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    local
+        .request(req(ApprovalSimulator { enabled: true }))
+        .unwrap();
+    let pending = local
+        .host()
+        .state
+        .handle(
+            loom_core::Principal::TerminalPrincipal(other),
+            req(Read {
+                target: "@focused".into(),
+            }),
+        )
+        .unwrap_err();
+    assert_eq!(pending.detail, "approval_required");
+    local
+        .request(req(Unsubscribe {
+            view_id: view_id.clone(),
+        }))
+        .unwrap();
+    assert!(record(local.request(req(emit(4))).unwrap()).unread());
+    let pinned = local.request(req(AccessStatus)).unwrap();
+    assert_eq!(pinned["approvals"][0]["terminal_id"], target);
+    assert_eq!(
+        pinned["approvals"][0]["approval_id"],
+        pending.request_id.unwrap()
+    );
+    assert!(
+        local
+            .request(req(Read {
+                target: "@focused".into()
+            }))
+            .is_err()
+    );
+    local.close();
+    finish(local.host());
+}
+
+mod r3;

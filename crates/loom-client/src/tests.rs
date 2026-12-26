@@ -169,3 +169,43 @@ fn hidden_cache_retains_only_four_snapshots_under_the_shared_charge() {
         assert_eq!(client.media_bytes(), 0);
     });
 }
+
+#[test]
+fn lost_tui_receipt_returns_unknown_and_only_explicit_lookup_follows() {
+    let root = tempfile::tempdir().unwrap();
+    let (_store, mut server) = running(root.path());
+    let id = Uuid::now_v7().to_string();
+    thread::scope(|scope| {
+        let expected = id.clone();
+        scope.spawn(move || {
+            let mut conn = hello(&mut server);
+            let sent = receive::<Request>(&mut conn).unwrap();
+            assert_eq!(sent.request_id, expected);
+            assert!(matches!(sent.action, Action::TerminalKey { .. }));
+            drop(conn);
+            let mut lookup = hello(&mut server);
+            let next = receive::<Request>(&mut lookup).unwrap();
+            assert!(matches!(next.action,Action::Receipt{id} if id==expected));
+            send(
+                &mut lookup,
+                &Response::Ok(json!({"request_id":expected,"committed_bytes":1})),
+            )
+            .unwrap();
+            let _ = lookup.finish_response();
+        });
+        let e = call_with_request_id(
+            root.path(),
+            Action::TerminalKey {
+                target: "t".into(),
+                key: "enter".into(),
+                modifiers: 0,
+            },
+            &id,
+        )
+        .unwrap_err();
+        assert_eq!(e.code, ErrorCode::DeliveryUnknown);
+        assert_eq!(e.request_id.as_deref(), Some(id.as_str()));
+        let result = call(root.path(), Action::Receipt { id: id.clone() }).unwrap();
+        assert_eq!(result["request_id"], id);
+    });
+}

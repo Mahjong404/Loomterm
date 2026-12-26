@@ -129,6 +129,19 @@ fn offline_commands_and_explicit_targets_do_not_fall_back() {
     for action in ["schema", "help", "version"] {
         ok(&missing, &[action]);
     }
+    let schema = ok(&missing, &["--schema-version", "1", "schema"]);
+    assert_eq!(schema["schema_version"], "1");
+    assert_eq!(schema["error"]["contains_recovery_advice"], false);
+    assert_eq!(schema["result_retention"]["expires_on_service_exit"], true);
+    err(
+        &missing,
+        &["--schema-version", "999", "new"],
+        "ProtocolMismatch",
+    );
+    for topic in ["terminal", "agent", "workspace", "remote", "access"] {
+        assert_eq!(ok(&missing, &["skill", topic])["topic"], topic);
+    }
+    err(&missing, &["skill", "invalid"], "Conflict");
     assert!(!missing.exists());
     start(&root);
     err(&root, &["--data-root", "relative", "list"], "StorageFault");

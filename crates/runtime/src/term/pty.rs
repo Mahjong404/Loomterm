@@ -17,6 +17,7 @@ use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 
 use super::{
     Quote, TerminalPalette,
+    agent_signals::AgentEvent,
     clipboard::Packet,
     graphics::{Graphics, Shared},
     marks::Mark,
@@ -28,10 +29,13 @@ use super::{
 mod config;
 pub use config::{ConfigUpdate, RuntimeConfig};
 mod desktop;
+mod input;
+pub use alacritty_terminal::input::{CommitCheck, CommitDenial, InputOutcome, PendingInput};
 pub use desktop::{DesktopEvent, DesktopSink};
 mod listener;
 pub use listener::Listener;
 mod metadata;
+pub use super::agent_signals::{CommandCompletion, CommandSnapshot, RunPermit, ShellCommands};
 pub use metadata::{HerdrTarget, MetadataNotice};
 pub use metadata::{Metadata, MetadataChange, Shell};
 mod resize;
@@ -94,6 +98,7 @@ pub struct Pty {
     reply_size: Arc<Mutex<WindowSize>>,
     palette: Arc<Mutex<TerminalPalette>>,
     metadata: Arc<Mutex<Metadata>>,
+    commands: ShellCommands,
     #[cfg(unix)]
     master: Arc<Mutex<Option<std::fs::File>>>,
     /// macOS's `login` runs it, whose child is the session's shell.
@@ -354,6 +359,7 @@ fn run(
     let worker = Arc::new(Worker::default());
     let activity = Arc::new(std::sync::OnceLock::new());
     let mut metadata = Metadata::new(launch.cwd.clone());
+    let commands = ShellCommands::default();
     if !title.is_empty() {
         metadata.title = title.into();
     }
@@ -389,6 +395,7 @@ fn run(
         sender.clone(),
         pid,
         metadata.clone(),
+        commands.clone(),
         Some(listener.clone()),
     )
     .started(
@@ -421,6 +428,7 @@ fn run(
             reply_size,
             palette,
             metadata,
+            commands,
             #[cfg(unix)]
             master,
             #[cfg(target_os = "macos")]
@@ -534,6 +542,14 @@ fn conpty() -> std::io::Result<PathBuf> {
 }
 
 impl Pty {
+    pub fn shell_commands(&self) -> ShellCommands {
+        self.commands.clone()
+    }
+
+    pub fn take_agent_events(&self) -> std::collections::VecDeque<AgentEvent> {
+        self.commands.take_agent_events()
+    }
+
     pub fn reset_input_modes(&self) -> std::io::Result<()> {
         self.reset.request()
     }

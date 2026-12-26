@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
 loom-client = { path = "../../crates/loom-client" }
 loom-core = { path = "../../crates/loom-core" }
 loom-platform = { path = "../../crates/loom-platform" }

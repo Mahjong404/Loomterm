@@ -1,6 +1,7 @@
 use super::*;
 use crate::term::graphics::{CellBounds, Picture, bounded_runs};
 use alacritty_terminal::term::{Term, TermMode, cell::Flags};
+use alacritty_terminal::vte::ansi::Color;
 use serde::Serialize;
 
 const TEXT: usize = 256 * 1024;
@@ -17,6 +18,9 @@ pub struct Snapshot {
     /// True until the client explicitly navigates again. Rows follow the tail.
     pub anchor_lost: bool,
     pub rows: Vec<String>,
+    /// UTF-8 row byte offsets. Only non-default styles occupy this bounded list.
+    pub styles: Vec<Style>,
+    pub styles_truncated: bool,
     pub columns: usize,
     pub lines: usize,
     pub images: Vec<Placement>,
@@ -25,6 +29,51 @@ pub struct Snapshot {
     pub cursor: Option<(usize, usize)>,
     pub text_truncated: bool,
     pub images_truncated: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Style {
+    pub row: usize,
+    pub start: usize,
+    pub end: usize,
+    pub fg: Option<u32>,
+    pub bg: Option<u32>,
+    pub inverse: bool,
+}
+
+/// Palette entries occupy 0..=255. RGB uses a tag above the low 24 bits.
+fn encode_color(color: Color) -> Option<u32> {
+    match color {
+        Color::Named(n) if (n as usize) < 16 => Some(n as u32),
+        Color::Named(_) => None,
+        Color::Indexed(n) => Some(n.into()),
+        Color::Spec(c) => Some(u32::from_be_bytes([1, c.r, c.g, c.b])),
+    }
+}
+
+#[derive(Default)]
+struct Styles {
+    runs: Vec<Style>,
+    truncated: bool,
+}
+
+impl Styles {
+    fn push(&mut self, style: Style) {
+        if self.truncated || (style.fg.is_none() && style.bg.is_none() && !style.inverse) {
+            return;
+        }
+        if let Some(previous) = self.runs.last_mut()
+            && previous.row == style.row
+            && previous.end == style.start
+            && (previous.fg, previous.bg, previous.inverse) == (style.fg, style.bg, style.inverse)
+        {
+            previous.end = style.end;
+        } else if self.runs.len() < 1024 {
+            self.runs.push(style);
+        } else {
+            self.truncated = true;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -116,11 +165,12 @@ impl Projection {
     }
 }
 
-fn rows<T>(term: &Term<T>, offset: usize) -> (Vec<String>, bool) {
+fn rows<T>(term: &Term<T>, offset: usize, styles: &mut Styles) -> (Vec<String>, bool) {
     let mut rows = Vec::with_capacity(term.screen_lines());
     let mut remaining = TEXT;
     for y in 0..term.screen_lines() {
         let mut row = String::new();
+        let mut preserve = 0;
         let line = &term.grid()[Line(y as i32 - offset as i32)];
         for cell in line {
             if cell
@@ -129,6 +179,7 @@ fn rows<T>(term: &Term<T>, offset: usize) -> (Vec<String>, bool) {
             {
                 continue;
             }
+            let start = row.len();
             for c in std::iter::once(cell.c).chain(cell.zerowidth().into_iter().flatten().copied())
             {
                 if c.len_utf8() > remaining {
@@ -138,8 +189,20 @@ fn rows<T>(term: &Term<T>, offset: usize) -> (Vec<String>, bool) {
                 row.push(c);
                 remaining -= c.len_utf8();
             }
+            let style = Style {
+                row: y,
+                start,
+                end: row.len(),
+                fg: encode_color(cell.fg),
+                bg: encode_color(cell.bg),
+                inverse: cell.flags.contains(Flags::INVERSE),
+            };
+            if style.bg.is_some() || style.inverse || style.fg.is_some() {
+                preserve = row.len();
+                styles.push(style);
+            }
         }
-        row.truncate(row.trim_end_matches(' ').len());
+        row.truncate(row.trim_end_matches(' ').len().max(preserve));
         rows.push(row);
     }
     (rows, false)
@@ -183,12 +246,15 @@ impl Views {
         let row = point.line.0 + offset as i32;
         let cursor = (mode.contains(TermMode::SHOW_CURSOR) && (0..lines as i32).contains(&row))
             .then_some((point.column.0, row as usize));
-        let (rows, text_truncated) = rows(&term, offset);
+        let mut styles = Styles::default();
+        let (rows, text_truncated) = rows(&term, offset, &mut styles);
         Ok(Snapshot {
             revision,
             offset,
             anchor_lost,
             rows,
+            styles: styles.runs,
+            styles_truncated: styles.truncated,
             columns,
             lines,
             images: projection.images,
@@ -249,12 +315,25 @@ mod tests {
         let mut term = Term::new(Config::default(), &TermSize::new(12, 3), VoidListener);
         let mut parser: Processor = Processor::new();
         parser.advance(&mut term, "宽a\u{301}字".as_bytes());
-        let (text, truncated) = rows(&term, 0);
+        let (text, truncated) = rows(&term, 0, &mut Styles::default());
         assert!(!truncated);
         assert_eq!(text[0], "宽a\u{301}字");
         parser.advance(&mut term, "\u{301}".repeat(TEXT / 2).as_bytes());
-        let (text, truncated) = rows(&term, 0);
+        let (text, truncated) = rows(&term, 0, &mut Styles::default());
         assert!(truncated);
         assert!(text.iter().map(String::len).sum::<usize>() <= TEXT);
+    }
+
+    #[test]
+    fn color_runs_use_utf8_boundaries_including_combining_marks() {
+        let mut term = Term::new(Config::default(), &TermSize::new(12, 3), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, "a\x1b[31m宽b\u{301}\x1b[0mc".as_bytes());
+        let mut styles = Styles::default();
+        let (text, _) = rows(&term, 0, &mut styles);
+        assert_eq!(styles.runs.len(), 1);
+        let run = styles.runs[0];
+        assert_eq!(run.fg, Some(1));
+        assert_eq!(&text[run.row][run.start..run.end], "宽b\u{301}");
     }
 }

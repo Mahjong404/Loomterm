@@ -1,3 +1,4 @@
+pub mod agent_signals;
 pub mod clear;
 pub mod clipboard;
 #[cfg(windows)]
@@ -27,6 +28,11 @@ pub mod views;
 #[cfg(windows)]
 pub mod wsl;
 
+pub use agent_signals::{
+    AgentEvent as RuntimeAgentEvent, AgentFact as RuntimeAgentFact,
+    AgentReport as RuntimeAgentReport, CommandCompletion, CommandSnapshot, RunPermit,
+    ShellCommands,
+};
 pub use palette::TerminalPalette;
 pub use pty::{
     ConfigUpdate, Events, Launch, Listener, Metadata, MetadataChange, Pty, PtyEvent, RuntimeConfig,

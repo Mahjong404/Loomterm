@@ -206,7 +206,7 @@ fn offline(root: &Path, state: Option<Probe>, action: Action) -> Response {
     let installed = service_path()?.is_file();
     let Some(p) = state else {
         return match action {
-            Action::Status | Action::List => Ok(
+            Action::Status | Action::List | Action::ListPage { .. } => Ok(
                 json!({"state":"uninitialized","service_installed":installed,"provider_mode":loom_platform::offline_policy(root)?.provider.mode}),
             ),
             _ => Err(unavailable()),
@@ -221,8 +221,10 @@ fn offline(root: &Path, state: Option<Probe>, action: Action) -> Response {
         Action::Status => Ok(
             json!({"state":"stopped","service_installed":installed,"provider_mode":p.policy.provider.mode,"env_id":env_id,"policy_error":p.policy_error}),
         ),
-        Action::List if !p.policy.access.cli_workspace_api => Err(denied()),
-        Action::List => Ok(
+        Action::List | Action::ListPage { .. } if !p.policy.access.cli_workspace_api => {
+            Err(denied())
+        }
+        Action::List | Action::ListPage { .. } => Ok(
             json!({"state":"stopped","service_installed":installed,"provider_mode":p.policy.provider.mode,"env_id":env_id,"terminals":[]}),
         ),
         _ if action.target().is_some_and(|s| s.starts_with("t_")) => {
@@ -233,6 +235,19 @@ fn offline(root: &Path, state: Option<Probe>, action: Action) -> Response {
 }
 
 pub fn call(root: &Path, action: Action) -> Response {
+    call_inner(root, action, None)
+}
+
+/// Submit an explicit business request ID. A call does not retry after
+/// handing any bytes to the transport.
+pub fn call_with_request_id(root: &Path, action: Action, request_id: &str) -> Response {
+    if request_id.is_empty() || request_id.len() > 256 {
+        return Err(LoomError::new(ErrorCode::Conflict, "invalid_request_id"));
+    }
+    call_inner(root, action, Some(request_id))
+}
+
+fn call_inner(root: &Path, action: Action, request_id: Option<&str>) -> Response {
     let mut conn = match &action {
         Action::New { .. } => cold(root, Bootstrap::Work)?,
         #[cfg(windows)]
@@ -257,13 +272,17 @@ pub fn call(root: &Path, action: Action) -> Response {
             state => return offline(root, state, action),
         },
     };
-    request(&mut conn, action)
+    request_inner(&mut conn, action, request_id)
 }
 
 fn request(conn: &mut Connection, action: Action) -> Response {
+    request_inner(conn, action, None)
+}
+
+fn request_inner(conn: &mut Connection, action: Action, request_id: Option<&str>) -> Response {
     conn.set_deadline(Instant::now() + START);
     let request = Request {
-        request_id: Uuid::now_v7().to_string(),
+        request_id: request_id.map_or_else(|| Uuid::now_v7().to_string(), str::to_owned),
         action,
     };
     // Never replay after writing the first request byte, even if the response is lost.
@@ -273,6 +292,39 @@ fn request(conn: &mut Connection, action: Action) -> Response {
             e.request_id = Some(request.request_id);
             e
         })?
+}
+
+/// An already running Provider's control connection. Dropping the session
+/// disconnects it and releases any connection-owned resources.
+pub struct ControlSession {
+    connection: Connection,
+    instance_id: String,
+}
+
+impl ControlSession {
+    pub fn connect(root: &Path) -> Result<Self> {
+        let state = probe(root)?.ok_or_else(unavailable)?;
+        if state.interrupted {
+            return Err(unknown());
+        }
+        if !state.active {
+            return Err(unavailable());
+        }
+        let connection = connect(&state)?;
+        let instance_id = state.running_instance.ok_or_else(unknown)?;
+        Ok(Self {
+            connection,
+            instance_id,
+        })
+    }
+
+    pub fn instance_id(&self) -> &str {
+        &self.instance_id
+    }
+
+    pub fn request(&mut self, action: Action) -> Response {
+        request(&mut self.connection, action)
+    }
 }
 
 #[cfg(test)]

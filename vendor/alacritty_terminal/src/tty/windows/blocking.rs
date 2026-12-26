@@ -1,6 +1,7 @@
 //! Code for running a reader/writer on another thread while driving it through `polling`.
 //! Loomterm joins the helpers and drains the output pipe through console closure.
 
+use std::collections::VecDeque;
 use std::io::prelude::*;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,9 +11,12 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::JoinHandle;
 use std::{io, thread};
 
-use piper::{Reader, Writer, pipe};
+use piper::{Reader, pipe};
 use polling::os::iocp::{CompletionPacket, PollerIocpExt};
 use polling::{Event, PollMode, Poller};
+
+use crate::event::WindowSize;
+use crate::input::{CommitWork, Step};
 
 use super::startup::{self, Reply};
 
@@ -188,135 +192,191 @@ impl<R: Read + Send + 'static> Read for UnblockedReader<R> {
     }
 }
 
-/// Poll a writer in another thread.
+/// Poll an ordered writer in another thread.
 pub struct UnblockedWriter<W> {
-    /// The interest to send about completion.
     interest: Arc<Registration>,
-
-    /// The pipe that we are writing to.
-    pipe: Option<Writer>,
+    queue: Arc<Mutex<WriterQueue>>,
     worker: Option<JoinHandle<()>>,
+    capacity: usize,
+    _writer: PhantomData<W>,
+}
 
-    /// We logically own the writer, but we don't actually use it.
-    _reader: PhantomData<W>,
+#[derive(Default)]
+struct WriterQueue {
+    work: VecDeque<WriteItem>,
+    bytes: usize,
+    startup_done: bool,
+    closed: bool,
+}
+
+enum WriteItem {
+    Direct(Vec<u8>),
+    Commit(CommitWork),
+}
+
+impl WriterQueue {
+    fn close(&mut self) {
+        self.closed = true;
+        self.work.clear();
+    }
 }
 
 impl<W: Write + Send + 'static> UnblockedWriter<W> {
-    /// Spawn a new unblocked writer.
     pub(super) fn new(
         mut sink: W,
-        pipe_capacity: usize,
+        capacity: usize,
         startup: Option<Reply>,
+        resize: impl Fn(WindowSize) -> io::Result<()> + Send + 'static,
         #[cfg(feature = "writer-probe")] probe: Option<super::writer_probe::Bound>,
     ) -> io::Result<Self> {
-        // Create a new pipe.
-        let (mut reader, writer) = pipe(pipe_capacity);
         let interest = Arc::new(Registration {
-            interest: Mutex::<Option<Interest>>::new(None),
+            interest: Mutex::new(None),
             end: PipeEnd::Writer,
         });
-
-        // Spawn the writer thread.
+        let queue = Arc::new(Mutex::new(WriterQueue::default()));
+        let pending = Arc::clone(&queue);
+        let ready = Arc::clone(&interest);
         let worker = thread::Builder::new().name("alacritty-tty-writer-thread".into()).spawn(move || {
             if let Some(startup) = startup {
                 startup.write(&mut sink);
             }
+            pending.lock().unwrap().startup_done = true;
             #[cfg(feature = "writer-probe")]
             if let Some(probe) = probe {
                 probe.run(&mut sink);
+                pending.lock().unwrap().close();
                 return;
             }
-            let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
-            let mut context = Context::from_waker(&waker);
-
             loop {
-                // Write from the pipe into the writer.
-                match reader.poll_drain(&mut context, &mut sink) {
-                    Poll::Ready(Ok(0)) => {
-                        // Either the pipe is closed or the writer is full.
-                        // In any case, we are done.
-                        return;
+                let work = {
+                    let mut queue = pending.lock().unwrap();
+                    if queue.closed {
+                        break;
+                    }
+                    queue.work.pop_front()
+                };
+                match work {
+                    None => thread::park(),
+                    Some(WriteItem::Direct(bytes)) => {
+                        let written = sink.write_all(&bytes);
+                        let was_full = {
+                            let mut queue = pending.lock().unwrap();
+                            let was_full = queue.bytes == capacity;
+                            queue.bytes -= bytes.len();
+                            was_full
+                        };
+                        if was_full {
+                            ready.wake_by_ref();
+                        }
+                        if let Err(err) = written {
+                            if err.kind() != io::ErrorKind::BrokenPipe {
+                                log::error!("error writing to console: {err}");
+                            }
+                            break;
+                        }
                     },
-
-                    Poll::Ready(Ok(_)) => {
-                        // Keep writing.
-                        continue;
-                    },
-
-                    Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {
-                        // We were interrupted; continue.
-                        continue;
-                    },
-
-                    Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::BrokenPipe => return,
-
-                    Poll::Ready(Err(e)) => {
-                        log::error!("error writing to pipe: {}", e);
-                        return;
-                    },
-
-                    Poll::Pending => {
-                        // We are now waiting on the other end to advance. Park the
-                        // thread until they do.
-                        thread::park();
+                    Some(WriteItem::Commit(work)) => match work.into_resize() {
+                        Ok(request) => request.commit(&resize),
+                        Err(mut work) => {
+                            while !pending.lock().unwrap().closed {
+                                match work.advance_input(&mut sink) {
+                                    Step::Progress => (),
+                                    // The console sink is synchronous. An unexpected WouldBlock
+                                    // counts as unknown delivery to the caller.
+                                    Step::Pending | Step::Complete => break,
+                                }
+                            }
+                        },
                     },
                 }
             }
+            pending.lock().unwrap().close();
         })?;
 
-        Ok(Self { interest, pipe: Some(writer), worker: Some(worker), _reader: PhantomData })
+        Ok(Self { interest, queue, worker: Some(worker), capacity, _writer: PhantomData })
     }
 
     /// Register interest in the writer.
     pub fn register(&self, poller: &Arc<Poller>, event: Event, mode: PollMode) {
         let mut interest = self.interest.interest.lock().unwrap();
         *interest = Some(Interest { event, poller: poller.clone(), mode });
-
-        // Send the event to start off with if we have room for data.
-        if !self.pipe.as_ref().unwrap().is_full() && event.writable {
+        let queue = self.queue.lock().unwrap();
+        if event.writable && !queue.closed && queue.bytes < self.capacity {
             poller.post(CompletionPacket::new(event)).ok();
         }
     }
 
-    /// Deregister interest in the writer.
     pub fn deregister(&self) {
-        let mut interest = self.interest.interest.lock().unwrap();
-        *interest = None;
+        *self.interest.interest.lock().unwrap() = None;
     }
 
-    /// piper advances its read head only after the sink write returns.
-    pub(super) fn has_pending_input(&self) -> bool {
-        !self.pipe.as_ref().unwrap().is_empty()
-    }
-
-    /// Try to write to the writer.
-    pub fn try_write(&mut self, buf: &[u8]) -> usize {
-        let waker = Waker::from(self.interest.clone());
-
-        match self.pipe.as_mut().unwrap().poll_fill_bytes(&mut Context::from_waker(&waker), buf) {
-            Poll::Pending => 0,
-            Poll::Ready(n) => n,
+    pub(super) fn submit(&self, work: CommitWork) {
+        let mut queue = self.queue.lock().unwrap();
+        if !queue.closed {
+            queue.work.push_back(WriteItem::Commit(work));
+            self.wake();
         }
-    }
-}
-
-impl<W: Write + Send + 'static> Write for UnblockedWriter<W> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        Ok(self.try_write(buf))
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        // Nothing to flush.
-        Ok(())
     }
 }
 
 impl<W> UnblockedWriter<W> {
+    fn wake(&self) {
+        if let Some(worker) = &self.worker {
+            worker.thread().unpark();
+        }
+    }
+
+    pub(super) fn stop(&self) {
+        let startup_done = {
+            let mut queue = self.queue.lock().unwrap();
+            if queue.closed {
+                return;
+            }
+            queue.close();
+            queue.startup_done
+        };
+        if startup_done && let Some(worker) = &self.worker {
+            use std::os::windows::io::AsRawHandle;
+            // SAFETY: this live, owned worker performs only this console's
+            // synchronous writes. A cancellation request is not completion.
+            // The caller closes HPCON and joins even when no call was pending.
+            unsafe {
+                CancelSynchronousIo(worker.as_raw_handle());
+            }
+        }
+        self.wake();
+    }
+
     pub(super) fn finish(&mut self) {
-        drop(self.pipe.take());
+        self.stop();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+    }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CancelSynchronousIo(thread: windows_sys::Win32::Foundation::HANDLE) -> i32;
+}
+
+impl<W: Write + Send + 'static> Write for UnblockedWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let mut queue = self.queue.lock().unwrap();
+        if queue.closed {
+            return Ok(0);
+        }
+        let n = buf.len().min(self.capacity - queue.bytes);
+        if n != 0 {
+            queue.work.push_back(WriteItem::Direct(buf[..n].to_vec()));
+            queue.bytes += n;
+            self.wake();
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 

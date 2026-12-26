@@ -1,12 +1,18 @@
-//! Headless client. Only New can start the sibling service.
+//! Headless client. Only new can start the sibling service.
 #![forbid(unsafe_code)]
-use loom_client as client;
+mod parse;
+use parse::parse;
+mod attach;
+mod discovery;
+mod streams;
 
+use loom_client as client;
 use loom_core::{ErrorCode, LoomError};
 use loom_protocol::{Action, RESULT_LIMIT, RESULT_SECS, Response, Result};
 use serde_json::{Value, json};
 use std::{
-    path::PathBuf,
+    io::IsTerminal,
+    path::{Path, PathBuf},
     process::ExitCode,
     time::{Duration, Instant},
 };
@@ -18,7 +24,15 @@ fn main() -> ExitCode {
         .collect())
     {
         Ok(value) => {
-            println!("{value}");
+            if let Some(value) = value {
+                let failed = value["items"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item.get("error").is_some()));
+                println!("{value}");
+                if failed {
+                    return ExitCode::FAILURE;
+                }
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -36,24 +50,21 @@ fn invalid() -> LoomError {
 }
 
 fn flag(args: &mut Vec<String>, key: &str) -> bool {
-    if let Some(index) = args.iter().position(|s| s == key) {
-        args.remove(index);
+    args.iter().position(|s| s == key).is_some_and(|at| {
+        args.remove(at);
         true
-    } else {
-        false
-    }
+    })
 }
 
 fn option(args: &mut Vec<String>, key: &str) -> Result<Option<String>> {
-    if let Some(index) = args.iter().position(|s| s == key) {
-        args.remove(index);
-        if index == args.len() {
-            return Err(invalid());
-        }
-        Ok(Some(args.remove(index)))
-    } else {
-        Ok(None)
+    let Some(index) = args.iter().position(|s| s == key) else {
+        return Ok(None);
+    };
+    args.remove(index);
+    if index == args.len() {
+        return Err(invalid());
     }
+    Ok(Some(args.remove(index)))
 }
 
 fn duration(v: String) -> Result<Duration> {
@@ -75,122 +86,184 @@ fn retention() -> Value {
            "default_idle_exit_seconds":60,"expires_on_service_exit":true})
 }
 
-fn run(args: Result<Vec<String>>) -> Response {
+fn root(path: Option<&Path>, environment: Option<String>) -> Result<PathBuf> {
+    let root = loom_platform::resolve_root(path)?;
+    if let Some(env) = environment {
+        let matches = loom_platform::probe(&root)?.is_some_and(|p| p.identity.env_id == env);
+        if !matches {
+            let mut e = LoomError::new(ErrorCode::NotFound, "environment_identity");
+            e.target = Some(env);
+            return Err(e);
+        }
+    }
+    Ok(root)
+}
+
+fn number<T: std::str::FromStr>(s: String) -> Result<T> {
+    s.parse().map_err(|_| invalid())
+}
+
+fn request(root: &Path, action: Action, id: Option<&str>) -> Response {
+    match id {
+        Some(id) => client::call_with_request_id(root, action, id),
+        None => client::call(root, action),
+    }
+}
+
+fn run(args: Result<Vec<String>>) -> Result<Option<Value>> {
     let mut args = args?;
     let argv = args
         .iter()
         .position(|s| s == "--")
         .map(|at| args.drain(at..).skip(1).collect::<Vec<_>>());
-    flag(&mut args, "--json"); // R1 always emits JSON, including failures.
-    let root = option(&mut args, "--data-root")?.map(PathBuf::from);
+    let json = flag(&mut args, "--json");
+    if option(&mut args, "--schema-version")?.is_some_and(|v| v != discovery::VERSION) {
+        return Err(LoomError::new(
+            ErrorCode::ProtocolMismatch,
+            "schema_version",
+        ));
+    }
+    let path = option(&mut args, "--data-root")?.map(PathBuf::from);
+    let env = option(&mut args, "--env")?;
+    if args.first().is_some_and(|v| v == "terminal") {
+        args.remove(0);
+    }
+    // inspect --request-id is a read-only lookup. On other commands this
+    // option sets the outgoing business ID, and each batch item needs its own.
+    let id = if args.first().is_some_and(|v| v == "inspect") {
+        None
+    } else {
+        option(&mut args, "--request-id")?
+    };
     let timeout = option(&mut args, "--timeout")?.map(duration).transpose()?;
-    // "stop --wait" and "stop --terminate" are distinct operations,
-    // not modifiers of the new/close commands.
-    let stop =
-        args.first().is_some_and(|v| v == "service") && args.get(1).is_some_and(|v| v == "stop");
-    let wait = !stop && flag(&mut args, "--wait");
-    let background = flag(&mut args, "--background");
-    let enter = flag(&mut args, "--enter");
-    let terminate = !stop && flag(&mut args, "--terminate");
+    let wait_approval = flag(&mut args, "--wait-approval");
+
     let words = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let new = words == ["new"];
-    if (!new && (wait || background || argv.is_some()))
-        || (timeout.is_some() && !(wait || words.first() == Some(&"wait")))
-        || (enter && words.first() != Some(&"send"))
-        || (terminate && words.first() != Some(&"close") && !words.starts_with(&["tab", "close"]))
-        || (wait && background)
+    if argv.is_none() && id.is_none() && timeout.is_none() && !wait_approval {
+        let local = match words.as_slice() {
+            ["version" | "--version"] => Some(Ok(
+                json!({"version":env!("CARGO_PKG_VERSION"),"protocol":loom_protocol::VERSION}),
+            )),
+            [] | ["help" | "--help" | "schema"] => Some(discovery::schema()),
+            ["skill"] => Some(discovery::skill(None)),
+            ["skill", topic] => Some(discovery::skill(Some(topic))),
+            _ => None,
+        };
+        if let Some(local) = local {
+            return local.map(Some);
+        }
+    }
+
+    let root = root(path.as_deref(), env)?;
+    if words.starts_with(&["watch"]) {
+        if argv.is_some() || id.is_some() {
+            return Err(invalid());
+        }
+        let cursor = option(&mut args, "--cursor")?;
+        let target = match args.as_slice() {
+            [_] => None,
+            [_, target] => Some(target.clone()),
+            _ => return Err(invalid()),
+        };
+        streams::watch(&root, target, cursor, timeout, wait_approval)?;
+        return Ok(None);
+    }
+    if words.starts_with(&["attach"]) {
+        if argv.is_some() || id.is_some() || timeout.is_some() || wait_approval {
+            return Err(invalid());
+        }
+        let read_only = flag(&mut args, "--read-only");
+        let takeover = flag(&mut args, "--takeover");
+        let [_, target] = args.as_slice() else {
+            return Err(invalid());
+        };
+        if read_only && takeover {
+            return Err(invalid());
+        }
+        if read_only
+            || takeover
+            || (!json && std::io::stdin().is_terminal() && std::io::stdout().is_terminal())
+        {
+            return attach::run(&root, target, read_only, takeover, json);
+        }
+        // Keep the headless, connectionless attach/mount operation callable.
+        return request(
+            &root,
+            Action::Attach {
+                target: target.clone(),
+            },
+            None,
+        )
+        .map(Some);
+    }
+    if let ["env", op @ ("confirm-copy" | "confirm-move")] = words.as_slice() {
+        if argv.is_some() || id.is_some() || timeout.is_some() || wait_approval {
+            return Err(invalid());
+        }
+        return client::confirm(&root, *op == "confirm-copy").map(Some);
+    }
+
+    let get_wait = words.starts_with(&["new"]) && flag(&mut args, "--wait");
+    if get_wait && args.iter().any(|a| a == "--background") {
+        return Err(invalid());
+    }
+    let actions = parse(args, argv)?;
+    if (actions.len() != 1 && id.is_some())
+        || (wait_approval
+            && (actions.len() != 1
+                || !matches!(
+                    actions[0],
+                    Action::Read { .. }
+                        | Action::ApprovalRequest { .. }
+                        | Action::ApprovalClaim { .. }
+                )))
+        || (timeout.is_some()
+            && !(get_wait
+                || wait_approval
+                || matches!(
+                    actions.as_slice(),
+                    [Action::Wait { .. } | Action::ResultWait { .. }]
+                )))
     {
         return Err(invalid());
     }
-    let action = match words.as_slice() {
-        ["version" | "--version"] => {
-            return Ok(
-                json!({"version":env!("CARGO_PKG_VERSION"),"protocol":loom_protocol::VERSION}),
-            );
-        }
-        ["help" | "--help" | "schema"] => {
-            return Ok(json!({
-                "commands":["service status","service stop --if-idle","policy","group list","list",
-                            "inspect ID","inspect --request-id UUID","new [--background | --wait [--timeout 2s]] [-- PROGRAM ARG...]",
-                            "read ID","send ID TEXT [--enter]","wait ID [--timeout 100ms]","close ID [--terminate]",
-                            "kill ID","service stop --wait | --cancel | --terminate | --retry | --force",
-                            "layout","pane detach PANE","tab detach TAB","tab close TAB --terminate",
-                            "split TAB OTHER_TAB","attach ID","detach ID","interrupt ID","env confirm-copy","env confirm-move"],
-                "output":"json","options":["--json","--data-root PATH"],"timeout_unit":"seconds",
-                "result_retention":retention()
-            }));
-        }
-        ["service", "status"] => Action::Status,
-        ["service", "stop", "--if-idle"] => Action::StopIfIdle,
-        ["service", "stop", "--wait"] => Action::StopWait,
-        ["service", "stop", "--terminate"] => Action::StopTerminate,
-        ["service", "stop", "--cancel"] => Action::StopCancel,
-        ["service", "stop", "--retry"] => Action::StopRetry,
-        ["service", "stop", "--force"] => Action::StopForce,
-        ["layout"] => Action::Layout,
-        ["pane", "detach", id] => Action::PaneDetach {
-            target: id.to_string(),
-        },
-        ["tab", "detach", id] => Action::TabDetach {
-            target: id.to_string(),
-        },
-        ["tab", "close", id] if terminate => Action::TabClose {
-            target: id.to_string(),
-        },
-        ["split", id, other] => Action::Split {
-            target: id.to_string(),
-            other: other.to_string(),
-        },
-        ["interrupt", id] => Action::Interrupt {
-            target: id.to_string(),
-        },
-        ["attach", id] => Action::Attach {
-            target: id.to_string(),
-        },
-        ["detach", id] => Action::Detach {
-            target: id.to_string(),
-        },
-        ["policy"] | ["policy", "show"] => Action::Policy,
-        ["group", "list"] => Action::Groups,
-        ["env", op @ ("confirm-copy" | "confirm-move")] => {
-            return client::confirm(
-                &loom_platform::resolve_root(root.as_deref())?,
-                *op == "confirm-copy",
-            );
-        }
-        ["inspect", "--request-id", id] => Action::Receipt { id: id.to_string() },
-        ["list"] => Action::List,
-        ["new"] => Action::New {
-            argv: argv.unwrap_or_default(),
-            cwd: std::env::current_dir().map_err(|_| invalid())?,
-            background,
-        },
-        ["read", t] => Action::Read {
-            target: t.to_string(),
-        },
-        ["inspect", t] => Action::Inspect {
-            target: t.to_string(),
-        },
-        ["send", t, text] => Action::Send {
-            target: t.to_string(),
-            text: text.to_string(),
-            enter,
-        },
-        ["wait", t] => Action::Wait {
-            target: t.to_string(),
-        },
-        [op @ ("kill" | "close"), t] => Action::Close {
-            target: t.to_string(),
-            terminate: terminate || *op == "kill",
-        },
-        _ => return Err(invalid()),
-    };
-    let root = loom_platform::resolve_root(root.as_deref())?;
-    let should_wait = wait || matches!(action, Action::Wait { .. });
-    let mut reply = client::call(&root, action)?;
-    if !should_wait || reply.get("storage_err").is_some() {
-        return Ok(reply);
+    if actions.len() != 1 {
+        let items: Vec<_> = actions
+            .into_iter()
+            .map(|action| {
+                let target = action.target().map(str::to_owned);
+                match request(&root, action, None) {
+                    Ok(result) => json!({"target": target,"result":result}),
+                    Err(error) => json!({"target":target,"error":error}),
+                }
+            })
+            .collect();
+        return Ok(Some(json!({"items":items})));
     }
+    let action = actions.into_iter().next().ok_or_else(invalid)?;
+    let should_wait = get_wait || matches!(action, Action::Wait { .. } | Action::ResultWait { .. });
+    let command_id = match &action {
+        Action::ResultWait { command_id, .. } => Some(command_id.clone()),
+        _ => None,
+    };
+    let result = request(&root, action, id.as_deref());
+    let reply = if wait_approval {
+        streams::wait_approval(&root, result, timeout)?
+    } else {
+        result?
+    };
+    if !should_wait || reply.get("storage_err").is_some() {
+        return Ok(Some(reply));
+    }
+    wait(&root, reply, command_id, timeout).map(Some)
+}
+
+fn wait(
+    root: &Path,
+    mut reply: Value,
+    command_id: Option<String>,
+    timeout: Option<Duration>,
+) -> Response {
     let start = Instant::now();
     let target = reply["terminal_id"]
         .as_str()
@@ -199,7 +272,6 @@ fn run(args: Result<Vec<String>>) -> Response {
     let original = reply["request_id"].as_str().map(str::to_owned);
     while reply["running"] == true {
         if timeout.is_some_and(|limit| start.elapsed() >= limit) {
-            // The error stays a four-field LoomError. Retention is separate CLI metadata.
             let mut e = LoomError::new(ErrorCode::WaitTimeout, "instance_memory_result");
             e.target = Some(target);
             e.request_id = original;
@@ -208,13 +280,16 @@ fn run(args: Result<Vec<String>>) -> Response {
         }
         let pause = Duration::from_millis(50);
         std::thread::sleep(timeout.map_or(pause, |d| pause.min(d.saturating_sub(start.elapsed()))));
-        reply = client::call(
-            &root,
-            Action::Wait {
+        let action = match command_id.clone() {
+            Some(command_id) => Action::ResultWait {
+                target: target.clone(),
+                command_id,
+            },
+            None => Action::Wait {
                 target: target.clone(),
             },
-        )
-        .map_err(|mut e| {
+        };
+        reply = client::call(root, action).map_err(|mut e| {
             e.target = Some(target.clone());
             e.request_id = original.clone();
             e
