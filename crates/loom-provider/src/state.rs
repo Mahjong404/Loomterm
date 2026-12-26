@@ -224,7 +224,9 @@ impl State {
             }
             Ok(_) => {}
             Err(e) => {
-                e.request_id = Some(request.request_id.clone());
+                // Pending claims carry the original approval ID across polls.
+                e.request_id
+                    .get_or_insert_with(|| request.request_id.clone());
                 e.target = request.action.target().map(str::to_owned)
             }
         }

@@ -144,6 +144,20 @@ fn managed_agent_workflow() {
         assert_eq!(error["detail"], "approval_required", "{error}");
         error["request_id"].as_str().unwrap().to_owned()
     };
+    // A pending claim must keep the approval ID even as each poll gets
+    // a fresh transport request. The owner can still decide after timeout.
+    let pending = invoke(&["read", t, "--wait-approval", "--timeout", "350ms"]);
+    assert_eq!(pending["code"], "WaitTimeout", "{pending}");
+    let pending_id = pending["request_id"].as_str().unwrap();
+    let status = ok(&root, &["access", "status"]);
+    assert_eq!(status["approvals"].as_array().unwrap().len(), 1);
+    assert_eq!(status["approvals"][0]["approval_id"], pending_id);
+    assert_eq!(status["approvals"][0]["terminal_id"], t);
+    ok(&root, &["access", "deny", pending_id]);
+    assert_eq!(
+        invoke(&["access", "claim", pending_id])["code"],
+        "AccessDenied"
+    );
     let once = approval(invoke(&["read", t]));
     ok(&root, &["access", "approve", &once, "--mode", "once"]);
     let policy = |policy: loom_core::Policy| {
