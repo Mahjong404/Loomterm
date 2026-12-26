@@ -114,7 +114,7 @@ impl PolicyDiff {
 }
 
 /// Constructed from server-side evidence only. Never deserialize a peer's role.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Principal {
     Owner,
     TerminalPrincipal(TerminalId),

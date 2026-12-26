@@ -1,6 +1,8 @@
 //! Headless PTY adapter. The provider owns the terminal until the Runtime
 //! finishes draining output and releases the child, even after a stop request.
-use std::{io::ErrorKind, path::Path, time::Duration};
+#[cfg(test)]
+use std::io::ErrorKind;
+use std::{path::Path, time::Duration};
 
 use loom_core::{ErrorCode, LoomError};
 use loom_platform::ipc::Origin;
@@ -10,6 +12,7 @@ const GRID: (usize, usize) = (100, 28);
 const CELL: (u16, u16) = (8, 16);
 const HISTORY: usize = 384;
 const TAIL_BYTES: usize = 32 * 1024;
+#[cfg(test)]
 const INPUT_BYTES: usize = 64 * 1024;
 
 pub struct Terminal {
@@ -18,7 +21,11 @@ pub struct Terminal {
 }
 
 impl Terminal {
+    #[cfg(test)]
     pub fn spawn(argv: &[String], cwd: &Path) -> Result<Self, LoomError> {
+        Self::launch(argv, cwd, cwd)
+    }
+    pub fn launch(argv: &[String], cwd: &Path, root: &Path) -> Result<Self, LoomError> {
         if argv.iter().any(|value| value.contains('\0')) || !cwd.is_absolute() {
             return Err(LoomError::new(ErrorCode::Conflict, "invalid_launch"));
         }
@@ -32,8 +39,14 @@ impl Terminal {
             }
         };
         // Direct argv. Never interpolate a command into a different shell.
-        let launch = shell::command(program, args, cwd.to_path_buf())
-            .map_err(|_| LoomError::new(ErrorCode::NotFound, "program_unresolved"))?;
+        let launch = if argv.is_empty() {
+            let dir = root.join(shell::DIRECTORY);
+            shell::install(&dir)
+                .and_then(|()| shell::launch(program, args, cwd.to_path_buf(), &dir))
+        } else {
+            shell::command(program, args, cwd.to_path_buf())
+        }
+        .map_err(|_| LoomError::new(ErrorCode::NotFound, "program_unresolved"))?;
         let origin = Origin::new()
             .map_err(|_| LoomError::new(ErrorCode::AccessDenied, "origin_unavailable"))?;
         let config = RuntimeConfig {
@@ -73,6 +86,7 @@ impl Terminal {
 
     /// Acceptance only means queued. Failure to notify the worker after
     /// enqueue leaves delivery unknown, so never automatically retry.
+    #[cfg(test)]
     pub fn send(&mut self, text: &str, enter: bool) -> Result<(), LoomError> {
         if text.len().saturating_add(usize::from(enter)) > INPUT_BYTES {
             return Err(LoomError::new(ErrorCode::Busy, "input_too_large"));
@@ -82,7 +96,8 @@ impl Terminal {
             bytes.push(b'\r');
         }
         self.pty
-            .try_user_input(bytes, INPUT_BYTES)
+            .submit_input(bytes, std::sync::Arc::new(|| Ok(())))
+            .map(drop)
             .map_err(|err| match err.kind() {
                 ErrorKind::WouldBlock => LoomError::new(ErrorCode::Busy, "input_queue_full"),
                 ErrorKind::BrokenPipe => {

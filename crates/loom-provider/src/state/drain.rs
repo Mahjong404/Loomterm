@@ -43,7 +43,10 @@ impl State {
 
     pub(crate) fn admit(&mut self, action: &Action) -> Result<()> {
         let create = matches!(action, Action::New { .. } | Action::Handoff { .. });
-        let attach = matches!(action, Action::Attach { .. } | Action::Subscribe { .. });
+        let attach = matches!(
+            action,
+            Action::Attach { .. } | Action::AttachView { .. } | Action::Subscribe { .. }
+        );
         match self.phase {
             Phase::Closed => return Err(stopping()),
             Phase::IfIdle(_) if create => {
@@ -58,6 +61,8 @@ impl State {
                     || matches!(
                         action,
                         Action::Interrupt { .. }
+                            | Action::Run { .. }
+                            | Action::TerminalKey { .. }
                             | Action::Send { .. }
                             | Action::Resize { .. }
                             | Action::Key { .. }

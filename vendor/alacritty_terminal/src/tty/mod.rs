@@ -90,6 +90,12 @@ pub enum ChildEvent {
 /// notified if the PTY child process does something we care about (other than writing to the TTY).
 /// In particular, this allows for race-free child exit notification on UNIX (cf. `SIGCHLD`).
 pub trait EventedPty: EventedReadWrite {
+    /// Forward an ordered operation to a dedicated native writer, if any.
+    /// The event loop itself performs native I/O on synchronous backends.
+    fn queue_commit(&mut self, work: crate::input::CommitWork) -> Result<(), crate::input::CommitWork> {
+        Err(work)
+    }
+
     /// Tries to retrieve an event.
     ///
     /// Returns `Some(event)` on success, or `None` if there are no events to retrieve.

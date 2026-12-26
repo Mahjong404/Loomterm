@@ -30,6 +30,21 @@ pub(super) struct Subscriptions {
     budget: Budget,
     writers: Budget,
 }
+impl Subscriptions {
+    pub(super) fn has_remote(&self) -> bool {
+        self.entries.values().any(|s| s.peer.is_some())
+    }
+    pub(super) fn is_local(&self, lease: &Lease) -> bool {
+        self.entries
+            .values()
+            .any(|s| s.peer.is_none() && s.lease.id == lease.id)
+    }
+    pub(super) fn release(&mut self, target: &str) {
+        for s in self.entries.values_mut().filter(|s| s.target == target) {
+            s.control = false;
+        }
+    }
+}
 impl Default for Subscriptions {
     fn default() -> Self {
         Self {
@@ -138,15 +153,20 @@ impl State {
             && views
                 .entries
                 .values()
-                .any(|s| s.control && s.lease.id != lease.id)
+                .any(|s| s.control && s.target == target && s.lease.id != lease.id)
         {
             return Err(busy());
         }
+        if control {
+            self.takeover(target, Some(lease.clone()))?;
+        }
+        let views = &mut self.views;
         let t = self.live.get(target).ok_or_else(layout::missing)?;
         let id = Uuid::now_v7().to_string();
         Views::new(&t.pty)
             .scroll(&t.pty, &id, 0)
             .map_err(view_error)?;
+        self.agents.invalidate(&lease.id, view);
         views.entries.retain(|k, s| {
             if s.lease.id == lease.id && s.view == view {
                 if let Some(old) = self.live.get(&s.target) {
@@ -185,6 +205,37 @@ impl State {
         }
         self.admit(action)?;
         let view = match action {
+            AttachView {
+                target,
+                view_id,
+                mode,
+            } => {
+                let fixed = self.resolve(&Principal::Owner, target)?;
+                let control = match mode.as_str() {
+                    "read_only" => false,
+                    "request" => {
+                        if self.controls.get(&fixed).is_some_and(|c| c.occupied()) {
+                            return Err(busy());
+                        }
+                        true
+                    }
+                    "takeover" => {
+                        self.views.release(&fixed);
+                        true
+                    }
+                    _ => return Err(denied()),
+                };
+                self.subscribe(lease, peer, &fixed, view_id, control)?;
+                return Ok(json!({"terminal_id":fixed,"control":control}));
+            }
+            AttachSnapshot { target, view_id } => {
+                let (id, s) = self.binding(lease, view_id)?;
+                if &s.target != target {
+                    return Err(denied());
+                }
+                let frame = self.snapshot(id, s)?;
+                return Ok(json!({"snapshot":&*frame}));
+            }
             Subscribe {
                 target,
                 view_id,
@@ -193,12 +244,26 @@ impl State {
                 self.subscribe(lease, peer, target, view_id, *control)?;
                 view_id
             }
+            FocusReport {
+                view_id,
+                report,
+                presented,
+            } => {
+                let (_, s) = self.binding(lease, view_id)?;
+                let target = s.target.clone();
+                return self.agent_focus(lease, view_id, &target, report, presented);
+            }
             Unsubscribe { view_id } => {
                 let (id, s) = self.binding(lease, view_id)?;
                 let id = id.clone();
                 if let Some(t) = self.live.get(&s.target) {
                     Views::new(&t.pty).remove(&id);
                 }
+                if s.control {
+                    let target = s.target.clone();
+                    self.release_control(&target, false)?;
+                }
+                self.agents.invalidate(&lease.id, view_id);
                 self.views.entries.remove(&id);
                 return Ok(json!({"released":view_id}));
             }
@@ -220,24 +285,44 @@ impl State {
                     return Err(denied());
                 }
                 let id = id.clone();
-                let t = self.live.get_mut(target).ok_or_else(layout::missing)?;
-                let pty = &mut t.pty;
+                if let Scroll { offset, .. } = action {
+                    let pty = &self.live.get(target).ok_or_else(layout::missing)?.pty;
+                    Views::new(pty)
+                        .scroll(pty, &id, *offset)
+                        .map_err(view_error)?;
+                    return Ok(json!({"accepted":true}));
+                }
+                let check = self.check_input(
+                    target,
+                    &Principal::Owner,
+                    None,
+                    matches!(action, Resize { .. }),
+                )?;
+                let pty = &mut self.live.get_mut(target).ok_or_else(layout::missing)?.pty;
                 let views = Views::new(pty);
-                match action {
-                    Resize { columns, rows, .. } => views.resize(pty, &id, *columns, *rows),
-                    Scroll { offset, .. } => views.scroll(pty, &id, *offset),
-                    Key { key, modifiers, .. } => views.key(pty, &id, key, *modifiers),
-                    Paste { text, revision, .. } => views.paste(pty, &id, text, *revision),
+                let pending = match action {
+                    Resize { columns, rows, .. } => {
+                        views
+                            .resize_with_check(pty, &id, *columns, *rows, check)
+                            .map_err(view_error)?;
+                        return Ok(json!({"accepted":true}));
+                    }
+                    Key { key, modifiers, .. } => {
+                        views.submit_key(pty, &id, key, *modifiers, check)
+                    }
+                    Paste { text, revision, .. } => {
+                        views.submit_paste(pty, &id, text, *revision, check)
+                    }
                     _ => unreachable!(),
                 }
                 .map_err(view_error)?;
-                return Ok(json!({"accepted":true}));
+                return input::settle(pending, json!({"accepted":true}));
             }
             _ => return Err(denied()),
         };
         let id = self.binding(lease, view)?.0.clone();
         if peer.is_none() {
-            return Ok(json!({"subscription_id":id}));
+            return Ok(json!({"subscription_id":id,"gui_lease_id":lease.id}));
         }
         Ok(json!(self.views.tickets.issue(
             &self.hello.instance_id,

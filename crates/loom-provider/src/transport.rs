@@ -47,12 +47,23 @@ pub(super) enum Pending {
         mpsc::Sender<(Connection, Result<Frame>)>,
     ),
 }
+pub(crate) struct Reply {
+    pub conn: Connection,
+    pub lease: Lease,
+    pub tx: mpsc::Sender<(Connection, Response)>,
+}
+impl Reply {
+    pub fn finish(self, reply: Response) {
+        let _ = self.tx.send((self.conn, reply));
+    }
+}
 impl Pending {
     pub fn dispatch(self, state: &mut State) {
         match self {
             Self::Control(conn, lease, req, tx) => {
-                let reply = state.control(conn.peer(), &lease, req);
-                let _ = tx.send((conn, reply));
+                let principal = state.principal(conn.peer());
+                let reply = Reply { conn, lease, tx };
+                state.remote(principal, req, reply);
             }
             Self::Media(conn, req, tx) => {
                 let frame = conn
@@ -114,7 +125,7 @@ fn next(conn: &mut Connection, lease: &Lease, timeout: u64) -> Result<Request> {
     let until = Instant::now() + Duration::from_secs(timeout);
     let mut first = [0u8; 1];
     while lease.live() && Instant::now() < until {
-        conn.set_deadline(Instant::now() + Duration::from_millis(200));
+        conn.set_deadline(Instant::now() + Duration::from_millis(35));
         match conn.read(&mut first) {
             Ok(1) => {
                 conn.set_deadline(Instant::now() + Duration::from_secs(3));
@@ -143,7 +154,10 @@ pub(super) fn exchange(
         let mut persistent = false;
         loop {
             let request = next(&mut conn, &control.0, if persistent { 30 } else { 4 })?;
-            let subscribe = matches!(request.action, Action::Subscribe { .. });
+            let subscribe = matches!(
+                request.action,
+                Action::Subscribe { .. } | Action::AttachView { .. }
+            );
             let (tx, rx) = mpsc::channel();
             queue
                 .send(Pending::Control(conn, control.0.clone(), request, tx))

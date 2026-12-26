@@ -113,7 +113,6 @@ impl ConptyApi {
 /// RAII Pseudoconsole.
 pub struct Conpty {
     pub handle: HPCON,
-    #[cfg(feature = "writer-probe")]
     resizing: std::sync::Arc<std::sync::Mutex<bool>>,
     api: ConptyApi,
 }
@@ -123,7 +122,6 @@ impl Conpty {
         // Drain through backend closure. A close before startup negotiation can miss the
         // attaching client while OpenConsole waits for a DA1 response for three seconds.
         output.drain_on_close();
-        #[cfg(feature = "writer-probe")]
         {
             *self.resizing.lock().unwrap() = false;
         }
@@ -184,7 +182,6 @@ pub fn new(config: &Options, window_size: WindowSize, job: Option<BorrowedHandle
     let conpty = Conpty {
         handle: pty_handle,
         api,
-        #[cfg(feature = "writer-probe")]
         resizing: std::sync::Arc::new(std::sync::Mutex::new(true)),
     };
 
@@ -348,10 +345,25 @@ fn start_pipes(
     let mut output = UnblockedReader::new(output, PIPE_CAPACITY, request)?;
     #[cfg(feature = "writer-probe")]
     let probe = super::writer_probe::take(conpty.handle, conpty.api.resize, conpty.resizing.clone());
+    let resizing = conpty.resizing.clone();
+    let handle = conpty.handle;
+    let resize = conpty.api.resize;
     match UnblockedWriter::new(
         input,
         PIPE_CAPACITY,
         reply,
+        move |size| {
+            let live = resizing.lock().unwrap();
+            if !*live {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            // SAFETY: close disables resize under this lock before dropping HPCON.
+            let result = unsafe { resize(handle, size.into()) };
+            if result != S_OK {
+                return Err(Error::other(format!("resizing pseudoconsole: {result:#x}")));
+            }
+            Ok(())
+        },
         #[cfg(feature = "writer-probe")]
         probe,
     ) {
@@ -501,7 +513,6 @@ fn pack_handoff(
     let conpty = Conpty {
         handle: pty_handle,
         api,
-        #[cfg(feature = "writer-probe")]
         resizing: std::sync::Arc::new(std::sync::Mutex::new(true)),
     };
     let mut watched: HANDLE = ptr::null_mut();

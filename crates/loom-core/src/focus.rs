@@ -1,6 +1,8 @@
 use crate::{AgentSession, AgentSessionId, AgentStateRecord, PaneId, ReadKey, TabId, TerminalId};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FocusReport {
     pub gui_lease_id: String,
     pub window_id: String,

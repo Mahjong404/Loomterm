@@ -2,7 +2,12 @@ use crate::{ids::Issued, layout};
 use arc_swap::ArcSwap;
 use loom_core::{Policy, ProviderMode, Workspace};
 use std::sync::Arc;
+mod access;
+mod admission;
+mod agents;
 mod drain;
+mod input;
+mod watch;
 use drain::Phase;
 #[cfg(test)]
 mod media_test;
@@ -56,6 +61,14 @@ pub struct State {
     storage_error: Option<LoomError>,
     attached: std::collections::BTreeSet<String>,
 
+    access: access::AccessState,
+    parents: BTreeMap<String, String>,
+    journal: watch::Journal,
+    commands: BTreeMap<String, (u64, Option<u64>, usize)>,
+    controls: BTreeMap<String, input::ControlLease>,
+    inputs: Vec<input::Pending>,
+    last_refresh: Instant,
+    agents: agents::Agents,
     hello: Hello,
     owner: ProcessIdentity,
     idle: Instant,
@@ -74,6 +87,14 @@ impl State {
             storage_error: None,
             attached: Default::default(),
             store,
+            access: Default::default(),
+            parents: Default::default(),
+            commands: Default::default(),
+            journal: Default::default(),
+            controls: Default::default(),
+            inputs: Default::default(),
+            last_refresh: Instant::now(),
+            agents: Default::default(),
             hello,
             owner,
             connections: 0,
@@ -87,6 +108,14 @@ impl State {
     }
 
     pub fn tick(&mut self) {
+        if (self.journal.has_waiters() || !self.inputs.is_empty() || self.views.has_remote())
+            && self.last_refresh.elapsed() >= Duration::from_millis(30)
+        {
+            self.refresh();
+        }
+        self.complete_inputs();
+        self.poll_commands();
+        self.poll_agents();
         let mut finished = Vec::new();
         for (id, terminal) in &mut self.live {
             if let Some(code) = terminal.poll() {
@@ -95,6 +124,12 @@ impl State {
         }
         for (id, exit_code) in finished {
             self.requests.finish(&id);
+            self.access.ended(&id);
+            self.publish_policy();
+            self.controls.remove(&id);
+            self.commands.remove(&id);
+            self.journal.publish("exited", &id, None);
+            self.end_agents(&id);
             let terminal = self.live.remove(&id).unwrap();
             let tail = terminal.tail();
             drop(terminal);
@@ -121,11 +156,16 @@ impl State {
                 .front()
                 .is_some_and(|v| v.ended.elapsed() >= Duration::from_secs(RESULT_SECS))
         {
-            self.results.pop_front();
+            if let Some(r) = self.results.pop_front() {
+                self.parents.remove(&r.id);
+            }
         }
         self.requests.expire();
         self.advance_drain();
         self.prune_views();
+        self.release_expired();
+        self.access.prune();
+        self.wake_watchers();
     }
 
     pub fn principal(&self, peer: Option<&Peer>) -> Principal {
@@ -137,9 +177,14 @@ impl State {
         })
     }
     pub fn refresh(&mut self) {
+        self.last_refresh = Instant::now();
         if self.store.reload_policy() == Ok(true) {
-            self.snapshot
-                .store(Arc::new(PolicyAuthSnapshot::from(&self.store)));
+            // Invalidate pending CLI checks before re-enabling can make an
+            // old grant usable again. Direct desktop views remain independent.
+            if !self.store.policy().access.cli_workspace_api {
+                self.disable_cli();
+            }
+            self.publish_policy();
             self.prune_views();
         }
     }
@@ -157,40 +202,19 @@ impl State {
     fn dispatch(&mut self, principal: Principal, request: Request, desktop: bool) -> Response {
         self.tick();
         self.refresh();
-        let access = match (&request.action, &principal) {
-            (
-                Action::Status
-                | Action::Policy
-                | Action::StopIfIdle
-                | Action::StopWait
-                | Action::StopTerminate
-                | Action::StopCancel
-                | Action::StopRetry
-                | Action::StopForce,
-                _,
-            ) => Access::ControlPlane,
-            (
-                Action::Inspect { target } | Action::Read { target },
-                Principal::TerminalPrincipal(id),
-            ) if target == "@current" => Access::Current(id),
-            _ => Access::Workspace,
-        };
-        if !desktop && !principal.allows(access, &self.snapshot.load().policy) {
-            let reason = match principal {
-                Principal::UnknownPrincipal => "unknown_principal",
-                Principal::TerminalPrincipal(_) => "terminal_restricted",
-                Principal::Owner => "workspace_disabled",
-            };
-            return Err(LoomError::new(ErrorCode::AccessDenied, reason));
+        if !desktop {
+            self.authorize(&principal, &request)?;
         }
-        if principal == Principal::Owner
-            && let Some(previous) = self.requests.prepare(&request)?
-        {
+        if let Some(previous) = self.requests.prepare(&principal, &request)? {
             return previous;
         }
         // The single admission loop covers dispatch and recording; no second request can
         // enter between process creation and publishing its receipt.
-        let mut result = self.execute(&request.action, &principal);
+        let mut result = if request.action.target() == Some("@children") {
+            self.children(&principal, &request.action)
+        } else {
+            self.execute(&request.action, &principal)
+        };
         match &mut result {
             Ok(v) if !matches!(request.action, Action::Receipt { .. }) => {
                 v["request_id"] = json!(request.request_id)
@@ -201,9 +225,7 @@ impl State {
                 e.target = request.action.target().map(str::to_owned)
             }
         }
-        if principal == Principal::Owner {
-            self.requests.record(request, &result)?;
-        }
+        self.requests.record(&principal, request, &result)?;
         result
     }
 
@@ -213,9 +235,38 @@ impl State {
             Action::Status => Ok(self.status()),
             Action::Policy => Ok(
                 json!({"policy":self.store.policy(),"policy_rev":self.store.policy_rev(),
-                "auth_epoch":self.store.auth_epoch(),"policy_error":self.store.policy_error()}),
+                "auth_epoch":self.auth_epoch(),"policy_error":self.store.policy_error()}),
             ),
-            Action::Receipt { id } => self.requests.lookup(id),
+            Action::Receipt { id } => self.requests.lookup(principal, id),
+            Action::AccessStatus
+            | Action::AccessRevoke { .. }
+            | Action::AccessDeny { .. }
+            | Action::ApprovalSimulator { .. }
+            | Action::ApprovalClaim { .. }
+            | Action::AccessApprove { .. } => {
+                let r = self.access_action(action, principal);
+                self.publish_policy();
+                self.wake_watchers();
+                r
+            }
+            Action::AgentEmit { .. } | Action::AgentList { .. } | Action::AgentMarkRead { .. } => {
+                self.agent_action(action, principal)
+            }
+            Action::ListPage {
+                state,
+                limit,
+                cursor,
+            } => self.list_page(state.as_deref(), *limit, cursor.as_deref()),
+            Action::Watch { target, cursor, .. } => {
+                let fixed = target
+                    .as_deref()
+                    .map(|t| self.resolve(principal, t))
+                    .transpose()?;
+                self.watch(principal, fixed.as_deref(), cursor.as_deref())
+            }
+            Action::GroupCreate { .. }
+            | Action::GroupAssign { .. }
+            | Action::GroupDelete { .. } => self.layout_action(action),
             Action::Groups => Ok(json!({"groups":self.workspace().list_groups()})),
             Action::List => Ok(
                 json!({"terminals":self.live.keys().collect::<Vec<_>>(),"instance_id":self.hello.instance_id}),
@@ -248,8 +299,12 @@ impl State {
                     next.add_tab(Tab::terminal(id.clone(), format!("pane_{id}"), id.clone()))
                         .map_err(|code| LoomError::new(code, "layout_rejected"))?;
                 }
-                let terminal = Terminal::spawn(argv, cwd)?;
+                let terminal = Terminal::launch(argv, cwd, &self.store.identity().last_known_path)?;
                 self.live.insert(id.clone(), terminal);
+                if let Principal::TerminalPrincipal(parent) = principal {
+                    self.parents.insert(id.clone(), parent.clone());
+                }
+                self.journal.publish("created", &id, None);
                 self.ids.commit();
                 let storage_err = if !background {
                     self.persist(next).err()
@@ -267,7 +322,13 @@ impl State {
                 }
                 Ok(receipt)
             }
-            Action::Read { .. }
+            Action::AccessHandback { .. }
+            | Action::Run { .. }
+            | Action::ReadResult { .. }
+            | Action::ResultWait { .. }
+            | Action::Kill { .. }
+            | Action::TerminalKey { .. }
+            | Action::Read { .. }
             | Action::Wait { .. }
             | Action::Inspect { .. }
             | Action::Send { .. }
@@ -280,50 +341,67 @@ impl State {
     }
 
     fn terminal(&mut self, action: &Action, principal: &Principal) -> Response {
-        let id = match (action.target(), principal) {
-            (Some("@current"), Principal::TerminalPrincipal(id)) => id.as_str(),
-            (Some(id), _) => id,
-            _ => return Err(LoomError::new(ErrorCode::NotFound, "unknown_target")),
-        };
-        let instance = &self.hello.instance_id;
-        if let Some(t) = self.live.get_mut(id) {
+        let fixed = self.resolve(principal, action.target().ok_or_else(layout::missing)?)?;
+        let id = fixed.as_str();
+        if self.live.contains_key(id) {
             match action {
-                Action::Interrupt { .. } => {
-                    t.send("\u{3}", false)?;
-                    return Ok(json!({"interrupted":id}));
-                }
                 Action::Attach { .. } => {
+                    self.takeover(id, None)?;
                     self.attached.insert(id.to_owned());
-                    return Ok(json!({"attached":id,"tail":t.tail()}));
+                    return Ok(json!({"attached":id,"tail":self.live[id].tail()}));
                 }
-                Action::Detach { .. } => {
+                Action::Detach { .. } | Action::AccessHandback { .. } => {
+                    self.release_control(id, matches!(action, Action::AccessHandback { .. }))?;
                     self.attached.remove(id);
-                    return Ok(json!({"detached":id}));
+                    return Ok(
+                        json!({"detached":id,"human_override_locked":self.controls[id].human_override_locked}),
+                    );
                 }
-                Action::Send { text, enter, .. } => {
-                    t.send(text, *enter)?;
-                    return Ok(json!({"terminal_id":id,"accepted":true}));
+                Action::Interrupt { .. }
+                | Action::Send { .. }
+                | Action::TerminalKey { .. }
+                | Action::Run { .. } => {
+                    let (pending, value) = self.submit(id, principal, action)?;
+                    return input::settle(pending, value);
+                }
+                Action::ResultWait { command_id, .. } | Action::ReadResult { command_id, .. } => {
+                    return self.command_result(
+                        id,
+                        command_id,
+                        matches!(action, Action::ReadResult { .. }),
+                    );
                 }
                 Action::Close {
                     terminate: false, ..
                 } => return Err(LoomError::new(ErrorCode::Busy, "active_terminal")),
-                Action::Close {
+                Action::Kill { .. }
+                | Action::Close {
                     terminate: true, ..
                 } => {
-                    t.stop();
+                    self.live.get_mut(id).unwrap().stop();
                     return Ok(json!({"terminal_id":id,"stopping":true}));
                 }
                 _ => {}
             }
             let tail = if matches!(action, Action::Read { .. }) {
-                t.tail()
+                self.live[id].tail()
             } else {
                 String::new()
             };
-            return Ok(json!({"terminal_id":id,"instance_id":instance,"running":true,"tail":tail}));
+            return Ok(
+                json!({"terminal_id":id,"instance_id":self.hello.instance_id,"running":true,"tail":tail,
+                "control":self.controls.get(id).map(|c|c.status()),"cursor":self.cursor()}),
+            );
         }
+        let instance = &self.hello.instance_id;
         let missing = || LoomError::new(ErrorCode::NotFound, "unknown_target");
         if let Some(r) = self.results.iter().find(|v| v.id == id) {
+            if matches!(
+                action,
+                Action::ReadResult { .. } | Action::ResultWait { .. }
+            ) {
+                return Err(LoomError::new(ErrorCode::ResultExpired, "command_evicted"));
+            }
             if action.mutates() {
                 return Err(missing());
             }

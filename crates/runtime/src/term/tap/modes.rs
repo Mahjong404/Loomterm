@@ -26,6 +26,7 @@ pub(crate) struct Modes {
     /// Past a `:`, whose subparameters the parser's mode sets skip.
     sub: bool,
     pub(super) mode: MouseMode,
+    pub(super) alternate_screen: bool,
     /// Keys go as Windows' records, as ConPTY asks; a full reset ends it, as in Windows Terminal.
     #[cfg(windows)]
     pub(super) win32: bool,
@@ -59,6 +60,7 @@ impl Modes {
                 (Csi::Escape, b'[') => Csi::Bracket,
                 (Csi::Escape, b'c') => {
                     self.mode = MouseMode::default();
+                    self.alternate_screen = false;
                     #[cfg(windows)]
                     {
                         self.win32 = false;
@@ -91,6 +93,9 @@ impl Modes {
                 (Csi::Private, b'h' | b'l') => {
                     for &mode in &self.params {
                         self.mode.apply(mode, byte == b'h');
+                        if matches!(mode, 47 | 1047 | 1049) {
+                            self.alternate_screen = byte == b'h';
+                        }
                         #[cfg(windows)]
                         if mode == WIN32_INPUT_MODE {
                             self.win32 = byte == b'h';

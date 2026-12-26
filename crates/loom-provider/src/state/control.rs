@@ -1,6 +1,30 @@
 use super::*;
 use crate::Lease;
 impl State {
+    pub fn remote(
+        &mut self,
+        principal: Principal,
+        mut req: Request,
+        reply: crate::transport::Reply,
+    ) {
+        if matches!(req.action, Action::Watch { .. }) {
+            if let Action::Watch {
+                target: Some(target),
+                ..
+            } = &mut req.action
+                && let Ok(fixed) = self.resolve(&principal, target)
+            {
+                *target = fixed;
+            }
+            let initial = self.handle(principal.clone(), req.clone());
+            self.park_watch(principal, req.action, reply, initial);
+        } else if self.is_input(&req.action) {
+            self.remote_input(principal, req, reply);
+        } else {
+            let result = self.control(reply.conn.peer(), &reply.lease, req);
+            reply.finish(result);
+        }
+    }
     pub fn control(&mut self, peer: Option<&Peer>, lease: &Lease, req: Request) -> Response {
         self.refresh();
         let principal = self.principal(peer);
@@ -42,6 +66,9 @@ impl State {
         matches!(
             action,
             Subscribe { .. }
+                | AttachView { .. }
+                | AttachSnapshot { .. }
+                | FocusReport { .. }
                 | Unsubscribe { .. }
                 | RenewMedia { .. }
                 | Resize { .. }

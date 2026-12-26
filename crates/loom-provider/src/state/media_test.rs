@@ -375,3 +375,51 @@ fn stalled_media_does_not_serialize_control_or_child_output() {
         });
     });
 }
+
+// A real control worker parks the request. Disable CLI access, refresh
+// policy on the owning thread and measure until the worker closes the IPC.
+#[test]
+fn revocation_closes_a_parked_watch_within_budget() {
+    let dir = enrolled();
+    let mut service = ServiceHost::open(dir.path()).unwrap();
+    let host = service.host();
+    with_cleanup(host, |host| {
+        let cursor = host.state.cursor();
+        let root = dir.path();
+        thread::scope(|scope| {
+            let worker = scope.spawn(move || {
+                loom_client::call(
+                    root,
+                    Action::Watch {
+                        target: None,
+                        cursor: Some(cursor),
+                        timeout_ms: 4000,
+                    },
+                )
+            });
+            let deadline = Instant::now() + TIMEOUT;
+            while !host.state.journal.has_waiters() {
+                assert!(Instant::now() < deadline && !worker.is_finished());
+                host.step().unwrap();
+            }
+            let mut policy = host.policy().policy.clone();
+            policy.access.cli_workspace_api = false;
+            fs::write(root.join("policy.toml"), toml::to_string(&policy).unwrap()).unwrap();
+            let epoch = host.policy().auth_epoch;
+            let start = Instant::now();
+            host.state.refresh();
+            assert!(host.policy().auth_epoch > epoch);
+            host.state.tick();
+            assert_eq!(
+                worker.join().unwrap().unwrap_err().code,
+                ErrorCode::AccessDenied
+            );
+            for client in host.clients.drain(..) {
+                client.join().unwrap();
+            }
+            let elapsed = start.elapsed();
+            println!("INV-10 end-to-end {elapsed:?}");
+            assert!(elapsed <= Duration::from_millis(100), "{elapsed:?}");
+        });
+    });
+}

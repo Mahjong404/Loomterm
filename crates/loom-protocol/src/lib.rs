@@ -49,13 +49,38 @@ pub struct Request {
     pub action: Action,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalScope {
+    OutputSnapshot,
+    CommandStream,
+    Send,
+    Run,
+    Kill,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Status,
     Policy,
     List,
+    ListPage {
+        state: Option<String>,
+        limit: u32,
+        cursor: Option<String>,
+    },
     Groups,
+    GroupCreate {
+        name: String,
+    },
+    GroupAssign {
+        target: String,
+        group: Option<String>,
+    },
+    GroupDelete {
+        target: String,
+    },
     Receipt {
         id: String,
     },
@@ -77,6 +102,75 @@ pub enum Action {
     },
     Wait {
         target: String,
+    },
+    Run {
+        target: String,
+        command: String,
+    },
+    ResultWait {
+        target: String,
+        command_id: String,
+    },
+    ReadResult {
+        target: String,
+        command_id: String,
+    },
+    Watch {
+        target: Option<String>,
+        cursor: Option<String>,
+        timeout_ms: u64,
+    },
+    TerminalKey {
+        target: String,
+        key: String,
+        modifiers: u8,
+    },
+    Kill {
+        target: String,
+    },
+    AccessStatus,
+    AccessRevoke {
+        target: String,
+    },
+    AccessHandback {
+        target: String,
+    },
+    AccessApprove {
+        target: String,
+        mode: String,
+    },
+    AccessDeny {
+        target: String,
+    },
+    ApprovalRequest {
+        target: String,
+        scope: ApprovalScope,
+    },
+    ApprovalClaim {
+        target: String,
+    },
+    ApprovalSimulator {
+        enabled: bool,
+    },
+    AgentEmit {
+        target: String,
+        fact: loom_core::AgentFact,
+        task_id: Option<String>,
+        source_seq: Option<u64>,
+        reason: String,
+    },
+    AgentList {
+        target: Option<String>,
+    },
+    AgentMarkRead {
+        target: String,
+        session_id: String,
+        published_epoch: u64,
+    },
+    FocusReport {
+        view_id: String,
+        report: loom_core::FocusReport,
+        presented: loom_core::ReadKey,
     },
     Close {
         target: String,
@@ -103,6 +197,15 @@ pub enum Action {
     },
     Attach {
         target: String,
+    },
+    AttachView {
+        target: String,
+        view_id: String,
+        mode: String,
+    },
+    AttachSnapshot {
+        target: String,
+        view_id: String,
     },
     Detach {
         target: String,
@@ -157,6 +260,15 @@ impl Action {
         match self {
             Self::Inspect { target }
             | Self::Read { target }
+            | Self::Run { target, .. }
+            | Self::ReadResult { target, .. }
+            | Self::ResultWait { target, .. }
+            | Self::TerminalKey { target, .. }
+            | Self::Kill { target }
+            | Self::AccessHandback { target }
+            | Self::ApprovalRequest { target, .. }
+            | Self::AgentEmit { target, .. }
+            | Self::AgentMarkRead { target, .. }
             | Self::Send { target, .. }
             | Self::Wait { target }
             | Self::Close { target, .. }
@@ -165,6 +277,8 @@ impl Action {
             | Self::TabClose { target }
             | Self::Interrupt { target }
             | Self::Attach { target }
+            | Self::AttachView { target, .. }
+            | Self::AttachSnapshot { target, .. }
             | Self::Detach { target }
             | Self::Split { target, .. }
             | Self::Subscribe { target, .. }
@@ -172,6 +286,7 @@ impl Action {
             | Self::Resize { target, .. }
             | Self::Scroll { target, .. }
             | Self::Paste { target, .. } => Some(target),
+            Self::AgentList { target } | Self::Watch { target, .. } => target.as_deref(),
             _ => None,
         }
     }
@@ -184,12 +299,22 @@ impl Action {
             Self::Status
                 | Self::Policy
                 | Self::List
+                | Self::ListPage { .. }
                 | Self::Groups
                 | Self::Layout
                 | Self::Receipt { .. }
                 | Self::Inspect { .. }
                 | Self::Read { .. }
                 | Self::Wait { .. }
+                | Self::ReadResult { .. }
+                | Self::ResultWait { .. }
+                | Self::Watch { .. }
+                | Self::ApprovalClaim { .. }
+                | Self::AccessStatus
+                | Self::AgentList { .. }
+                | Self::FocusReport { .. }
+                | Self::AttachView { .. }
+                | Self::AttachSnapshot { .. }
                 | Self::Subscribe { .. }
                 | Self::Unsubscribe { .. }
                 | Self::RenewMedia { .. }

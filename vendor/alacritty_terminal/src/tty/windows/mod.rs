@@ -81,6 +81,9 @@ impl Pty {
 impl Drop for Pty {
     fn drop(&mut self) {
         log::trace!("pty teardown: closing HPCON {:?}", self.child_watcher.pid());
+        // Stop admission and discard pending writes. Only closing the console
+        // releases a worker blocked in a synchronous native pipe write.
+        self.conin.stop();
         if let Some(backend) = self.backend.take() {
             backend.close(&mut self.conout, self.startup.take());
         }
@@ -159,6 +162,11 @@ impl EventedReadWrite for Pty {
 }
 
 impl EventedPty for Pty {
+    fn queue_commit(&mut self, work: crate::input::CommitWork) -> std::result::Result<(), crate::input::CommitWork> {
+        self.conin.submit(work);
+        Ok(())
+    }
+
     fn next_child_event(&mut self) -> Option<ChildEvent> {
         match self.child_watcher.event_rx().try_recv() {
             Ok(ev) => Some(ev),
@@ -173,12 +181,6 @@ impl OnResize for Pty {
         self.backend.as_mut().unwrap().on_resize(window_size)
     }
 
-    fn resize_checked(&mut self, window_size: WindowSize) -> io::Result<()> {
-        if self.conin.has_pending_input() {
-            return Err(io::ErrorKind::WouldBlock.into());
-        }
-        self.backend.as_mut().unwrap().resize_checked(window_size)
-    }
 }
 
 // Modified per stdlib implementation.

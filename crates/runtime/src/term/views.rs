@@ -229,12 +229,34 @@ impl Views {
     }
 
     pub fn resize(&self, pty: &mut Pty, id: &str, columns: u16, lines: u16) -> io::Result<()> {
+        self.resize_checked(pty, id, columns, lines, None)
+    }
+
+    pub fn resize_with_check(
+        &self,
+        pty: &Pty,
+        id: &str,
+        columns: u16,
+        lines: u16,
+        check: super::pty::CommitCheck,
+    ) -> io::Result<()> {
+        self.resize_checked(pty, id, columns, lines, Some(check))
+    }
+
+    fn resize_checked(
+        &self,
+        pty: &Pty,
+        id: &str,
+        columns: u16,
+        lines: u16,
+        check: Option<super::pty::CommitCheck>,
+    ) -> io::Result<()> {
         self.check(pty)?;
         pty.graphics().observers.lookup(id)?;
         if columns < 2 || lines == 0 || usize::from(columns) * usize::from(lines) > MAX_CELLS {
             return Err(invalid("invalid terminal dimensions"));
         }
-        pty.resize_confirmed(columns, lines, &self.pending)
+        pty.resize_confirmed(columns, lines, &self.pending, check)
     }
 }
 

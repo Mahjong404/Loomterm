@@ -31,6 +31,19 @@ impl State {
                 }
                 return Ok(json!({"workspace":w,"pending":pending,"attached":self.attached}));
             }
+            Action::GroupCreate { name } => {
+                let id = format!("g_{}", Uuid::now_v7());
+                w.create_group(id.clone(), name.clone())
+                    .map_err(|code| LoomError::new(code, "group_create"))?;
+                self.store.save_workspace(&w)?;
+                return Ok(json!({"group_id":id,"layout_rev":w.layout_rev}));
+            }
+            Action::GroupAssign { target, group } => w
+                .assign_group(target, group.as_deref())
+                .map_err(|code| LoomError::new(code, "group_assign"))?,
+            Action::GroupDelete { target } => w
+                .delete_group(target)
+                .map_err(|code| LoomError::new(code, "group_delete"))?,
             Action::PaneDetach { target } => layout::remove(&mut w, |p| &p.id == target)?,
             Action::TabDetach { target } => {
                 w.remove_tab(target).map_err(|_| layout::missing())?;
