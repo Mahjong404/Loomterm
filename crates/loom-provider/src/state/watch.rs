@@ -19,6 +19,7 @@ struct Waiter {
     principal: Principal,
     target: Option<String>,
     cursor: u64,
+    auth_epoch: u64,
     deadline: Instant,
     reply: Reply,
 }
@@ -52,16 +53,16 @@ impl State {
     pub(super) fn poll_commands(&mut self) {
         for (id, t) in &self.live {
             let progress = t.pty.shell_commands().progress();
-            if progress.0 != 0 && self.commands.get(id) != Some(&progress) {
+            let previous = self.commands.get(id).copied().unwrap_or_default();
+            if previous != progress {
                 self.commands.insert(id.clone(), progress);
+                let completed =
+                    progress.1.is_none() && (previous.1.is_some() || previous.0 != progress.0);
+                let command = progress.1.or_else(|| completed.then_some(progress.0));
                 self.journal.publish(
-                    if progress.1.is_some() {
-                        "output"
-                    } else {
-                        "completed"
-                    },
+                    if completed { "completed" } else { "output" },
                     id,
-                    Some(format!("r_{}", progress.0)),
+                    command.map(|n| format!("r_{n}")),
                 );
             }
         }
@@ -179,6 +180,7 @@ impl State {
                 principal,
                 target,
                 cursor: self.journal.seq,
+                auth_epoch: self.auth_epoch(),
                 deadline: Instant::now() + Duration::from_millis(timeout_ms.min(5000)),
                 reply,
             });
@@ -195,6 +197,17 @@ impl State {
         let mut index = 0;
         while index < waiters.len() {
             let w = &waiters[index];
+            // Most polls are idle. Command-scoped grants also expire at
+            // a boundary or deadline independent of the authorization epoch.
+            if w.cursor == self.journal.seq
+                && w.auth_epoch == self.auth_epoch()
+                && !w.target.as_deref().is_some_and(|v| v.starts_with("a_"))
+                && Instant::now() < w.deadline
+                && !self.closed()
+            {
+                index += 1;
+                continue;
+            }
             let page = self.page(&w.principal, w.target.as_deref(), w.cursor);
             if page
                 .as_ref()
@@ -202,6 +215,8 @@ impl State {
                 && Instant::now() < w.deadline
                 && !self.closed()
             {
+                waiters[index].cursor = self.journal.seq;
+                waiters[index].auth_epoch = self.auth_epoch();
                 index += 1;
                 continue;
             }

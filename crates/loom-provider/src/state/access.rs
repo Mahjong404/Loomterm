@@ -201,6 +201,7 @@ impl State {
             }
             Action::AccessRevoke { target } => {
                 let origin = self.access.revoke(target)?;
+                self.wake_watchers();
                 if let Some(origin) = origin {
                     self.revoke_origin(&origin)?;
                 }

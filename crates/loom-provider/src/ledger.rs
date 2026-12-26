@@ -76,7 +76,23 @@ impl Ledger {
         }
         // Never evict a live operation or admit a new ID at the expense of
         // replay protection. Keep stop available even under saturation.
-        if self.entries.len() >= LIMIT
+        // Agent traffic cannot consume the reserve for revocation or
+        // an Owner taking back the keyboard. Retain their receipts too.
+        let limit = if *principal == Principal::Owner
+            && matches!(
+                r.action,
+                Action::AccessRevoke { .. }
+                    | Action::AccessHandback { .. }
+                    | Action::AccessDeny { .. }
+                    | Action::Attach { .. }
+                    | Action::Detach { .. }
+                    | Action::ApprovalSimulator { .. }
+            ) {
+            LIMIT + 128
+        } else {
+            LIMIT
+        };
+        if self.entries.len() >= limit
             && !matches!(
                 r.action,
                 Action::StopIfIdle

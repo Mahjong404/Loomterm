@@ -428,12 +428,43 @@ fn agent_focus_requires_live_bound_view_and_exact_publication() {
         .unwrap();
     assert_eq!(ack["consumed"], true);
     assert!(!record(local.request(req(emit(3))).unwrap()).unread());
+    let other = local.request(req(new_shell(dir.path()))).unwrap()["terminal_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    local
+        .request(req(ApprovalSimulator { enabled: true }))
+        .unwrap();
+    let pending = local
+        .host()
+        .state
+        .handle(
+            loom_core::Principal::TerminalPrincipal(other),
+            req(Read {
+                target: "@focused".into(),
+            }),
+        )
+        .unwrap_err();
+    assert_eq!(pending.detail, "approval_required");
     local
         .request(req(Unsubscribe {
             view_id: view_id.clone(),
         }))
         .unwrap();
     assert!(record(local.request(req(emit(4))).unwrap()).unread());
+    let pinned = local.request(req(AccessStatus)).unwrap();
+    assert_eq!(pinned["approvals"][0]["terminal_id"], target);
+    assert_eq!(
+        pinned["approvals"][0]["approval_id"],
+        pending.request_id.unwrap()
+    );
+    assert!(
+        local
+            .request(req(Read {
+                target: "@focused".into()
+            }))
+            .is_err()
+    );
     local.close();
     finish(local.host());
 }

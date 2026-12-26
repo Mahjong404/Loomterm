@@ -137,11 +137,22 @@ impl State {
             .filter(|(_, c)| c.holder.as_ref() == Some(&principal))
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
-        let mut result = Ok(());
+        // Fence every affected terminal before waiting. A stalled writer
+        // cannot multiply the revocation budget by the number of terminals.
+        let deadline = Instant::now() + Duration::from_millis(60);
+        let mut barriers = Vec::with_capacity(ids.len());
         for id in ids {
-            result = result.and(self.release_control(&id, false));
+            self.controls.get_mut(&id).unwrap().invalidate();
+            self.views.release(&id);
+            barriers.push(self.live[&id].pty.input_barrier().map_err(queue_error));
         }
-        result
+        for receipt in barriers {
+            outcome(
+                receipt?.wait(deadline.saturating_duration_since(Instant::now())),
+                Value::Null,
+            )?;
+        }
+        Ok(())
     }
 
     pub(super) fn check_input(
@@ -202,7 +213,8 @@ impl State {
         p: &Principal,
         a: &Action,
     ) -> Result<(PendingInput, Value)> {
-        let mut value = json!({"terminal_id":id,"accepted":true});
+        let mut value =
+            json!({"instance_id":self.hello.instance_id,"terminal_id":id,"accepted":true});
         let mut run = None;
         let bytes = match a {
             Action::Send { text, enter, .. } => {
@@ -269,7 +281,16 @@ impl State {
                 return result;
             }
             let id = self.resolve(&p, req.action.target().unwrap())?;
-            let pending = self.submit(&id, &p, &req.action)?;
+            let pending = match self.submit(&id, &p, &req.action) {
+                Ok(v) => v,
+                Err(mut e) => {
+                    e.request_id = Some(req.request_id.clone());
+                    e.target = Some(id);
+                    let result = Err(e);
+                    self.requests.record(&p, req.clone(), &result)?;
+                    return result;
+                }
+            };
             // Reserve the key before yielding. Concurrent duplicates can only
             // see the unknown receipt, never a second submission.
             self.requests.record(&p, req.clone(), &Err(unknown()))?;

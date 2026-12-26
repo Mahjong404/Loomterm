@@ -64,7 +64,7 @@ pub struct State {
     access: access::AccessState,
     parents: BTreeMap<String, String>,
     journal: watch::Journal,
-    commands: BTreeMap<String, (u64, Option<u64>, usize)>,
+    commands: BTreeMap<String, (u64, Option<u64>, u64)>,
     controls: BTreeMap<String, input::ControlLease>,
     inputs: Vec<input::Pending>,
     last_refresh: Instant,
@@ -125,6 +125,8 @@ impl State {
         for (id, exit_code) in finished {
             self.requests.finish(&id);
             self.access.ended(&id);
+            self.wake_watchers();
+            let _ = self.revoke_origin(&id);
             self.publish_policy();
             self.controls.remove(&id);
             self.commands.remove(&id);
@@ -186,6 +188,7 @@ impl State {
             }
             self.publish_policy();
             self.prune_views();
+            self.wake_watchers();
         }
     }
     pub fn handle(&mut self, principal: Principal, request: Request) -> Response {
@@ -268,9 +271,7 @@ impl State {
             | Action::GroupAssign { .. }
             | Action::GroupDelete { .. } => self.layout_action(action),
             Action::Groups => Ok(json!({"groups":self.workspace().list_groups()})),
-            Action::List => Ok(
-                json!({"terminals":self.live.keys().collect::<Vec<_>>(),"instance_id":self.hello.instance_id}),
-            ),
+            Action::List => self.list_page(None, 128, None),
             Action::StopIfIdle
             | Action::StopWait
             | Action::StopCancel

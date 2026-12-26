@@ -166,7 +166,17 @@ fn busy_shell_and_cursor_expiry_never_trigger_fallback() {
     let cursor = snapshot["cursor"].as_str().unwrap().to_owned();
     call(&mut host, Attach { target: id.clone() }).unwrap();
     let events = call(&mut host, watch(Some(cursor))).unwrap();
-    assert_eq!(events["events"][0]["kind"], "takeover");
+    // The shell may write its prompt after the snapshot. The first
+    // control event must still be this takeover, exactly once.
+    let control: Vec<_> = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] != "output")
+        .collect();
+    assert_eq!(control.len(), 1);
+    assert_eq!(control[0]["kind"], "takeover");
+    assert_eq!(control[0]["terminal_id"], id);
     assert_eq!(
         call(&mut host, List).unwrap()["terminals"]
             .as_array()
@@ -174,6 +184,46 @@ fn busy_shell_and_cursor_expiry_never_trigger_fallback() {
             .len(),
         1
     );
+    host.terminate();
+    finish(&mut host);
+}
+
+#[test]
+fn lost_interactive_lease_releases_holder_but_keeps_human_override() {
+    let (dir, mut host) = fixture(ProviderMode::Local);
+    let id = call(&mut host, new_shell(dir.path())).unwrap()["terminal_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let lease = crate::Lease::new();
+    let view = "test-view".to_string();
+    let request = |action| Request {
+        request_id: Uuid::now_v7().to_string(),
+        action,
+    };
+    host.state
+        .local(
+            &lease,
+            request(AttachView {
+                target: id.clone(),
+                view_id: view.clone(),
+                mode: "request".into(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        host.state
+            .local(&lease, request(RenewMedia { view_id: view }))
+            .unwrap_err()
+            .code,
+        ErrorCode::AccessDenied
+    );
+    lease.revoke();
+    let status = call(&mut host, Inspect { target: id.clone() }).unwrap();
+    assert!(status["control"]["holder"].is_null());
+    assert_eq!(status["control"]["human_override_locked"], true);
+    let handback = call(&mut host, AccessHandback { target: id }).unwrap();
+    assert_eq!(handback["human_override_locked"], false);
     host.terminate();
     finish(&mut host);
 }

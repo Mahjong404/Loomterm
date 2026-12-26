@@ -270,3 +270,6 @@ fn killing_one_terminal_leaves_the_other_work_running() {
     release(&root, &right, b);
     stop(&root);
 }
+
+#[path = "support/collaboration.rs"]
+mod collaboration;

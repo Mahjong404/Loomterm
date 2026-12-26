@@ -123,7 +123,7 @@ struct State {
     events: VecDeque<AgentEvent>,
     output: Vec<u8>,
     output_command: Option<u64>,
-
+    output_revision: u64,
     output_lost: bool,
 }
 
@@ -135,12 +135,12 @@ impl ShellCommands {
         self.0.lock().expect("pty: shell sideband")
     }
 
-    pub fn progress(&self) -> (u64, Option<u64>, usize) {
+    pub fn progress(&self) -> (u64, Option<u64>, u64) {
         let state = self.state();
         (
             state.command.latest,
             state.command.active,
-            state.output.len(),
+            state.output_revision,
         )
     }
     pub fn snapshot(&self) -> CommandSnapshot {
@@ -211,6 +211,9 @@ impl ShellCommands {
             return;
         }
         let mut state = self.state();
+        // Unmarked shells and TUIs still wake ordinary watch cursors.
+        // Only command-scoped bytes enter the transcript.
+        state.output_revision = state.output_revision.wrapping_add(1);
         if state.command.active.is_none() || state.output_lost {
             return;
         }
@@ -255,9 +258,7 @@ impl ShellCommands {
                 {
                     state.output.clear();
                     state.output_command = Some(next);
-
                     state.output_lost = false;
-
                     state.command.latest = next;
                     state.command.active = Some(next);
                 }

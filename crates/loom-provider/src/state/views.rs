@@ -17,6 +17,7 @@ struct Subscription {
     target: String,
     view: String,
     control: bool,
+    desktop: bool,
     current: Arc<AtomicBool>,
 }
 impl Drop for Subscription {
@@ -131,6 +132,7 @@ impl State {
         target: &str,
         view: &str,
         control: bool,
+        desktop: bool,
     ) -> Result<()> {
         if view.is_empty() || view.len() > 256 {
             return Err(denied());
@@ -188,6 +190,7 @@ impl State {
                 target: target.into(),
                 view: view.into(),
                 control,
+                desktop,
                 current: Arc::new(AtomicBool::new(true)),
             },
         );
@@ -225,7 +228,7 @@ impl State {
                     }
                     _ => return Err(denied()),
                 };
-                self.subscribe(lease, peer, &fixed, view_id, control)?;
+                self.subscribe(lease, peer, &fixed, view_id, control, false)?;
                 return Ok(json!({"terminal_id":fixed,"control":control}));
             }
             AttachSnapshot { target, view_id } => {
@@ -241,7 +244,7 @@ impl State {
                 view_id,
                 control,
             } => {
-                self.subscribe(lease, peer, target, view_id, *control)?;
+                self.subscribe(lease, peer, target, view_id, *control, true)?;
                 view_id
             }
             FocusReport {
@@ -250,6 +253,9 @@ impl State {
                 presented,
             } => {
                 let (_, s) = self.binding(lease, view_id)?;
+                if !s.desktop {
+                    return Err(denied());
+                }
                 let target = s.target.clone();
                 return self.agent_focus(lease, view_id, &target, report, presented);
             }
@@ -267,7 +273,12 @@ impl State {
                 self.views.entries.remove(&id);
                 return Ok(json!({"released":view_id}));
             }
-            RenewMedia { view_id } => view_id,
+            RenewMedia { view_id } => {
+                if !self.binding(lease, view_id)?.1.desktop {
+                    return Err(denied());
+                }
+                view_id
+            }
             Resize {
                 target, view_id, ..
             }
@@ -443,5 +454,7 @@ impl State {
             s.lease.revoke()
         }
         self.views.entries.clear();
+        self.journal = watch::Journal::default();
+        self.inputs.clear();
     }
 }
