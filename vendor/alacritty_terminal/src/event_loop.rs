@@ -46,6 +46,21 @@ pub enum Msg {
 
     /// Instruction to resize the PTY.
     Resize(WindowSize),
+    ResizeChecked(CheckedResize),
+}
+
+/// The submitter can cancel before dispatch and observe completion after
+/// dispatch. The callback commits the Grid before any subsequent parser read.
+pub struct CheckedResize {
+    pub size: WindowSize,
+    pub claimed: Arc<std::sync::atomic::AtomicBool>,
+    pub complete: Box<dyn FnOnce(io::Result<()>) + Send + Sync>,
+}
+
+impl fmt::Debug for CheckedResize {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("CheckedResize").field(&self.size).finish()
+    }
 }
 
 /// Terminal process exit or an explicit stop request.
@@ -120,6 +135,18 @@ where
                 Msg::Input(input) => state.write_list.push_back(QueuedInput::Direct(input)),
                 Msg::BoundedInput(input) => state.write_list.push_back(QueuedInput::Bounded(input)),
                 Msg::Resize(window_size) => self.pty.on_resize(window_size),
+                Msg::ResizeChecked(request) => {
+                    if request.claimed.swap(true, Ordering::AcqRel) {
+                        continue;
+                    }
+                    // Do not overtake a queued or partially submitted write.
+                    let result = if state.needs_write() {
+                        Err(io::ErrorKind::WouldBlock.into())
+                    } else {
+                        self.pty.resize_checked(request.size)
+                    };
+                    (request.complete)(result);
+                },
                 Msg::Shutdown => return false,
             }
         }

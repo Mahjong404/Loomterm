@@ -33,6 +33,8 @@ struct State {
 pub(crate) struct Worker {
     #[cfg(test)]
     pub(super) probe: OnceLock<super::writer_probe::Route>,
+    #[cfg(test)]
+    pub(super) capture: OnceLock<std::sync::mpsc::SyncSender<Vec<u8>>>,
     state: Mutex<State>,
     finished: Condvar,
 }
@@ -109,6 +111,10 @@ impl Worker {
             if let Some(probe) = self.probe.get() {
                 probe.reply(bytes.into_owned());
                 return;
+            }
+            #[cfg(test)]
+            if let Some(tx) = self.capture.get() {
+                let _ = tx.try_send(bytes.to_vec());
             }
             self.send(Msg::Input(bytes));
         }

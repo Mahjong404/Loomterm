@@ -34,6 +34,7 @@ pub use listener::Listener;
 mod metadata;
 pub use metadata::{HerdrTarget, MetadataNotice};
 pub use metadata::{Metadata, MetadataChange, Shell};
+mod resize;
 mod shutdown;
 pub use shutdown::ShutdownOutcome;
 use shutdown::Worker;
@@ -553,7 +554,23 @@ impl Pty {
         self.worker.write(bytes);
     }
 
+    #[cfg(test)]
+    pub(super) fn capture_input(&self) -> std::sync::mpsc::Receiver<Vec<u8>> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(16);
+        self.worker.capture.set(tx).unwrap();
+        rx
+    }
+
     pub fn try_protocol_reply(&self, bytes: Vec<u8>, limit: usize) -> std::io::Result<()> {
+        self.try_view_input(bytes, limit)
+    }
+
+    // Protocol replies and view input do not consume unread records.
+    pub(super) fn try_view_input(&self, bytes: Vec<u8>, limit: usize) -> std::io::Result<()> {
+        #[cfg(test)]
+        if let Some(tx) = self.worker.capture.get() {
+            let _ = tx.try_send(bytes.clone());
+        }
         self.worker
             .while_running(|channel| channel.send_bounded_input(bytes.into(), limit))
             .ok_or_else(|| {

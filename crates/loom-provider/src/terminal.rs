@@ -1,4 +1,4 @@
-//! R1 headless PTY adapter. The service owns the terminal until the Runtime
+//! Headless PTY adapter. The provider owns the terminal until the Runtime
 //! finishes draining output and releases the child, even after a stop request.
 use std::{io::ErrorKind, path::Path, time::Duration};
 
@@ -13,7 +13,7 @@ const TAIL_BYTES: usize = 32 * 1024;
 const INPUT_BYTES: usize = 64 * 1024;
 
 pub struct Terminal {
-    pty: Pty,
+    pub(crate) pty: Pty,
     pub origin: Origin,
 }
 

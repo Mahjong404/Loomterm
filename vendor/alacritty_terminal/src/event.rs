@@ -97,6 +97,11 @@ pub struct WindowSize {
 /// Types that are interested in when the display is resized.
 pub trait OnResize {
     fn on_resize(&mut self, window_size: WindowSize);
+
+    /// Acknowledged resizes must not report success on an unchecked backend.
+    fn resize_checked(&mut self, _: WindowSize) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 pub type ColorReply = Arc<dyn Fn(Rgb) -> String + Sync + Send + 'static>;

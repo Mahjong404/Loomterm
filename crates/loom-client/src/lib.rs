@@ -1,3 +1,9 @@
+//! Discovery, launch arbitration and bounded remote terminal views.
+#![forbid(unsafe_code)]
+mod remote;
+mod snapshot;
+pub use remote::RemoteBackend;
+
 use loom_core::{ErrorCode, LoomError, ProviderMode};
 use loom_platform::{
     Probe, SafeStore, StartupGuard, endpoint,
@@ -7,7 +13,7 @@ use loom_platform::{
 use loom_protocol::{Action, Hello, Request, Response, Result, VERSION, receive, send};
 use serde_json::json;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -49,15 +55,22 @@ use loom_platform::service_process::ServiceProcess;
 #[cfg(unix)]
 type ServiceProcess = std::process::Child;
 
-fn launch(root: &Path) -> Result<ServiceProcess> {
+fn installation() -> Result<PathBuf> {
     let exe = std::env::current_exe().map_err(|_| unavailable())?;
     let bin = exe.parent().ok_or_else(unavailable)?;
-    let install = if bin.ends_with("bin") {
+    let install = if bin.ends_with("bin") && exe.file_stem().is_some_and(|s| s == "loomterm-cli") {
         bin.parent().ok_or_else(unavailable)?
     } else {
         bin
     };
-    let service = install.join(format!("loomterm-service{}", std::env::consts::EXE_SUFFIX));
+    Ok(install.to_owned())
+}
+
+fn service_path() -> Result<PathBuf> {
+    Ok(installation()?.join(format!("loomterm-service{}", std::env::consts::EXE_SUFFIX)))
+}
+
+fn launch(root: &Path, service: &Path) -> Result<ServiceProcess> {
     #[cfg(windows)]
     let child = ServiceProcess::spawn(
         service.as_os_str(),
@@ -107,29 +120,69 @@ fn connect(p: &Probe) -> Result<Connection> {
     hello.verify(&reply?)?;
     Ok(conn)
 }
-fn cold(root: &Path) -> Result<Connection> {
-    if let Err(e) = probe(root)
-        && e.code != ErrorCode::StartUnknown
-    {
-        return Err(e);
+#[derive(Clone, Copy)]
+enum Bootstrap {
+    Work,
+    #[cfg(windows)]
+    Relay,
+}
+
+impl Bootstrap {
+    fn verify(self, root: &Path) -> Result<()> {
+        match self {
+            Self::Work => require_launcher(root),
+            #[cfg(windows)]
+            Self::Relay => {
+                // COM's parent is not a trusted launcher. A relay can only
+                // wake an already enrolled environment, never claim Owner.
+                loom_platform::launcher(root)?;
+                Ok(())
+            }
+        }
     }
-    require_launcher(root)?;
+}
+
+fn cold(root: &Path, source: Bootstrap) -> Result<Connection> {
+    // An active host owns routing and authenticates its callers. Startup
+    // arbitration and launcher enrollment only gate offline initialization.
+    match probe(root) {
+        Ok(Some(p)) if p.active && p.running_instance.is_some() => return connect(&p),
+        Err(e) if e.code != ErrorCode::StartUnknown => return Err(e),
+        _ => {}
+    }
+    source.verify(root)?;
     let _guard = StartupGuard::acquire(root, START)?;
+    source.verify(root)?;
     SafeStore::recover(root)?;
     // A pending copy transaction can invalidate the old launcher.
-    require_launcher(root)?;
-    if let Some(p) = probe(root)? {
+    source.verify(root)?;
+    let state = probe(root)?;
+    if let Some(p) = &state {
         if p.active {
-            return connect(&p);
+            return connect(p);
         }
         if p.interrupted {
             return Err(unknown());
         }
-        if p.policy.provider.mode != ProviderMode::Service {
-            return Err(unavailable());
-        }
     }
-    let child = launch(root)?;
+    let mode = match &state {
+        Some(p) => p.policy.provider.mode,
+        None => loom_platform::offline_policy(root)?.provider.mode,
+    };
+    if mode != ProviderMode::Service {
+        return Err(LoomError::new(
+            ErrorCode::ProviderUnavailable,
+            "local_offline",
+        ));
+    }
+    let service = service_path()?;
+    if !service.is_file() {
+        return Err(LoomError::new(
+            ErrorCode::ProviderUnavailable,
+            "service_not_installed",
+        ));
+    }
+    let child = launch(root, &service)?;
     #[cfg(unix)]
     let mut child = child;
     let deadline = Instant::now() + START;
@@ -150,9 +203,12 @@ fn cold(root: &Path) -> Result<Connection> {
 }
 
 fn offline(root: &Path, state: Option<Probe>, action: Action) -> Response {
+    let installed = service_path()?.is_file();
     let Some(p) = state else {
         return match action {
-            Action::Status | Action::List => Ok(json!({"state":"uninitialized"})),
+            Action::Status | Action::List => Ok(
+                json!({"state":"uninitialized","service_installed":installed,"provider_mode":loom_platform::offline_policy(root)?.provider.mode}),
+            ),
             _ => Err(unavailable()),
         };
     };
@@ -162,11 +218,13 @@ fn offline(root: &Path, state: Option<Probe>, action: Action) -> Response {
     }
     let env_id = p.identity.env_id;
     match action {
-        Action::Status => {
-            Ok(json!({"state":"stopped","env_id":env_id,"policy_error":p.policy_error}))
-        }
+        Action::Status => Ok(
+            json!({"state":"stopped","service_installed":installed,"provider_mode":p.policy.provider.mode,"env_id":env_id,"policy_error":p.policy_error}),
+        ),
         Action::List if !p.policy.access.cli_workspace_api => Err(denied()),
-        Action::List => Ok(json!({"state":"stopped","env_id":env_id,"terminals":[]})),
+        Action::List => Ok(
+            json!({"state":"stopped","service_installed":installed,"provider_mode":p.policy.provider.mode,"env_id":env_id,"terminals":[]}),
+        ),
         _ if action.target().is_some_and(|s| s.starts_with("t_")) => {
             Err(LoomError::new(ErrorCode::InstanceChanged, "instance_ended"))
         }
@@ -175,24 +233,47 @@ fn offline(root: &Path, state: Option<Probe>, action: Action) -> Response {
 }
 
 pub fn call(root: &Path, action: Action) -> Response {
-    let mut conn = if matches!(action, Action::New { .. }) {
-        cold(root)?
-    } else {
-        match probe(root)? {
-            Some(p) if p.active => connect(&p)?,
-            p => return offline(root, p, action),
+    let mut conn = match &action {
+        Action::New { .. } => cold(root, Bootstrap::Work)?,
+        #[cfg(windows)]
+        Action::Handoff { .. } => {
+            let exe = std::env::current_exe().map_err(|_| denied())?;
+            if !exe.ends_with("loomterm-handoff.exe") {
+                return Err(denied());
+            }
+            let conn = cold(root, Bootstrap::Relay)?;
+            if !conn.is_installed_host(&installation()?) {
+                return Err(LoomError::new(
+                    ErrorCode::AccessDenied,
+                    "unverified_handoff_host",
+                ));
+            }
+            conn
         }
+        #[cfg(unix)]
+        Action::Handoff { .. } => return Err(unavailable()),
+        _ => match probe(root)? {
+            Some(p) if p.active => connect(&p)?,
+            state => return offline(root, state, action),
+        },
     };
+    request(&mut conn, action)
+}
+
+fn request(conn: &mut Connection, action: Action) -> Response {
     conn.set_deadline(Instant::now() + START);
     let request = Request {
         request_id: Uuid::now_v7().to_string(),
         action,
     };
     // Never replay after writing the first request byte, even if the response is lost.
-    send(&mut conn, &request)
-        .and_then(|_| receive::<Response>(&mut conn))
+    send(conn, &request)
+        .and_then(|_| receive::<Response>(conn))
         .map_err(|mut e| {
             e.request_id = Some(request.request_id);
             e
         })?
 }
+
+#[cfg(test)]
+mod tests;

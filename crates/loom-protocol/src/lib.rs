@@ -1,19 +1,20 @@
-//! Provisional R1 control protocol. Each connection carries one operation after negotiation.
+//! R2 control RPC and independently budgeted, one-object media connections.
 #![forbid(unsafe_code)]
 
 use loom_core::{ErrorCode, LoomError};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{
-    io::{Read, Write},
-    path::PathBuf,
-};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+mod media;
+mod wire;
+pub use media::*;
+pub use wire::*;
 
 pub type Result<T> = std::result::Result<T, LoomError>;
 pub type Response = Result<serde_json::Value>;
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const RESULT_LIMIT: usize = 32;
 pub const RESULT_SECS: u64 = 30;
-const MAX_FRAME: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,7 +82,74 @@ pub enum Action {
         target: String,
         terminate: bool,
     },
+
     StopIfIdle,
+    StopWait,
+    StopTerminate,
+    StopCancel,
+    StopRetry,
+    StopForce,
+    PaneDetach {
+        target: String,
+    },
+    TabDetach {
+        target: String,
+    },
+    TabClose {
+        target: String,
+    },
+    Interrupt {
+        target: String,
+    },
+    Attach {
+        target: String,
+    },
+    Detach {
+        target: String,
+    },
+    Split {
+        target: String,
+        other: String,
+    },
+    Layout,
+    Subscribe {
+        target: String,
+        view_id: String,
+        control: bool,
+    },
+    Unsubscribe {
+        view_id: String,
+    },
+    RenewMedia {
+        view_id: String,
+    },
+    Key {
+        target: String,
+        view_id: String,
+        key: String,
+        modifiers: u8,
+    },
+    Resize {
+        target: String,
+        view_id: String,
+        columns: u16,
+        rows: u16,
+    },
+    Scroll {
+        target: String,
+        view_id: String,
+        offset: i32,
+    },
+    Paste {
+        target: String,
+        view_id: String,
+        revision: u64,
+        text: String,
+    },
+    Handoff {
+        payload: Vec<u64>,
+        title: String,
+    },
 }
 
 impl Action {
@@ -91,48 +159,42 @@ impl Action {
             | Self::Read { target }
             | Self::Send { target, .. }
             | Self::Wait { target }
-            | Self::Close { target, .. } => Some(target),
+            | Self::Close { target, .. }
+            | Self::PaneDetach { target }
+            | Self::TabDetach { target }
+            | Self::TabClose { target }
+            | Self::Interrupt { target }
+            | Self::Attach { target }
+            | Self::Detach { target }
+            | Self::Split { target, .. }
+            | Self::Subscribe { target, .. }
+            | Self::Key { target, .. }
+            | Self::Resize { target, .. }
+            | Self::Scroll { target, .. }
+            | Self::Paste { target, .. } => Some(target),
             _ => None,
         }
     }
 
     pub fn mutates(&self) -> bool {
-        matches!(
+        // Lease-scoped operations belong to one physical connection and
+        // must never expose a media ticket through the command ledger.
+        !matches!(
             self,
-            Self::New { .. } | Self::Send { .. } | Self::Close { .. } | Self::StopIfIdle
+            Self::Status
+                | Self::Policy
+                | Self::List
+                | Self::Groups
+                | Self::Layout
+                | Self::Receipt { .. }
+                | Self::Inspect { .. }
+                | Self::Read { .. }
+                | Self::Wait { .. }
+                | Self::Subscribe { .. }
+                | Self::Unsubscribe { .. }
+                | Self::RenewMedia { .. }
         )
     }
-}
-
-fn malformed() -> LoomError {
-    LoomError::new(ErrorCode::ProtocolMismatch, "invalid_frame")
-}
-fn disconnected(_: std::io::Error) -> LoomError {
-    LoomError::new(ErrorCode::DeliveryUnknown, "control_disconnected")
-}
-
-pub fn send(writer: &mut impl Write, value: &impl Serialize) -> Result<()> {
-    let bytes = serde_json::to_vec(value).map_err(|_| malformed())?;
-    if bytes.len() > MAX_FRAME {
-        return Err(malformed());
-    }
-    writer
-        .write_all(&(bytes.len() as u32).to_be_bytes())
-        .map_err(disconnected)?;
-    writer.write_all(&bytes).map_err(disconnected)?;
-    writer.flush().map_err(disconnected)
-}
-
-pub fn receive<T: DeserializeOwned>(reader: &mut impl Read) -> Result<T> {
-    let mut header = [0; 4];
-    reader.read_exact(&mut header).map_err(disconnected)?;
-    let len = u32::from_be_bytes(header) as usize;
-    if len == 0 || len > MAX_FRAME {
-        return Err(malformed());
-    }
-    let mut body = vec![0; len];
-    reader.read_exact(&mut body).map_err(disconnected)?;
-    serde_json::from_slice(&body).map_err(|_| malformed())
 }
 
 #[cfg(test)]
@@ -176,3 +238,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod streams;

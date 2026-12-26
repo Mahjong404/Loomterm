@@ -292,6 +292,18 @@ impl SafeStore {
         })
     }
 
+    /// A retry is allowed only against the exact commit we still hold.
+    /// A directory replacement or conflicting external edit remains a fault.
+    pub fn retry_workspace(&mut self, workspace: &Workspace) -> Result<()> {
+        self.writer.check()?;
+        let (env, layout) = load(&self.writer.root)?.ok_or_else(|| fault("environment_missing"))?;
+        if env.header != self.env.header || layout.header != self.layout.header {
+            return Err(fault("file_commit_conflict"));
+        }
+        self.failed = false;
+        self.save_workspace(workspace)
+    }
+
     pub fn mark_stopped(&mut self) -> Result<()> {
         self.commit_layout(Layout {
             running_instance: None,
@@ -308,4 +320,16 @@ pub fn launcher(root: &Path) -> Result<crate::ipc::ProcessIdentity> {
     atomic::decode::<crate::ipc::ProcessIdentity>(&root.join(".owner.json"), 4096)?
         .filter(crate::ipc::ProcessIdentity::is_live)
         .ok_or_else(missing)
+}
+
+/// Discovery can precede metadata initialization. In particular, a freshly
+/// enrolled Local environment must never spawn a Service to read its policy.
+pub fn offline_policy(root: &Path) -> Result<Policy> {
+    if let Some(root) = locate(root, false)?
+        && exists(&root.join("policy.toml"))?
+    {
+        Ok(policy::Snapshot::load(&root).policy)
+    } else {
+        Ok(Policy::default())
+    }
 }

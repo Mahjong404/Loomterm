@@ -53,7 +53,9 @@ foreach ($line in $environment) {
 $env:PATH = "$rustRoot;$env:PATH"
 $env:CARGO = $cargo
 $env:RUSTC = $rustc
-$env:CARGO_TARGET_DIR = Join-Path $repoRoot 'target\msvc'
+if ([string]::IsNullOrWhiteSpace($env:CARGO_TARGET_DIR)) {
+    $env:CARGO_TARGET_DIR = Join-Path $repoRoot 'target\msvc'
+}
 $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = (Get-Command link.exe).Source
 $env:OS = 'Windows_NT'
 

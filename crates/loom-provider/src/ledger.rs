@@ -1,4 +1,4 @@
-//! R1 accepts mutations only from the verified owner. A future grant must
+//! The provider accepts mutations only from the verified owner. A future grant must
 //! partition this ledger by principal before permitting delegated writes.
 use loom_core::{ErrorCode, LoomError};
 use loom_protocol::{Action, Request, Response, Result};
@@ -73,17 +73,37 @@ impl Ledger {
         }
         // Never evict a live operation or admit a new ID at the expense of
         // replay protection. Keep stop available even under saturation.
-        if self.entries.len() >= LIMIT && !matches!(r.action, Action::StopIfIdle) {
+        if self.entries.len() >= LIMIT
+            && !matches!(
+                r.action,
+                Action::StopIfIdle
+                    | Action::StopWait
+                    | Action::StopTerminate
+                    | Action::StopCancel
+                    | Action::StopForce
+                    | Action::StopRetry
+            )
+        {
             return Err(LoomError::new(ErrorCode::Busy, "receipt_capacity"));
         }
         Ok(None)
     }
 
     pub fn record(&mut self, r: Request, receipt: &Response) -> Result<()> {
-        if !r.action.mutates() || matches!(r.action, Action::StopIfIdle) {
+        if !r.action.mutates()
+            || matches!(
+                r.action,
+                Action::StopIfIdle
+                    | Action::StopWait
+                    | Action::StopTerminate
+                    | Action::StopCancel
+                    | Action::StopForce
+                    | Action::StopRetry
+            )
+        {
             return Ok(());
         }
-        let terminal = if matches!(r.action, Action::New { .. }) {
+        let terminal = if matches!(r.action, Action::New { .. } | Action::Handoff { .. }) {
             receipt
                 .as_ref()
                 .ok()

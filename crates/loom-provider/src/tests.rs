@@ -1,0 +1,354 @@
+use super::*;
+use loom_core::Policy;
+use loom_protocol::Action::*;
+use std::fs;
+
+fn fixture(mode: ProviderMode) -> (tempfile::TempDir, Host) {
+    #[cfg(windows)]
+    loomterm_runtime::term::pty::beside_test().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::write(
+        root.join(".owner.json"),
+        serde_json::to_vec(&ProcessIdentity::current().unwrap()).unwrap(),
+    )
+    .unwrap();
+    let mut policy = Policy::default();
+    policy.provider.mode = mode;
+    policy_at(root, &policy);
+    let host = open(root, mode);
+    (dir, host)
+}
+
+fn open(root: &Path, mode: ProviderMode) -> Host {
+    match mode {
+        ProviderMode::Local => LocalBackend::open(root).unwrap().0,
+        ProviderMode::Service => ServiceHost::open(root).unwrap().0,
+    }
+}
+
+fn policy_at(root: &Path, policy: &Policy) {
+    fs::write(root.join("policy.toml"), toml::to_string(policy).unwrap()).unwrap();
+}
+fn new_shell(root: &Path) -> loom_protocol::Action {
+    #[cfg(windows)]
+    let args = ["cmd.exe", "/d", "/q", "/k"];
+    #[cfg(unix)]
+    let args = ["/bin/sh", "-s"];
+    New {
+        argv: args.into_iter().map(String::from).collect(),
+        cwd: root.to_owned(),
+        background: false,
+    }
+}
+fn call(host: &mut Host, action: loom_protocol::Action) -> Response {
+    host.direct(Request {
+        request_id: Uuid::now_v7().to_string(),
+        action,
+    })
+}
+fn finish(host: &mut Host) {
+    let end = Instant::now() + Duration::from_secs(15);
+    while !host.stopped() {
+        assert!(Instant::now() < end, "stuck drain");
+        host.step().unwrap();
+    }
+}
+const MODES: [ProviderMode; 2] = [ProviderMode::Service, ProviderMode::Local];
+
+#[test]
+fn mode_switch_preserves_owner_and_existing_work() {
+    for mode in MODES {
+        let (dir, mut host) = fixture(mode);
+        let root = dir.path();
+        assert!(Host::open(root, mode).is_err());
+        let unknown = format!("t_{}_{}", host.identity().instance_id, Uuid::now_v7());
+        assert_eq!(
+            call(&mut host, Inspect { target: unknown })
+                .unwrap_err()
+                .code,
+            ErrorCode::NotFound
+        );
+        assert_eq!(call(&mut host, StopIfIdle).unwrap()["drain"], "if_idle");
+        let id = call(&mut host, new_shell(root)).unwrap()["terminal_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(call(&mut host, Status).unwrap()["state"], "ready");
+        assert_eq!(
+            call(&mut host, StopIfIdle).unwrap_err().code,
+            ErrorCode::Busy
+        );
+        call(&mut host, StopWait).unwrap();
+        assert_eq!(
+            call(&mut host, new_shell(root)).unwrap_err().code,
+            ErrorCode::ProviderStopping
+        );
+        call(&mut host, Attach { target: id.clone() }).unwrap();
+        call(&mut host, Read { target: id.clone() }).unwrap();
+        call(
+            &mut host,
+            Send {
+                target: id.clone(),
+                text: "echo hello".into(),
+                enter: true,
+            },
+        )
+        .unwrap();
+        let old = host.policy();
+        let mut p = old.policy.clone();
+        let other = if mode == ProviderMode::Local {
+            ProviderMode::Service
+        } else {
+            ProviderMode::Local
+        };
+        p.provider.mode = other;
+        policy_at(root, &p);
+        assert_eq!(
+            call(&mut host, Status).unwrap()["pending_mode"],
+            serde_json::json!(other)
+        );
+        assert_eq!(host.policy().auth_epoch, old.auth_epoch);
+        assert!(host.policy().policy_rev > old.policy_rev);
+        p.access.cli_workspace_api = false;
+        policy_at(root, &p);
+        assert_eq!(
+            call(&mut host, List).unwrap_err().code,
+            ErrorCode::AccessDenied
+        );
+        assert!(host.policy().auth_epoch > old.auth_epoch);
+        assert_eq!(call(&mut host, StopCancel).unwrap()["state"], "ready");
+        p.access.cli_workspace_api = true;
+        policy_at(root, &p);
+        call(&mut host, StopTerminate).unwrap();
+        assert_eq!(
+            call(&mut host, Attach { target: id.clone() })
+                .unwrap_err()
+                .code,
+            ErrorCode::ProviderStopping
+        );
+        finish(&mut host);
+        drop(host);
+        let mut next = open(root, other);
+        assert_eq!(
+            call(&mut next, Layout).unwrap()["pending"],
+            serde_json::json!([id])
+        );
+        assert_eq!(
+            call(&mut next, Inspect { target: id }).unwrap_err().code,
+            ErrorCode::InstanceChanged
+        );
+        assert_eq!(call(&mut next, Status).unwrap()["active"], 0);
+        call(&mut next, StopIfIdle).unwrap();
+        finish(&mut next);
+        assert_eq!(
+            call(&mut next, new_shell(root)).unwrap_err().code,
+            ErrorCode::ProviderStopping
+        );
+        drop(next);
+        p.recovery.restore_workspace_layout = false;
+        policy_at(root, &p);
+        let mut clean = open(root, other);
+        assert_eq!(
+            call(&mut clean, Layout).unwrap()["pending"],
+            serde_json::json!([])
+        );
+        clean.terminate();
+        finish(&mut clean);
+    }
+}
+
+#[test]
+fn split_and_detach_never_terminate_work() {
+    for mode in MODES {
+        let (dir, mut host) = fixture(mode);
+        let mut create = || {
+            call(&mut host, new_shell(dir.path())).unwrap()["terminal_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let a = create();
+        let b = create();
+        call(
+            &mut host,
+            Split {
+                target: a.clone(),
+                other: b.clone(),
+            },
+        )
+        .unwrap();
+        call(
+            &mut host,
+            PaneDetach {
+                target: format!("pane_{b}"),
+            },
+        )
+        .unwrap();
+        call(&mut host, TabDetach { target: a }).unwrap();
+        assert_eq!(call(&mut host, Status).unwrap()["active"], 2);
+        host.terminate();
+        finish(&mut host);
+    }
+}
+
+#[test]
+fn failed_layout_save_retains_created_process_and_retry_is_explicit() {
+    for mode in MODES {
+        let (dir, mut host) = fixture(mode);
+        let path = dir.path().join("workspace.json");
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, b"external edit").unwrap();
+        let receipt = call(&mut host, new_shell(dir.path())).unwrap();
+        assert_eq!(receipt["layout_saved"], false);
+        assert!(receipt["storage_err"].is_object());
+        assert_eq!(
+            call(&mut host, List).unwrap()["terminals"][0],
+            receipt["terminal_id"]
+        );
+        assert_eq!(
+            call(&mut host, new_shell(dir.path())).unwrap_err().code,
+            ErrorCode::StorageFault
+        );
+        assert!(call(&mut host, StopRetry).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"external edit");
+        fs::write(&path, original).unwrap();
+        assert_eq!(call(&mut host, StopRetry).unwrap()["layout_saved"], true);
+        host.terminate();
+        finish(&mut host);
+    }
+}
+
+#[test]
+fn closing_and_reopening_covers_all_eight_policy_combinations() {
+    for mode in MODES {
+        for restore in [true, false] {
+            for cli in [true, false] {
+                let (dir, mut host) = fixture(mode);
+                let mut p = host.policy().policy.clone();
+                p.recovery.restore_workspace_layout = restore;
+                p.access.cli_workspace_api = cli;
+                policy_at(dir.path(), &p);
+                host.state
+                    .local(
+                        &host.local,
+                        Request {
+                            request_id: Uuid::now_v7().to_string(),
+                            action: new_shell(dir.path()),
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(call(&mut host, List).is_ok(), cli);
+                call(&mut host, StopWait).unwrap();
+                assert_eq!(call(&mut host, StopCancel).unwrap()["active"], 1);
+                match mode {
+                    ProviderMode::Local => {
+                        let mut local = LocalBackend(host);
+                        local.close();
+                        host = local.0;
+                    }
+                    ProviderMode::Service => {
+                        host.step().unwrap();
+                        assert_eq!(call(&mut host, Status).unwrap()["active"], 1);
+                        call(&mut host, StopTerminate).unwrap();
+                    }
+                }
+                finish(&mut host);
+                drop(host);
+                let mut next = open(dir.path(), mode);
+                assert_eq!(
+                    next.state.store.workspace().tabs.len(),
+                    usize::from(restore)
+                );
+                assert_eq!(call(&mut next, Status).unwrap()["active"], 0);
+                next.terminate();
+                finish(&mut next);
+            }
+        }
+    }
+}
+#[test]
+fn partial_exit_contracts_only_dead_pane_and_timeout_preserves_survivor() {
+    for mode in MODES {
+        let (dir, mut host) = fixture(mode);
+        let mut create = || {
+            call(&mut host, new_shell(dir.path())).unwrap()["terminal_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let a = create();
+        let b = create();
+        call(
+            &mut host,
+            Split {
+                target: a.clone(),
+                other: b.clone(),
+            },
+        )
+        .unwrap();
+        call(
+            &mut host,
+            Close {
+                target: b,
+                terminate: true,
+            },
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while call(&mut host, Status).unwrap()["active"] != 1 {
+            assert!(Instant::now() < deadline);
+            host.step().unwrap();
+        }
+        assert_eq!(
+            layout::work(host.state.store.workspace(), &a).unwrap(),
+            vec![a.clone()]
+        );
+        call(&mut host, StopWait).unwrap();
+        host.state.expire_wait();
+        let failed = call(&mut host, Status).unwrap();
+        assert_eq!(failed["state"], "drain_failed");
+        assert_eq!(failed["surviving_ids"], serde_json::json!([a]));
+        call(&mut host, StopCancel).unwrap();
+        call(&mut host, TabClose { target: a }).unwrap();
+        host.terminate();
+        finish(&mut host);
+    }
+}
+
+#[test]
+fn local_frames_retain_budget_without_copying_bytes() {
+    let (dir, host) = fixture(ProviderMode::Local);
+    let mut local = LocalBackend(host);
+    let target = call(local.host(), new_shell(dir.path())).unwrap()["terminal_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    local
+        .request(Request {
+            request_id: Uuid::now_v7().to_string(),
+            action: Subscribe {
+                target,
+                view_id: "local".into(),
+                control: true,
+            },
+        })
+        .unwrap();
+    let frame = local.snapshot("local").unwrap();
+    assert!(Arc::ptr_eq(&frame, &frame.clone()));
+    let mut frames = vec![frame];
+    while let Ok(frame) = local.snapshot("local") {
+        assert!(frames.len() < 32);
+        frames.push(frame);
+    }
+    assert_eq!(frames.len(), 16);
+    drop(frames);
+    local.snapshot("local").unwrap();
+    local.close();
+    finish(local.host());
+}

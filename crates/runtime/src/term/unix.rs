@@ -306,14 +306,18 @@ impl EventedPty for Pty {
 
 impl OnResize for Pty {
     fn on_resize(&mut self, size: WindowSize) {
-        let winsize = size.to_winsize();
-        if unsafe { libc::ioctl(self.file.as_raw_fd(), libc::TIOCSWINSZ, &winsize) } == -1 {
-            log::error!(
-                "pty {}: resize failed: {}",
-                self.id(),
-                io::Error::last_os_error()
-            );
+        if let Err(error) = self.resize_checked(size) {
+            log::error!("pty {}: resize failed: {error}", self.id());
         }
+    }
+
+    fn resize_checked(&mut self, size: WindowSize) -> io::Result<()> {
+        let winsize = size.to_winsize();
+        // SAFETY: self owns the PTY master and winsize lives through ioctl.
+        if unsafe { libc::ioctl(self.file.as_raw_fd(), libc::TIOCSWINSZ, &winsize) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
 }
 

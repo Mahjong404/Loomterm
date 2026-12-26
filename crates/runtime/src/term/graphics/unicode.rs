@@ -100,6 +100,10 @@ pub fn runs<T>(term: &Term<T>) -> Vec<Run> {
 }
 
 pub(super) fn runs_at<T>(term: &Term<T>, offset: usize) -> Vec<Run> {
+    bounded_runs(term, offset, usize::MAX)
+}
+
+pub(in crate::term) fn bounded_runs<T>(term: &Term<T>, offset: usize, max: usize) -> Vec<Run> {
     let offset = offset.min(term.history_size()) as i32;
     let mut runs = Vec::new();
     for row in 0..term.screen_lines() {
@@ -107,6 +111,9 @@ pub(super) fn runs_at<T>(term: &Term<T>, offset: usize) -> Vec<Run> {
         // The run so far, its id's high byte, low bits.
         let mut open: Option<(Run, Option<u32>, u32)> = None;
         for column in 0..term.columns() {
+            if runs.len() >= max {
+                return runs;
+            }
             let cell = &line[Column(column)];
             if cell.c != PLACEHOLDER {
                 runs.extend(open.take().map(|(run, high, low)| finish(run, high, low)));

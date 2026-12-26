@@ -87,8 +87,11 @@ impl Endpoint {
                 if unsafe { GetNamedPipeServerProcessId(handle.as_raw_handle(), &mut pid) } == 0 {
                     return Err(io::Error::last_os_error());
                 }
-                identify(pid)?;
-                return Connection::new(handle, deadline);
+                let host = Process::open(pid)?;
+                host.identity()?;
+                let mut connection = Connection::new(handle, deadline)?;
+                connection.host = Some(host);
+                return Ok(connection);
             }
 
             let error = io::Error::last_os_error();
@@ -180,6 +183,7 @@ impl Server {
 }
 
 pub struct Connection {
+    host: Option<Process>,
     peer: Option<Peer>,
     handle: OwnedHandle,
     event: OwnedHandle,
@@ -188,6 +192,13 @@ pub struct Connection {
 }
 
 impl Connection {
+    /// A relay may only offer handle numbers to a live host alongside itself.
+    pub fn is_installed_host(&self, install: &std::path::Path) -> bool {
+        self.host.as_ref().is_some_and(|host| {
+            host.matches_image(install, &["loomterm-service.exe", "loomterm-desktop.exe"])
+        })
+    }
+
     pub fn peer(&self) -> Option<&Peer> {
         self.peer.as_ref()
     }
@@ -196,6 +207,7 @@ impl Connection {
         Ok(Self {
             handle,
             event: create_event()?,
+            host: None,
             deadline,
             disconnect_on_drop: false,
             peer: None,

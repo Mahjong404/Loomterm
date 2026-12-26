@@ -6,15 +6,18 @@ license = "MIT"
 publish = false
 
 [dependencies]
-loom-api = { path = "../../crates/loom-api" }
-loom-core = { path = "../../crates/loom-core" }
-loom-platform = { path = "../../crates/loom-platform" }
+loom-provider = { path = "../../crates/loom-provider" }
+
+[dev-dependencies]
+loom-client = { path = "../../crates/loom-client" }
 loom-protocol = { path = "../../crates/loom-protocol" }
-alacritty_terminal = {version="=0.26.0", default-features=false}
-loomterm-runtime = { path = "../../crates/runtime" }
+loom-platform = { path = "../../crates/loom-platform" }
 serde_json = "1"
-sha2 = "0.10"
-uuid = { version = "1", features = ["v7"] }
+tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]
-loomterm-runtime = { path = "../../crates/runtime", features = ["test-conpty"] }
+loomterm-handoff = { path = "../loomterm-handoff", features = ["test-relay"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

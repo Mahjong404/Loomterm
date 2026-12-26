@@ -1,0 +1,29 @@
+[package]
+name = "loom-provider"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+arc-swap = "1.9.5"
+loom-api = { path = "../loom-api" }
+loom-core = { path = "../loom-core" }
+loom-platform = { path = "../loom-platform" }
+loom-protocol = { path = "../loom-protocol" }
+alacritty_terminal = {version="=0.26.0", default-features=false}
+loomterm-runtime = { path = "../runtime" }
+serde_json = "1"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v7"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+loom-client = { path = "../loom-client" }
+tempfile = "3"
+toml = "1"
+
+[target.'cfg(windows)'.dev-dependencies]
+loomterm-runtime = { path = "../runtime", features = ["test-conpty"] }

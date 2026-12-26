@@ -27,7 +27,7 @@ const WAIT: Duration = Duration::from_secs(20);
 const CELL: (u16, u16) = (8, 16);
 const SIZE: (usize, usize) = (64, 8);
 
-fn child() -> Pty {
+pub(in crate::term) fn child() -> Pty {
     with_apc(String::new())
 }
 
@@ -104,7 +104,7 @@ fn row<T>(term: &Term<T>, y: i32) -> String {
         .collect()
 }
 
-fn wait_for(pty: &Pty, expected: &str) {
+pub(in crate::term) fn wait_for(pty: &Pty, expected: &str) {
     let deadline = Instant::now() + WAIT;
     loop {
         {
@@ -125,14 +125,14 @@ fn wait_for(pty: &Pty, expected: &str) {
     }
 }
 
-fn input(pty: &Pty, text: &str) {
+pub(in crate::term) fn input(pty: &Pty, text: &str) {
     let end = if cfg!(windows) { '\r' } else { '\n' };
     pty.try_user_input(format!("{text}{end}").into_bytes(), 65536)
         .unwrap();
     wait_for(pty, &format!("DONE_{text}!"));
 }
 
-fn stop(pty: &Pty) {
+pub(in crate::term) fn stop(pty: &Pty) {
     assert!(pty.stop());
     assert_eq!(pty.wait_for_shutdown(WAIT), Some(ShutdownOutcome::Stopped));
 }

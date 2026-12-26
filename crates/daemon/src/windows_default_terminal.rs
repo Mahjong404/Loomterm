@@ -23,7 +23,8 @@ const INTERFACES: [&str; 3] = [
 const STARTUP: &str = r"Console\%%Startup";
 const STATE: &str = r"Software\Loomterm\DefaultTerminal";
 const CLASSES: &str = r"Software\Classes";
-const HANDOFF_EXE: &str = "loomterm-handoff.exe";
+const LEGACY_HOST: &str = "loomterm-legacy-handoff.exe";
+const PACKAGED_HOST: &str = "loomterm-handoff.exe";
 const DAEMON_EXE: &str = "loomterm-daemon.exe";
 const GUI_EXE: &str = "loomterm.exe";
 const CONSOLE_EXE: &str = "OpenConsole.exe";
@@ -32,6 +33,7 @@ const PROXY_DLL: &str = "OpenConsoleProxy.dll";
 #[derive(Clone)]
 pub struct Application {
     folder: PathBuf,
+    host: &'static str,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -51,11 +53,20 @@ pub(crate) fn production_root() -> anyhow::Result<PathBuf> {
 impl Application {
     pub fn installed() -> anyhow::Result<Self> {
         let program = std::env::current_exe()?;
+        let folder = program.parent().context("Loomterm has no directory")?;
+        // Only the legacy ZIP/installer renames this binary. In Cargo output
+        // the unqualified name may be the Service relay, even across builds.
+        let host = if folder.join(LEGACY_HOST).is_file()
+            || folder.join(".fingerprint").is_dir()
+            || folder.join("loomterm-service.exe").is_file()
+        {
+            LEGACY_HOST
+        } else {
+            PACKAGED_HOST
+        };
         Ok(Self {
-            folder: program
-                .parent()
-                .context("Loomterm has no directory")?
-                .into(),
+            folder: folder.into(),
+            host,
         })
     }
 
@@ -69,7 +80,7 @@ impl Application {
 
     pub fn available(&self) -> bool {
         [
-            HANDOFF_EXE,
+            self.host,
             DAEMON_EXE,
             GUI_EXE,
             CONSOLE_EXE,
@@ -107,7 +118,7 @@ impl Application {
             self.available(),
             "Loomterm's Windows Handoff binaries are missing"
         );
-        enable(&Keys::SYSTEM, &self.folder)
+        enable(&Keys::SYSTEM, &self.folder, self.host_command())
     }
 
     pub fn restore_default(&self) -> anyhow::Result<()> {
@@ -132,7 +143,7 @@ impl Application {
     }
 
     fn host_command(&self) -> OsString {
-        command(&self.folder.join(HANDOFF_EXE))
+        command(&self.folder.join(self.host))
     }
 }
 
@@ -251,8 +262,7 @@ impl Change {
     }
 }
 
-fn enable(keys: &Keys, folder: &Path) -> anyhow::Result<()> {
-    let host = command(&folder.join(HANDOFF_EXE));
+fn enable(keys: &Keys, folder: &Path, host: OsString) -> anyhow::Result<()> {
     match selection(keys, &host)? {
         Selection::Ours => return Ok(()),
         Selection::OtherCopy(_) => {
