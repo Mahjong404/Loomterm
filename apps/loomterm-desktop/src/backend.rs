@@ -35,7 +35,7 @@ impl Discovery {
     }
 }
 
-pub(crate) fn discover_terminal() -> Discovery {
+pub(crate) fn discover_terminal(handoff_launch: bool) -> Discovery {
     let root = match resolve_root(None) {
         Ok(root) => root,
         Err(error) => {
@@ -52,7 +52,7 @@ pub(crate) fn discover_terminal() -> Discovery {
         }
     };
     if policy.provider.mode == ProviderMode::Local {
-        return start_local_provider(&root);
+        return start_local_provider(&root, handoff_launch);
     }
     let listing = match loom_client::call(&root, Action::List) {
         Ok(listing) => listing,
@@ -126,7 +126,7 @@ pub(crate) fn discover_terminal() -> Discovery {
     }
 }
 
-fn start_local_provider(root: &std::path::Path) -> Discovery {
+fn start_local_provider(root: &std::path::Path, handoff_launch: bool) -> Discovery {
     let mut backend = match LocalBackend::open(root) {
         Ok(backend) => backend,
         Err(error) => {
@@ -136,6 +136,16 @@ fn start_local_provider(root: &std::path::Path) -> Discovery {
             );
         }
     };
+    if handoff_launch {
+        let _ = backend.request(Request {
+            request_id: "desktop-handoff-launch".into(),
+            action: Action::New {
+                argv: Vec::new(),
+                cwd: root.to_path_buf(),
+                background: false,
+            },
+        });
+    }
     let listing = backend.request(Request {
         request_id: "desktop-initial-list".into(),
         action: Action::List,

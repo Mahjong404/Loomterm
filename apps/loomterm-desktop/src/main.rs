@@ -55,9 +55,10 @@ fn main() {
             window.set_app_id("io.loomterm.Loomterm");
             cx.new(|cx| WorkspaceView::new(window, cx))
         });
+        let handoff_launch = std::env::args().any(|arg| arg == "--handoff-launch");
         let discovery = cx
             .background_executor()
-            .spawn(async move { discover_terminal() });
+            .spawn(async move { discover_terminal(handoff_launch) });
         let lifetime = local_stop;
         cx.spawn(async move |cx| {
             let Ok(window) = opening.await else { return };

@@ -130,3 +130,17 @@ Client 为仍可见的动画保留近期像素版本，最多额外缓存 64 帧
 - **审批范围**。继续按系统对端识别来源。无头阶段由 Owner 显式启用审批模拟，未启用时跨终端申请返回 `approval_required_no_gui`。申请时解析目标，绑定源终端、实例、业务请求、动作、范围和期限。单次读取在批准时冻结指定命令的输出，只可领取一次。命令流随命令结束、超时或撤销失效。批准不会重放写操作。会话信任限工作区，随源终端或实例结束而失效，保留人工锁和管理面边界。
 - **命令与事件**。运行时同序解析 OSC 133、备用屏和 OSC 7502。只有确认空闲提示符、无草稿且持有控制权时才能提交 `run`。按命令编号等待，只保留有界的当前或最近命令文本，缺失时显式失败。事件长轮询保存有界游标和连接，断档时由调用方重新获取快照。CLI 观察视图使用服务端文本投影，重连只恢复观察或重新申请控制。
 - **Agent 与阅读**。L1 受业务 CLI 开关控制，终端内的 L2 独立解析。L1 绑定期间屏蔽低优先级来源，命令或终端退出时释放。按会话、任务和来源序号裁决迟到事件。新宿主的输入、自动回复和查询保留未读状态。只有显式标记或匹配当前桌面租约、可见 Pane 和发布代次的焦点回执可消费未读。
+
+### R4 Desktop 原生表面、能力切片与安全入口
+
+R4 采用 `loom-ui` 的 GPUI Canvas 作为 Desktop 终端表面。Canvas 只接收 `TerminalGrid` 快照和 `TerminalInput`，按实际字符格尺寸取整列行，并将滚动锚点与控制能力分开。`UiTerminalView<S, C>` 只保存 `TerminalViewSurface` 与 `TerminalControl` 两个能力切片，类型上不包含 PTY 所有权、终止或停止权限。窗口宿主拆分为入口和 Provider 后台模块，LocalBackend 与 RemoteBackend 共享同一快照和输入路径。
+
+侧栏、审批、只读 Files/Git、设置与托盘采用无副作用模型。Repository 分组使用全 Pane 探测结果和 TTL 缓存，Agent FocusReport 只在租约、焦点、非遮挡和 surface ready 同时成立时按单调 epoch 消费。审批请求必须匹配租约且未过期，人工接管必须显式交还。只读面板限制在根目录内，并拒绝过期异步结果。`policy.toml` 损坏时切换受限生效值并保留用户残稿，托盘默认关闭。顶部 40px 安全入口显示信任数量、待审批与 `Draining(Wait)`，不依赖可隐藏 Pane 标题。
+
+影响是 Desktop 首次具备可独立编译、可测试的三表面骨架和安全边界。GPUI Canvas 当前绘制文本与光标，Kitty 纹理和物理窗口人工体验仍需 V5 复核。
+
+### R4 Windows Handoff 路由与隔离验证
+
+默认终端激活先复用在线实例。无在线实例时，Service 模式进入 Service 路由，Desktop 启动失败时工作保留在 Service。Local 模式只进入 Desktop Local 路由，不暗启 Service。路由决策在 `loom-platform::route_handoff` 中保持纯函数，隔离验证使用基于 `LOOMTERM_ROOT` 的私有、确定性 CLSID 字符串模型，不写真实 `HKCU\Console\%%Startup`。Desktop 接收 `--handoff-launch` 时在 Local Provider 中显式创建新终端。
+
+这一决策保留既有 `loomterm-handoff.exe` 的 Service COM 接管与在线实例独占权，同时让 Local 入口具有可验证的启动路径。真实中文 IME、跨显示器 DPI、实体托盘图标和真实 COM 注册边界仍列入 V5 人工复核。
