@@ -62,6 +62,32 @@ impl WorkspaceView {
         self.terminal_input = Some(input);
     }
 
+    pub fn set_repository_groups(&mut self, groups: Vec<RepositoryGroup>) {
+        self.repository_groups = groups;
+    }
+
+    pub fn set_agent_filter(&mut self, filter: AgentFilter) {
+        self.agent_filter = filter;
+    }
+
+    pub fn set_security_state(
+        &mut self,
+        trusted: Vec<(String, u64)>,
+        pending: usize,
+        draining: bool,
+    ) {
+        self.security.revoke_all();
+        for (terminal_id, lease_epoch) in trusted {
+            self.security.trust(terminal_id, lease_epoch);
+        }
+        self.security.set_pending_approvals(pending);
+        self.security.set_draining(draining);
+    }
+
+    pub fn set_about_card(&mut self, about: AboutCard) {
+        self.about = about;
+    }
+
     pub fn set_terminal_snapshot(
         &mut self,
         provider_status: impl Into<String>,
