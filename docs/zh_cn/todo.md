@@ -32,6 +32,7 @@
 
 ## GUI
 
+- 对新原生桌面界面开展视觉与交互精细度打磨，逐步对齐目标 UI/UX 规范与动效质感。
 - 提供将 Files 与 Git 面板整合到左侧栏的可选布局，优化工作目录跟随与手动导航。
 - 参考 omni-previewer 和 Arke，增强原生文件管理及 Markdown 与文件预览体验。
 - 从 Loomterm、Loomtable 等产品提炼跨产品设计体系 LoomUI，适时独立维护并提供示例与展示站。研究点阵与线性两种 Agent 状态动效、LUMEN 物理阻尼等动效方案。
