@@ -19,6 +19,7 @@ $makensis = if ($env:MAKENSIS) { $env:MAKENSIS } else { Join-Path ${env:ProgramF
 if (!(Test-Path -LiteralPath $makensis)) { throw "windows-installer: no makensis at $makensis; install NSIS or set MAKENSIS" }
 $setup = Join-Path $out "Loomterm-$version-windows-$arch-setup.exe"
 $icon = (Resolve-Path -LiteralPath 'assets/icons/loomterm.ico').Path
-& $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DSTAGE=$stage" "/DOUTFILE=$setup" "/DICON=$icon" 'packaging\windows\installer.nsi'
+$scripts = (Resolve-Path -LiteralPath 'scripts').Path
+& $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DSTAGE=$stage" "/DOUTFILE=$setup" "/DICON=$icon" "/DSCRIPTS=$scripts" 'packaging\windows\installer.nsi'
 if ($LASTEXITCODE -ne 0) { throw 'windows-installer: makensis failed' }
 Write-Output "windows-installer: $setup"

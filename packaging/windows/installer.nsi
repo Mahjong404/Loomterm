@@ -15,6 +15,9 @@ ManifestDPIAware true
 !ifndef ICON
   !error "pass /DICON"
 !endif
+!ifndef SCRIPTS
+  !error "pass /DSCRIPTS"
+!endif
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\Loomterm"
 !define CLSID "Software\Classes\CLSID\{96ED36ED-CCAF-4317-965C-AD34641676E4}"
 !define OWNER "Software\Loomterm\InstallOwnership\{96ED36ED-CCAF-4317-965C-AD34641676E4}"
@@ -73,7 +76,7 @@ LangString Unremoved ${LANG_SIMPCHINESE} "卸载已停止，可再次运行，�
 
 Function CheckInstall
   InitPluginsDir
-  File /oname=$PLUGINSDIR\windows-install-check.ps1 "${__FILEDIR__}\..\..\scripts\windows-install-check.ps1"
+  File /oname=$PLUGINSDIR\windows-install-check.ps1 "${SCRIPTS}\windows-install-check.ps1"
   nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\windows-install-check.ps1" -Root "$INSTDIR"'
   Pop $0
   Pop $1
@@ -105,7 +108,7 @@ FunctionEnd
 
 Function AddPath
   InitPluginsDir
-  File /oname=$PLUGINSDIR\windows-user-path.ps1 "${__FILEDIR__}\..\..\scripts\windows-user-path.ps1"
+  File /oname=$PLUGINSDIR\windows-user-path.ps1 "${SCRIPTS}\windows-user-path.ps1"
   nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\windows-user-path.ps1" -Action Add -InstallRoot "$INSTDIR\bin"'
   Pop $0
   Pop $1
@@ -116,7 +119,7 @@ FunctionEnd
 
 Function un.CheckInstall
   InitPluginsDir
-  File /oname=$PLUGINSDIR\windows-install-check.ps1 "${__FILEDIR__}\..\..\scripts\windows-install-check.ps1"
+  File /oname=$PLUGINSDIR\windows-install-check.ps1 "${SCRIPTS}\windows-install-check.ps1"
   nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\windows-install-check.ps1" -Root "$INSTDIR"'
   Pop $0
   Pop $1
@@ -146,7 +149,7 @@ Function un.RemovePath
   ReadRegStr $0 HKCU "${UNINSTALL}" "PathAdded"
   StrCmp $0 "$INSTDIR\bin" 0 PathDone
   InitPluginsDir
-  File /oname=$PLUGINSDIR\windows-user-path.ps1 "${__FILEDIR__}\..\..\scripts\windows-user-path.ps1"
+  File /oname=$PLUGINSDIR\windows-user-path.ps1 "${SCRIPTS}\windows-user-path.ps1"
   nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\windows-user-path.ps1" -Action Remove -InstallRoot "$INSTDIR\bin"'
   Pop $0
   Pop $1
