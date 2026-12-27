@@ -8,7 +8,7 @@ Loomterm 是基于 ELYTerminal 二次开发的、面向开发者、终端重度�
 
 Loomterm 继承 ELYTerminal 的 Emulator、GUI 和平台基础设施。Herdr 状态来源是可选集成。旧 Loomterm 是独立的历史基线，可从中移植符合当前所有权和许可边界的测试、设计与功能。
 
-当前产品提供单活动 GUI、单主窗口及辅助窗口、可选 Tab Group、Split Pane、用户级 Daemon、Control CLI、JSON RPC 和 Events。无 GUI 时 CLI 或 Agent 仍可创建 Terminal。Windows 打包版本 提供默认 Terminal 接管。
+当前 Workspace 含 15 个 Cargo 成员。默认桌面由独立 GPUI Client 与按需启动的用户级 Service 组成，也保留进程内 Local 宿主。单活动 GUI 可管理主窗口及辅助窗口；CLI、Agent 与多个 RPC 调用独立于 GUI。共享工作区采用 Tab、可选 Tab Group、Split Layout 和 Pane。Windows 源码包含 COM Handoff 与安装目录更新协调；发行包接入、密钥部署和四平台真实安装升级验收仍分别受打包产物和发行门禁约束。
 
 ## 2. 技术栈与上游边界
 
@@ -23,6 +23,19 @@ Loomterm 继承 ELYTerminal 的 Emulator、GUI 和平台基础设施。Herdr 状
 | 平台与 PTY | 复用 ELYTerminal Unix PTY、Windows ConPTY、Shell Integration 和平台适配 |
 | Client–Daemon | Loomterm 自有进程边界、生命周期、IPC 和数据契约 |
 | Control CLI | Loomterm 程序化入口，不依赖 GUI 是否存在 |
+
+### 2.2 Workspace 与无头依赖闭包
+
+根 Workspace 的 15 个成员分为桌面外壳、UI、共享协议与无头能力层。
+
+| 层 | Cargo 成员 | 主要职责 |
+| --- | --- | --- |
+| 桌面外壳与 UI | `loomterm`、`loomterm-desktop`、`loom-ui` | GPUI 应用、桌面视图、主题及界面交互 |
+| 终端和工作区运行时 | `loomterm-runtime`、`loomterm-daemon`、`loom-provider` | PTY/ConPTY、协议运行时、Local/Service Provider、布局和生命周期 |
+| 产品契约及 Client | `loom-core`、`loom-api`、`loom-protocol`、`loom-platform`、`loom-client` | 领域类型、能力切片、IPC、平台身份与客户端连接 |
+| 独立程序入口 | `loomterm-cli`、`loomterm-service`、`loomterm-handoff`、`loom-updater`、`loomterm-updater` | 控制 CLI、Service、Windows COM 中继及更新事务 |
+
+CI 依据实际依赖树检查无头闭包。独立 updater crate 和程序不依赖 GPUI；产品根包、Desktop 与 `loom-ui` 属于图形应用边界。成员归属和传递依赖以 Cargo 清单与 `scripts/ci_scope.py` 检查结果为准。
 
 Client 和 Daemon 使用产品名称 `Loomterm` 和各平台独立的配置、数据及缓存目录。工具链、平台 Fork 和许可证见[上游来源](upstream.md)。
 
@@ -66,9 +79,11 @@ flowchart TB
   PTY <--> S[Shell / Agent CLI]
 ```
 
-Client 与 Daemon 是独立的 OS 进程，CLI 是可独立调用的程序化入口。GUI 使用原生 GPUI 界面。Daemon 通过独立编译的 `loomterm-runtime` 使用终端内核，GPUI 和 GPU 资源由 Client 持有。
+默认 Windows Client 可按策略在进程内运行 LocalProvider，或连接按需启动的 ServiceProvider。`loomterm-daemon` 共享工作区 Provider 和 Service 宿主，`loomterm-runtime` 管理终端引擎和 PTY。Desktop 使用原生 GPUI，Service 和运行时为无头边界。CLI 为独立程序入口，可在 GUI 关闭时通过 Service 操作工作。
 
-GUI 与 Control CLI 由根软件包提供。`loomterm-daemon` 提供后台服务、IPC 客户端与协议，使用 `loomterm-runtime` 管理 PTY 和终端状态。Runtime 的依赖闭包独立于 GPUI。
+控制连接承载管理、CLI 操作、事件 Watch 和授权。Surface/媒体连接按视图租约获取投影与图像页。每个终端仍只有一个权威 Runtime；多视图拥有独立观察锚点，只有有效控制视图可提交尺寸变化。输入和终端解析在 Provider 的权威顺序中提交，慢媒体请求不持有 PTY 输入路径。
+
+原生工作区以三表面呈现。左侧为 Tab 与 Group，中部为 Terminal Canvas、Pane 和分屏，右侧为 Files/Git 等只读工作区面板。Surface 数据和运行时资源跨 IPC 分离，GPUI Entity、RenderImage 与 GPU 缓存只留在 Client。
 
 ## 4. Domain 与对象关系
 
@@ -180,9 +195,9 @@ Daemon 是可独立启停的用户级后台进程。Client 通过同用户、同
 | Daemon 重启／OS 重启 | 恢复布局、配置、启动信息；不承诺恢复原活进程 |
 | Daemon 崩溃 | 不承诺工作 PTY 或 Shell 可接管，报告故障并避免误认新运行时为旧运行时 |
 
-生命周期实现由 `loomterm-daemon` 独立运行。按需启动通过已就绪的同用户端点确认实例。每次启动生成新的实例 ID，Registry 持有该实例下各 Terminal 的 Runtime，按 Worker 完成通知回收。显式停止停止接纳新 Terminal，并等待实际回收。请求超时后，Daemon 继续持有正在回收的 Runtime。
+当前进程入口为 `loomterm-service.exe`、`loomterm-desktop.exe` 和 `loomterm-cli.exe`。Service Provider 通过共享的 `loomterm-daemon` 与 `loomterm-runtime` 库管理终端；LocalProvider 由 Desktop 在进程内运行。同一环境由持有环境写锁的 Provider 实例管理，Service 空闲时可按策略退出。桌面关闭默认只分离 GUI 租约。StopWait 停止接收新工作并等待现有终端及布局结算；失败时公开幸存 ID、存储状态和明确的重试/强制出口。
 
-Windows 使用限制到当前用户 SID 的本地命名管道，首管道实例提供排他绑定。创建时优先使用 Windows 允许的脱离方式，必要时正常创建后台进程。Job 成员关系属于平台实现细节。外部 Job 或宿主可终止 Daemon 和工作 Terminal，Client 通过实例身份识别服务变化。Unix 使用私有目录中的实例锁和 Unix Domain Socket，核对对端 UID，后台进程建立独立会话。
+Windows IPC 使用限制到当前用户 SID 的本地命名管道；Linux/macOS 使用私有 Unix Domain Socket 并校验对端身份。Windows Service 可作为后台子进程脱离 GUI 存活。操作系统或外部 Job 仍能结束 Provider 和工作进程，因此恢复流程通过实例身份识别 Provider 换代，不声称恢复已结束的 OS 进程。
 
 远程 GUI 正常退出时 Detach，显式 Daemon stop 有序回收工作资源。恢复分三层。
 
@@ -196,35 +211,43 @@ Windows 使用限制到当前用户 SID 的本地命名管道，首管道实例�
 
 Daemon Workspace 与上游对照入口共用应用及窗口初始化。Client 管理主题、窗口、Settings 和侧栏呈现。Daemon 提供当前 Pane 的目录与聚合状态，并独立发布布局和 Terminal 元数据。修改共享布局沿用原 Terminal。
 
-每个 Daemon 接受一个活动 GUI 租约。Client 拥有主窗口及 Settings 等辅助窗口。重复启动可激活活动窗口。CLI 连接与事件订阅独立于 GUI 租约。
+每个 Provider 接受一个活动 GUI 租约。Client 拥有单个主窗口及辅助窗口。重复启动可激活活动窗口。CLI 连接与事件订阅独立于 GUI 租约。工作区有三类桌面表面：左侧 Tab 与 Group、中部 Terminal Canvas 和 Split Pane、右侧 Files/Git 与只读工作区面板。
 
-允许多个 CLI RPC 短连接及必要的事件订阅。CLI 不占据 GUI 的唯一活动控制席位。Daemon 对同一 Terminal 的输入及修改操作进行有序处理，避免 CLI 请求与用户输入在字节层交错；不保证单纯串行化可以消除命令语义冲突，自动化操作需有明确目标和授权。活动 GUI 负责呈现及提交几何尺寸，CLI 控制不得隐式改变终端尺寸。
+多个 CLI RPC 短连接及必要的事件订阅不占据 GUI 的唯一活动控制席位。控制连接承载状态、管理、输入、授权和 Watch。独立 Surface/媒体连接在租约范围内取得投影视图和图像。Provider 对同一 Terminal 的输入及修改操作有序处理；自动化操作仍需明确目标和授权。只有活动控制视图可以提交几何尺寸。
 
 原生窗口复用 ELYTerminal 的三列布局，在中间呈现 Terminal 与分屏，左侧组织 Tab 与 Group，右侧提供 Files 和 Git。
 
 ## 9. IPC、Control CLI 与 Events
 
-控制通道复用同用户端点，Windows 使用 Named Pipe，Linux 和 macOS 使用 Unix Domain Socket。Daemon 与 Control CLI 共用 IPC 库。每个连接执行一个带请求 ID 的 JSON RPC 2.0 调用。四字节大端长度前缀限制消息为 64 KiB。响应包含请求 ID、Daemon 实例身份和结果或结构化错误。能力查询返回协议版本。
+控制通道复用同用户端点，Windows 使用 Named Pipe，Linux 和 macOS 使用 Unix Domain Socket。控制连接先核验协议版本、环境身份和 Provider 实例，再承载带请求 ID 的结构化请求与响应。现行线协议以 `loom-protocol`、`loom-platform` 和 Provider 调用链为准，不沿用旧 JSON-RPC 2.0 草案的消息格式描述。
 
-控制入口提供启动、状态、停止、Terminal 创建、列表、检查、关闭、输入、Resize、有界历史读取以及配置与 Palette 更新。Terminal ID 包含 Daemon 实例身份。创建请求显式包含目录，并可提供程序、参数、环境、尺寸、Runtime 配置和 Palette。Terminal 仍归 Daemon 持有。
+Control CLI 提供服务与环境状态、Terminal 创建、列表、检查、关闭、输入、等待、事件订阅和访问控制。请求由 Provider 的策略和当前实例校验。Terminal ID 绑定 Provider 实例；新建请求指定程序、参数和工作目录。CLI 与桌面使用同一布局与终端权威状态。
 
-事件使用有界全局日志及实例内单调游标，保留最近 256 条，以最多 8 条一页返回。有明确顺序的生命周期通知记录在该日志中。Metadata 和 Surface 事件指示读取最新状态。慢连接可在游标失效后重新读取列表和状态，并从新游标继续。事件长轮询最多占用八个连接中的两个。
+事件使用有界 Provider 日志和实例内单调游标。游标过期明确返回错误，由调用方重新获取授权快照后继续 Watch。Surface 和媒体页走独立连接，不依赖事件连接搬运像素。
 
 IPC 校验身份、帧长度和请求目标，限制队列、图像与历史读取大小。输入按 Terminal 排队，无法接收时返回错误。后台 PTY Drain 独立于渲染和 CLI 读取。
 
-`loomterm ctl` 访问当前用户的 Daemon，遵循 Settings 中的命令行控制开关。无 GUI 时，`loomterm-daemon` 的控制入口可创建工作 Terminal，随后打开 GUI 可发现相应对象。未来的交互式 Attach 和命令简化见 [TODO](todo.md)。
+`loomterm-cli.exe` 是无 GUI 控制入口，经同一环境的 Provider 管理工作。Windows 安装版将其放在 `bin/loomterm.exe`，可选 `bin/ltm.exe` 遵循清单选择。Service 存活且策略允许时 CLI 可创建和控制终端；新 GUI 可发现共享工作区。CLI 不是独立 Daemon 名称，也不携带 GPUI。
 
 本地 IPC 应限制到相应用户／产品实例，避免跨用户或跨产品误连接；校验请求、端点、权限及资源大小。Clipboard 保留上游授权语义，禁止通过后台运行绕过确认。不得无故更改用户 Shell、Agent、SSH 等工具的正常数据路径。
 
-Daemon 在 Term 锁内采集可见视口，释放锁后比较行并编码。Surface 支持完整分页快照和行差量，每页绑定实例、Terminal 和捕获修订号。Client 收齐并验证分页后更新绘制缓存。一个 GUI 租约独立跟踪可见集合与键盘焦点。像素分页、租约管理和有序输入独立于文字分页。
+Provider 为 TerminalView 产生可序列化投影和带版本的媒体资源。Client 校验实例、终端、订阅及修订后更新呈现缓存。GUI 租约、读视图、控制提交和像素分页有各自的身份及预算，UI RenderImage 与纹理由 Client 管理。
 
 Windows 在授予 GUI 租约时尝试从 Named Pipe 取得对端的进程句柄。新的附加请求可通过此句柄确认旧进程已退出并回收其租约。进程身份不可用时按租约期限回收。此检查不需要后台轮询。
 
 ## 10. 持久化与系统集成
 
+### 10.1 平台布局与更新边界
+
+Workspace 包含 15 个 Cargo 成员，实际归属见 §2.2。Windows 候选安装布局将 Desktop、Service、Handoff、Updater 与 ConPTY 三件套放在同一安装根，`bin/loomterm.exe` 是 CLI 入口，短名仅在安装清单选择时存在。打包脚本从同一 Release 构建产生 ZIP 和 NSIS 安装输入，并输出版本、文件清单与 SHA-256。未提供生产 Ed25519 密钥时，生成材料仅供开发候选使用。
+
+Windows Settings 可查询发布版本、显示平台 ZIP 的 SHA-256 并打开直接下载链接。用户自行下载、核对 ZIP 哈希并解压，再明确选择软件包目录执行 Apply。已安装 `loomterm-updater.exe` 在申请排水前验证签名清单、版本及文件库存；Apply 传入 `--drain`，只请求有序等待且不会强杀终端。安装目录外执行器负责整包备份、原子文件替换、健康检查与失败回滚。更新由用户主动启动，不静默下载或安装。事务标记存在期间，安装侧启动准入和 COM 激活均被拒绝。
+
+macOS 与 Linux 的 Settings 解析平台资产 URL 和 GitHub SHA-256，显示两者并打开直接下载链接。用户自行下载和核对文件，不提供应用替换流程。四平台 CI 构建不代表公证、正式密钥签名、真实安装注册及安装/升级/回滚/卸载链路已通过。发行环境验证见 [开发指南](develop.md)。
+
 Daemon 是共享 Workspace 的单一写入者。布局快照通过原子替换持久化，连接恢复沿用存活实例的 Terminal。重启后恢复布局、配置和启动信息，按用户操作启动对应 Pane。Client 独立管理界面设置。任务上下文、进程与历史恢复属于后续工作。
 
-Windows 用户可显式选择 Loomterm 为默认 Terminal。COM 激活入口可启动用户 Daemon，已运行的 Daemon 直接接收后续请求。Daemon 拥有接管的 ConPTY 与 Terminal Runtime，在 Workspace 中建立会话，再向调用方返回管道。活动 GUI 收到激活事件，没有 GUI 时 Daemon 启动配套 Client。系统默认项和跨进程激活在隔离 Windows 用户会话验收。
+Windows COM Handoff 在安装激活与带 `LOOMTERM_ROOT` 的隔离实例间使用不同 CLSID。已启动的用户级 Provider 接受 Handoff 并取得 Console 管道，DefaultTerminal 激活仍受 Windows 的用户选择和安装注册约束。NSIS 输入仅按精确路径注册 Loomterm 私有 COM Server，并由安装记录控制卸载时清理。`scripts/windows-user-path.ps1` 只管理安装用户的 PATH 项，避免覆盖其他条目。默认 Terminal 选择、生产系统 CLSID 路由和真实安装跨进程 Handoff 仍须在隔离 Windows 账户验收。
 
 Windows 是主要原生验收平台。Linux 和 macOS 各自使用平台 PTY、窗口及桌面服务。开发与验收入口见[开发指南](develop.md)。
 
@@ -238,6 +261,6 @@ Windows 是主要原生验收平台。Linux 和 macOS 各自使用平台 PTY、�
 
 ## 12. 源码入口
 
-- [默认入口](../../src/main.rs) · [原生 Workspace](../../src/remote_gui/workspace.rs) · [Settings](../../src/settings)
-- [Daemon](../../crates/daemon/src/lib.rs) · [Workspace 与持久化](../../crates/daemon/src/workspace.rs) · [协议](../../crates/daemon/src/protocol.rs) · [Surface](../../crates/daemon/src/surface)
-- [Runtime](../../crates/runtime/src/term/pty.rs) · [Client Renderer](../../src/term/frame.rs) · [Windows Handoff](../../crates/daemon/src/handoff.rs)
+- [产品库入口](../../src/lib.rs) · [Windows Desktop](../../apps/loomterm-desktop/src/main.rs) · [Desktop Worker](../../apps/loomterm-desktop/src/worker.rs) · [LoomUI Workspace](../../crates/loom-ui/src/workspace.rs)
+- [Provider 与 Service](../../crates/loom-provider/src/lib.rs) · [Runtime PTY](../../crates/runtime/src/term/pty.rs) · [Protocol](../../crates/loom-protocol/src/lib.rs) · [Surface Client](../../crates/loom-client/src/remote.rs)
+- [Windows COM Handoff](../../apps/loomterm-handoff/src/lib.rs) · [Updater 事务](../../crates/loom-updater/src/windows.rs) · [Updater 入口](../../apps/loomterm-updater/src/main.rs)

@@ -8,7 +8,7 @@ Loomterm is a high-performance, extensible, cross-platform native Terminal Works
 
 The project inherits ELYTerminal's emulator, GUI, and platform infrastructure. The former Loomterm remains available as a separate historical baseline. Reuse valuable tests, designs, and code where they fit this architecture. The core uses the ELY engine and renderer directly. Herdr Multiplexer, libghostty, and external WezTerm hosting belong to the former implementation.
 
-The product supports one active GUI Client, one main window with auxiliary windows, optional Tab Groups, general-purpose Panes, an independent Daemon, and Control CLI with JSON RPC and Events. CLI and Agent callers can create Terminals with the GUI closed. The product retains system default-terminal support, prioritizes Windows, and designs for all three platforms. The native GUI replaces the previous full TUI.
+The Cargo workspace has 15 members. The default desktop uses a separate GPUI Client and an on-demand per-user Service, while an in-process Local host remains available. One active GUI can manage its main and auxiliary windows. CLI, Agent, and multiple RPC calls are independent of the GUI. The shared workspace uses Tabs, optional Tab Groups, Split Layouts, and Panes. Windows source includes COM Handoff and install-directory update coordination. Installer integration, production key provisioning, and four-platform installation and upgrade acceptance remain release gates.
 
 ## 2. Technology and upstream boundaries
 
@@ -17,6 +17,12 @@ Use GPUI and GPUI Platform 0.3.0 with [ELY patches](upstream.md) pinned by the r
 Adopt the features and dependency pins from ELYTerminal 0.2.8. Use the pinned Alacritty Terminal 0.26.0 and VTE 0.15.0 forks, ELY's Unix PTY, Microsoft ConPTY 1.24.261001001, and existing shell integration. Adapt ELY's Frame, Paint, Glyph, fonts, and graphics renderer to the Client data source. Loomterm owns its process lifecycle, local IPC, and data contracts. [Pins, platform patches, and licensing](upstream.md)
 
 The product name and the per-platform config, data, and cache directories use `Loomterm`. The directories carry Loomterm's data format. Windows development uses Rust 1.100.1 `x86_64-pc-windows-msvc`, with GNU/MinGW retained as a fallback. [Build validation](develop.md#build-and-check)
+
+### 2.1 Workspace and headless dependency closure
+
+The 15 workspace members are grouped by runtime responsibility. `loomterm` is the product library and root package. `loomterm-desktop` and `loom-ui` provide the GPUI boundary. `loomterm-daemon`, `loomterm-runtime`, and `loom-provider` provide terminal execution, Local/Service providers, and lifecycle. `loom-core`, `loom-api`, `loom-protocol`, `loom-platform`, and `loom-client` provide domain types, capability contracts, IPC, platform identity, and the client. `loomterm-cli`, `loomterm-service`, and `loomterm-handoff` are executable entry points. `loom-updater` and `loomterm-updater` implement the independent signed update transaction and executable.
+
+CI checks the headless dependency closure from the resolved Cargo graph. The updater library and executable have no GPUI dependency. The root product, Desktop, and `loom-ui` belong to the GUI boundary. Cargo manifests and `scripts/ci_scope.py` define the authoritative membership and transitive dependency checks.
 
 ## 3. System structure
 
@@ -48,7 +54,11 @@ flowchart TB
   PTY <--> S[Shell / Agent CLI]
 ```
 
-Client and Daemon run in distinct OS processes. The Daemon uses the terminal engine through the independently compiled `loomterm-runtime`. The Client owns GPUI and GPU resources. The CLI can be called independently. Logical layers cover platform processes, engine, runtime and lifecycle, domain, protocol and transport, Client state, interaction, and presentation. Introduce crate boundaries where the dependencies or lifecycle warrant them.
+The default Windows Client can host LocalProvider in-process or connect to an on-demand ServiceProvider according to policy. `loomterm-daemon` contains the shared workspace provider and Service host. `loomterm-runtime` manages the terminal engine and PTYs. The Desktop uses native GPUI. Service and terminal runtime remain headless boundaries. CLI is an independent executable and can operate through Service without an open GUI.
+
+The control connection carries management, CLI operations, event Watch, and authorization. Surface and media connections fetch projections and image pages under a view lease. Every terminal still has one authoritative Runtime. Views retain independent reading anchors and only the valid control view can submit size changes. Provider serializes input and mutations. Slow media reads do not hold the PTY input path.
+
+The native workspace has three presentation surfaces. The left side organizes Tabs and Groups, the center contains Terminal Canvas, Panes, and splits, and the right side hosts Files/Git and read-only workspace panels. Surface data and runtime resources are separated across IPC. GPUI Entities, RenderImages, and GPU caches stay in the Client.
 
 ## 4. Domain model
 
@@ -69,7 +79,7 @@ The Daemon resolves TerminalId to the sole working Runtime, with its Term and PT
 
 The Daemon versions, validates, and atomically replaces the layout file. The Client owns its UI settings. The Daemon can import an existing `sessions.json` as inactive layout, preserving the program, arguments, and local working directory. It batches local working-directory updates reported by shells. After restart, explicit Open starts a new Terminal for the selected Pane. A damaged layout document remains intact and Workspace requests report the read error. Basic Terminal control remains available.
 
-The Daemon Workspace and upstream comparison entry share application and window initialization. The Client owns themes, windows, Settings, and sidebar rendering. The Daemon publishes layout and Terminal metadata independently, including the selected Pane's directory and aggregate status. Layout edits retain the existing Terminal.
+The desktop worker reads shared workspace state and creates or closes Panes, handles approvals, and updates policy through explicit capabilities. Both LocalBackend and RemoteBackend implement the terminal view and control surfaces. A UI terminal view borrows those capabilities and a view identity. The canvas receives projected frames and sends revision-bound input and resize messages.
 
 ## 5. Ownership
 
@@ -139,9 +149,9 @@ The Daemon is a per-user background process with its own start and stop lifecycl
 | Daemon or OS restarts | Restore layout, configuration, and launch data. |
 | Daemon crashes | Report failure. Identify any subsequent Daemon as a separate instance. Live process recovery is unguaranteed. |
 
-The lifecycle implementation runs in `loomterm-daemon`. On-demand startup verifies the instance through its live same-user endpoint. A new run generates a new instance ID. The Registry owns each Terminal Runtime and reclaims it on Worker completion. Explicit stop rejects new Terminals and waits for resource reclamation. If a request times out, the Daemon retains the Runtimes that are still shutting down.
+Current process entry points are `loomterm-service.exe`, `loomterm-desktop.exe`, and `loomterm-cli.exe`. Service Provider uses the shared `loomterm-daemon` and `loomterm-runtime` libraries. Desktop runs LocalProvider in-process. One provider instance owns an environment under its writer lock. An idle Service may exit according to policy. Closing the desktop detaches its GUI lease by default. StopWait blocks new work and waits for existing terminals and layout settlement. Failure reports surviving IDs, storage state, and explicit retry or force exits.
 
-Windows uses a local named pipe restricted to the current user SID. The first pipe instance provides exclusive binding. Startup prefers OS-permitted breakaway and falls back to ordinary background creation when needed. Job membership is a platform implementation detail. An external Job or host can terminate the Daemon and its work Terminals. The Client uses instance identity to detect that change. Unix uses a lock and domain socket in a private directory, checks the peer UID, and starts the background process in its own session.
+Windows IPC uses a local named pipe restricted to the current user SID. Linux and macOS use private Unix domain sockets and verify peer identity. Windows Service can survive as a background process after GUI exit. The operating system or an external Job can still terminate a provider and its work processes. Recovery uses instance identity to recognize a provider generation change and does not claim to restore ended OS processes.
 
 The remote GUI detaches on normal exit. Explicit Daemon stop reclaims work resources in order. Recovery has three layers.
 
@@ -153,31 +163,39 @@ The remote GUI detaches on normal exit. Explicit Daemon stop reclaims work resou
 
 The Commands palette and pinned buttons dispatch the focused Pane's keyboard actions. The Daemon's Runtime clears history, scrolls, and resets input modes. Shell integration resets input modes at command completion for supported interactive shells, including while the GUI is detached.
 
-Each Daemon accepts one active GUI lease. The Client owns the main window and auxiliary windows such as Settings. A duplicate launch can activate the existing window. CLI calls and event subscribers are independent of the GUI lease. The Daemon orders input and mutations per Terminal. The active GUI supplies dimensions.
+Each Provider accepts one active GUI lease. The Client owns one main window and auxiliary windows. A duplicate launch can activate the existing window. CLI calls and event subscribers are independent of the GUI lease. The Provider orders input and mutations per Terminal. Only the current controlling view supplies dimensions.
 
-The native window uses ELYTerminal's three-column layout for Tabs and Groups, Terminals and splits, and Files or Git.
+The native window presents three surfaces: Tabs and Groups on the left, Terminal Canvas and Pane splits in the center, and Files/Git and read-only workspace panels on the right.
 
 ## 9. IPC, Control CLI, and Events
 
-The control channel reuses the same-user endpoint. Windows uses named pipes, and Linux and macOS use Unix domain sockets. The Daemon and Control CLI share the IPC library. Each connection carries one JSON RPC 2.0 call with a request ID. A four-byte big-endian length caps messages at 64 KiB. Responses carry the request ID, Daemon instance identity, and either a result or a structured error. Capability discovery returns the protocol version.
+The control channel reuses the same-user endpoint. Windows uses named pipes, and Linux and macOS use Unix domain sockets. The control connection verifies protocol version, environment identity, and Provider instance before carrying structured requests and responses with request IDs. The current wire contract is defined by `loom-protocol`, `loom-platform`, and the Provider call path. The earlier JSON-RPC 2.0 draft is not the current wire-format description.
 
-Methods cover start, status, stop, Terminal creation, list, inspect, close, input, resize, bounded history reads, and Runtime configuration and palette updates. The Terminal ID includes the Daemon instance identity. Creation explicitly supplies a working directory and can carry a program, arguments, environment, geometry, Runtime configuration, and palette. The Daemon owns the Terminal.
+The Control CLI provides environment and service status, Terminal creation, list, inspect, close, input, wait, event subscription, and access control. The Provider checks requests against policy and its active identity. A Terminal ID is bound to the Provider instance. A new request supplies a program, arguments, and working directory. CLI and desktop share layout and terminal authority.
 
-Events use a bounded journal and an instance-scoped monotonic cursor. The journal retains 256 entries and serves at most eight per page. Lifecycle notices are ordered. Metadata and Surface events signal that clients can read current state. When a cursor expires, clients read the current list and state and resume from the new cursor. Long polls can occupy at most two of eight connection slots.
+Events use a bounded Provider journal and instance-scoped monotonic cursor. An expired cursor produces an explicit error. The caller obtains a fresh authorized snapshot before resuming Watch. Surface and media pages use independent connections instead of carrying pixels over the event connection.
 
 IPC validates identity, frame length, and request targets, and bounds queues, images, and history reads. The Daemon queues input per Terminal and returns an error when it cannot accept more. PTY drain runs independently of rendering and CLI reads.
 
-`loomterm ctl` accesses the same-user Daemon when command-line control is enabled in Settings. The `loomterm-daemon` control entry point can create work Terminals with the GUI closed. A later GUI connection discovers those Terminals. Future interactive Attach and abbreviated commands are tracked in [TODO](todo.md).
+`loomterm-cli.exe` is the headless control entry point and uses the provider for the same environment. Windows installation places it at `bin/loomterm.exe`. The optional `bin/ltm.exe` follows the package manifest. The CLI can create and control terminals while Service is live and policy permits. A new GUI sees the shared workspace. The CLI is not a separate Daemon executable and does not depend on GPUI.
 
-The Daemon captures the visible viewport under the Term lock and releases it before comparing rows and encoding. Surface supports full snapshots and row deltas. Each page identifies the Daemon instance, Terminal, and capture revision. The Client updates its render cache after validating all pages. A single GUI lease tracks the visible set and keyboard focus separately. Image pages, lease renewal, and ordered input run independently of text pages.
+The Provider projects serializable terminal views and versioned media resources. The Client checks instance, terminal, subscription, and revision before updating its presentation cache. GUI leases, read views, control commits, and pixel pages have separate identities and budgets. The Client owns UI RenderImages and textures.
 
 On Windows the Daemon tries to retain a handle to the Named Pipe peer when granting a GUI lease. A fresh attach can reclaim the lease once that handle confirms the old process exited. Lease expiry applies when process identity is unavailable. This check requires no background polling.
 
 ## 10. Persistence and system integration
 
+### 10.1 Platform layout and update boundary
+
+The workspace has 15 Cargo members, listed in §2.1. A Windows candidate layout places Desktop, Service, Handoff, Updater, and the ConPTY trio in one install root. `bin/loomterm.exe` is the CLI entry point. The short alias exists only when selected in the install manifest. Packaging scripts stage a ZIP and NSIS installer input from the same Release build and produce a versioned file inventory with SHA-256 hashes. Without a production Ed25519 key, those artifacts are development candidates.
+
+Windows Settings can check release metadata, show the platform ZIP's SHA-256, and open its direct download URL. The user downloads the ZIP, verifies its hash, extracts it, and explicitly selects the package directory for Apply. The installed `loomterm-updater.exe` validates the signed manifest, version, and file inventory before requesting a drain. Apply passes `--drain`, which requests orderly waiting and never force-kills terminals. An executor outside the installation handles full-package backup, atomic replacement, health checks, and rollback. Updates require an explicit user action and are not silently downloaded or installed. The installation admission gate and COM activation reject new work while a transaction marker exists.
+
+On macOS and Linux, Settings parses the platform asset URL and GitHub SHA-256, displays both, and opens the direct download. Users download and verify the file themselves. There is no application replacement flow. Four-platform CI builds do not establish notarization, production signing, machine registration, or a complete install/upgrade/rollback/uninstall result. See [Development](develop.md) for release validation.
+
 The Daemon is the sole writer of shared Workspace layout, using atomic snapshot replacement. A reconnect uses the Terminals in the live Daemon. Across restarts, restore layout, configuration, and launch data. Explicitly opening a Pane creates its new Terminal. The Client persists presentation settings independently. Task context, process, and history recovery remain future work.
 
-Windows users can explicitly select Loomterm as the default Terminal. The COM activation entry point can start the user Daemon, and a running Daemon receives subsequent requests directly. The Daemon owns the adopted ConPTY and Terminal Runtime, adds the session to the Workspace, and returns its pipes to the caller. The active GUI receives an activation event. When no GUI is running, the Daemon starts the paired Client. Verify the default selection and cross-process activation in an isolated Windows user session.
+Windows COM Handoff uses a distinct CLSID for installed activation and for an isolated `LOOMTERM_ROOT` instance. A running per-user Provider accepts Handoff and takes ownership of the Console pipes. Default-terminal activation remains subject to Windows user selection and installation registration. The NSIS input registers Loomterm's private COM server by exact path and uses install ownership data for conditional uninstall cleanup. `scripts/windows-user-path.ps1` manages the install user's PATH entry without replacing unrelated entries. Default-terminal selection, production system-CLSID routing, and cross-process Handoff from a real installation still require validation in an isolated Windows account.
 
 ## 11. Extensions and migration
 
@@ -185,6 +203,6 @@ Retain Files, Git, Diff, Settings, and shell integration. Extend Agent features 
 
 ## 12. Source entry points
 
-- [Default entry point](../../src/main.rs) · [Native Workspace](../../src/remote_gui/workspace.rs) · [Settings](../../src/settings)
-- [Daemon](../../crates/daemon/src/lib.rs) · [Workspace and persistence](../../crates/daemon/src/workspace.rs) · [Protocol](../../crates/daemon/src/protocol.rs) · [Surface](../../crates/daemon/src/surface)
-- [Runtime](../../crates/runtime/src/term/pty.rs) · [Client renderer](../../src/term/frame.rs) · [Windows Handoff](../../crates/daemon/src/handoff.rs)
+- [Product library](../../src/lib.rs) · [Windows Desktop](../../apps/loomterm-desktop/src/main.rs) · [Desktop worker](../../apps/loomterm-desktop/src/worker.rs) · [LoomUI workspace](../../crates/loom-ui/src/workspace.rs)
+- [Provider and Service](../../crates/loom-provider/src/lib.rs) · [Runtime PTY](../../crates/runtime/src/term/pty.rs) · [Protocol](../../crates/loom-protocol/src/lib.rs) · [Surface client](../../crates/loom-client/src/remote.rs)
+- [Windows COM Handoff](../../apps/loomterm-handoff/src/lib.rs) · [Updater transaction](../../crates/loom-updater/src/windows.rs) · [Updater entry point](../../apps/loomterm-updater/src/main.rs)

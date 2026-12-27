@@ -6,6 +6,8 @@
 
 Loomterm 产品版本由 Cargo Workspace 统一声明。Windows EXE 元数据和发行脚本使用同一版本。
 
+当前 Workspace 有 15 个成员。R6 未更改 Rust 工具链或固定的 ELY、GPUI、Alacritty 与 VTE 基线。新增无头 `loom-updater` 提供签名清单验证、固定文件库存、SHA-256 检查及 Windows 更新状态机；`loomterm-updater` 为独立替换程序。桌面可使用版本检查 API，但 updater 两个成员均不依赖 GPUI。成员与边界见[架构](architecture.md#22-workspace-与无头依赖闭包)。
+
 | 依赖 | 固定版本或来源 |
 | --- | --- |
 | Ely-GPUI-Components | 0.2.0，[0cc3a837e1759833d2e7f5a12fba0c20a087bfba](https://github.com/ELY-Open-Source/Ely-GPUI-Components/commit/0cc3a837e1759833d2e7f5a12fba0c20a087bfba) |
@@ -31,7 +33,9 @@ Alacritty 的本地源码沿用固定 ELY Fork。Loomterm 维护 Worker 退出�
 
 默认工具链由 [rust-toolchain.toml](../../rust-toolchain.toml) 固定为 Rust 1.100.1。根包要求 Rust 1.100，Runtime 和 Daemon 的最低版本声明仍为 1.98。Windows 首选 MSVC，GNU 与 MinGW 为后备。在 [开发指南](develop.md) 查看构建、打包及原生验证入口。
 
-默认 Terminal 由 Loomterm 自己的 COM 激活与 Daemon 接管实现。设置中的上游更新入口已移除，继承的后台更新实现由产品开关禁用。Loomterm 的正式发行从项目的 GitHub Releases 获取。
+默认 Terminal 由 Loomterm 自己的 COM 激活与 Provider 接管实现。Desktop 设置解析平台发布资产 URL 和 GitHub SHA-256，显示哈希并打开直接下载链接。Windows 用户下载并核对 ZIP 后手动解压，再由明确的 Apply 操作选择软件包目录并启动整包 updater。安装侧固定 Ed25519 公钥，updater 在请求排水前验证新版 `loom-install.json` 原始 UTF-8 字节的签名、版本和文件库存。macOS/Linux 仅提供手动下载和 SHA-256 核对引导，不执行应用替换。
+
+Windows MSVC 打包脚本未配置生产密钥时会生成一次性 Ed25519 密钥，并将其公钥与对应签名写入包。此类 ZIP 和 NSIS 输入仅用于开发候选，不能作为受信的正式自动更新包。macOS/Linux 更新入口不执行应用替换，下载文件和 SHA-256 必须来自已核实的发行元数据。
 
 ## 许可
 
