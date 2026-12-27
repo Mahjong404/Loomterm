@@ -16,8 +16,9 @@ ln -s "$id.svg" "$appdir/.DirIcon"
 mkdir -p "$appdir/usr/lib" "$appdir/usr/share/doc/loomterm/bundled-libraries"
 
 for executable in "$desktop" "$service" "$binary" "$updater"; do
-    if ! ldd "$executable" > "$work/ldd" 2>&1 || grep -q 'not found' "$work/ldd"; then
-        cat "$work/ldd" >&2
+    resolved="$work/ldd-$(basename "$executable")"
+    if ! ldd "$executable" > "$resolved" 2>&1 || grep -q 'not found' "$resolved"; then
+        cat "$resolved" >&2
         echo "linux-appimage: resolve the libraries for $executable before packaging" >&2
         exit 1
     fi
@@ -31,7 +32,7 @@ for entry in \
 do
     soname=${entry%%:*}
     package=${entry#*:}
-    library=$(awk -v name="$soname" '$1 == name && $2 == "=>" {print $3}' "$work/ldd")
+    library=$(awk -v name="$soname" '$1 == name && $2 == "=>" {print $3; exit}' "$work"/ldd-*)
     if [ -z "$library" ]; then
         echo "linux-appimage: the release binary does not resolve $soname" >&2
         exit 1
