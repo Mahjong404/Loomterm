@@ -54,7 +54,7 @@ impl State {
             return Ok(
                 json!({"terminal_id":id,"instance_id":self.hello.instance_id,
                 "provider_mode":self.mode,"desktop_pid":self.views.desktop_pid(),
-                "storage_err":storage_err}),
+                "layout_saved":storage_err.is_none(),"storage_err":storage_err}),
             );
         }
         if !lease.live() {

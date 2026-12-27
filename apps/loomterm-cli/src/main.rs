@@ -112,6 +112,14 @@ fn request(root: &Path, action: Action, id: Option<&str>) -> Response {
 
 fn run(args: Result<Vec<String>>) -> Result<Option<Value>> {
     let mut args = args?;
+    #[cfg(windows)]
+    if args == ["--loom-health"] {
+        discovery::schema()?;
+        return Ok(None);
+    }
+    #[cfg(windows)]
+    loom_platform::install::admit()
+        .map_err(|_| LoomError::new(ErrorCode::Busy, "installation_unavailable"))?;
     let argv = args
         .iter()
         .position(|s| s == "--")

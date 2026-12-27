@@ -14,7 +14,8 @@ PACKAGING = ("packaging/", "assets/icons/", "scripts/windows-zip.ps1", "scripts/
              "scripts/release-licenses.py", ".github/workflows/ci.yml")
 DOC = re.compile(r"AGENTS\.md|README(?:\.[^/]+)?\.md|docs/.+\.md", re.DOTALL)
 GUI = re.compile(r"^(ely-gpui|gpui|ash |d3d12 |metal |wgpu|windows[-_]capture)", re.MULTILINE)
-NO_RUNTIME = {"loom-core", "loom-api", "loom-platform", "loom-protocol", "loomterm-cli", "loom-client", "loomterm-handoff"}
+NO_RUNTIME = {"loom-core", "loom-api", "loom-platform", "loom-protocol", "loomterm-cli",
+              "loom-client", "loomterm-handoff", "loom-updater", "loomterm-updater"}
 
 
 def classify(event, branch, files=(), ready=True, scope="auto", package=False):

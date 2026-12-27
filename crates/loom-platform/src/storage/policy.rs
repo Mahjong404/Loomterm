@@ -101,6 +101,7 @@ impl SafeStore {
         }
         let text = toml::to_string(policy).map_err(|_| invalid())?;
         let result = atomic::replace(&self.writer, POLICY, text.as_bytes(), false, |_| {
+            self.check_environment()?;
             let (_, hash) = read(&self.writer.root)?;
             if self.snapshot.rev != expected_rev || self.snapshot.hash != Some(hash) {
                 return Err(LoomError::new(ErrorCode::Conflict, "policy_changed"));

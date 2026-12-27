@@ -19,6 +19,26 @@ fn conflict() -> LoomError {
 }
 
 impl State {
+    #[cfg(windows)]
+    pub(crate) fn coordinate_install(&mut self, request: loom_platform::install::UpdateRequest) {
+        if !request.authorized(self.live.values().map(|t| &t.origin)) {
+            return;
+        }
+        // Only an explicit request may enter Wait. Leave ongoing drains and
+        // failed storage untouched. The updater has no termination authority.
+        let status = if request.drain() && matches!(self.phase, Phase::Ready | Phase::IfIdle(_)) {
+            self.stop(&Action::StopWait)
+                .unwrap_or_else(|_| self.status())
+        } else {
+            self.status()
+        };
+        request.finish(json!({
+            "env_id":status["env_id"], "active":status["active"],
+            "state":status["state"], "drain":status["drain"],
+            "desktop_pid":status["desktop_pid"], "storage_fault":status["storage_fault"]
+        }));
+    }
+
     fn transition(&mut self, next: Phase) {
         self.phase = next;
         self.journal.publish("drain", "", None);
@@ -70,10 +90,9 @@ impl State {
                 self.transition(Phase::Ready);
                 self.idle = Instant::now();
             }
-            Phase::Wait(_) if create || matches!(action, Action::Run { .. }) => {
+            Phase::Wait(_) | Phase::Failed if create || matches!(action, Action::Run { .. }) => {
                 return Err(stopping());
             }
-            Phase::Failed if create => return Err(stopping()),
             Phase::Terminate(_)
                 if create
                     || attach
@@ -98,6 +117,9 @@ impl State {
         {
             return Err(stopping());
         }
+        if create && self.store.is_faulted() {
+            return Err(LoomError::new(ErrorCode::StorageFault, "storage_read_only"));
+        }
         Ok(())
     }
 
@@ -114,6 +136,7 @@ impl State {
             {
                 self.transition(Phase::IfIdle(now));
             }
+            Phase::Wait(_) if self.store.is_faulted() => self.transition(Phase::Failed),
             Phase::Wait(deadline) | Phase::Terminate(deadline) if !empty && now >= deadline => {
                 self.transition(Phase::Failed)
             }
@@ -136,7 +159,7 @@ impl State {
         match self.store.mark_stopped() {
             Ok(()) => self.transition(Phase::Closed),
             Err(e) => {
-                self.storage_error = Some(e);
+                self.storage_error.get_or_insert(e);
                 self.transition(Phase::Failed);
             }
         }
@@ -168,11 +191,13 @@ impl State {
                 self.idle = Instant::now();
             }
             Action::StopTerminate => self.terminate(),
-            Action::StopRetry if self.store.is_faulted() => {
-                let w = self.workspace().clone();
-                self.store.retry_workspace(&w)?;
-                self.unsaved = None;
-                self.storage_error = None;
+            Action::StopRetry if self.store.is_faulted() || matches!(self.phase, Phase::Failed) => {
+                if self.store.is_faulted() {
+                    let w = self.workspace().clone();
+                    self.store.retry_workspace(&w)?;
+                    self.unsaved = None;
+                    self.storage_error = None;
+                }
                 if matches!(self.phase, Phase::Failed) {
                     self.transition(Phase::Wait(Instant::now() + Duration::from_secs(300)));
                 }

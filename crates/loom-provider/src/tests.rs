@@ -493,3 +493,4 @@ fn agent_focus_requires_live_bound_view_and_exact_publication() {
 
 mod desktop;
 mod r3;
+mod recovery;

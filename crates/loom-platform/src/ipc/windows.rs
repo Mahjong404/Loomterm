@@ -2,6 +2,8 @@
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
+use std::sync::Arc;
+use std::task::{Wake, Waker};
 use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{
@@ -21,7 +23,7 @@ use windows_sys::Win32::System::Pipes::{
     PIPE_UNLIMITED_INSTANCES, WaitNamedPipeW,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, INFINITE, ResetEvent, WaitForSingleObject,
+    CreateEventW, INFINITE, ResetEvent, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 
 use super::Peer;
@@ -53,6 +55,7 @@ impl Endpoint {
             result => result?,
         };
         Ok(Server {
+            wake: Arc::new(InboxEvent(create_event(false)?)),
             name: self.name.clone(),
             sid: self.sid.clone(),
             pipe,
@@ -112,12 +115,32 @@ impl Endpoint {
 }
 
 pub struct Server {
+    wake: Arc<InboxEvent>,
     name: Vec<u16>,
     sid: String,
     pipe: Connection,
 }
 
+struct InboxEvent(OwnedHandle);
+impl Wake for InboxEvent {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+    fn wake_by_ref(self: &Arc<Self>) {
+        // SAFETY: the Arc pins the event even after listener shutdown.
+        unsafe {
+            SetEvent(self.0.as_raw_handle());
+        }
+    }
+}
+
 impl Server {
+    /// Auto-reset edges coalesce. The host drains its queue before waiting,
+    /// so a notification between try_recv and accept remains observable.
+    pub fn inbox_waker(&self) -> Waker {
+        Waker::from(self.wake.clone())
+    }
+
     /// Wait for one connection up to the absolute deadline. A timeout
     /// cancels and joins the pending accept before another accept may start.
     pub fn accept(&mut self, deadline: Instant) -> io::Result<Option<Connection>> {
@@ -135,9 +158,12 @@ impl Server {
                 Some(ERROR_PIPE_CONNECTED) => return self.take_client(),
                 Some(ERROR_NO_DATA) => self.pipe.disconnect()?,
                 Some(ERROR_IO_PENDING) => {
-                    // SAFETY: self owns the private event through completion.
+                    let events = [self.pipe.event.as_raw_handle(), self.wake.0.as_raw_handle()];
+                    // SAFETY: both handles live through the wait. A queued
+                    // request takes the same cancellation path as a timeout,
+                    // including accepting a connection that wins the race.
                     let result = unsafe {
-                        WaitForSingleObject(self.pipe.event.as_raw_handle(), timeout_ms(deadline))
+                        WaitForMultipleObjects(2, events.as_ptr(), 0, timeout_ms(deadline))
                     };
                     if result == WAIT_OBJECT_0 {
                         match complete(pipe, &operation, false) {
@@ -192,6 +218,20 @@ pub struct Connection {
 }
 
 impl Connection {
+    pub(crate) fn is_install_target(&self, root: &std::path::Path, pid: u32) -> bool {
+        self.is_installed_host(root)
+            && self
+                .host
+                .as_ref()
+                .is_some_and(|p| p.identity().is_ok_and(|id| id.pid == pid))
+    }
+
+    pub(crate) fn take_updater(&mut self, root: &std::path::Path) -> Option<Peer> {
+        self.peer
+            .take()
+            .filter(|p| p.process.matches_image(root, &["loomterm-updater.exe"]))
+    }
+
     /// A relay may only offer handle numbers to a live host alongside itself.
     pub fn is_installed_host(&self, install: &std::path::Path) -> bool {
         self.host.as_ref().is_some_and(|host| {
@@ -206,7 +246,7 @@ impl Connection {
     fn new(handle: OwnedHandle, deadline: Instant) -> io::Result<Self> {
         Ok(Self {
             handle,
-            event: create_event()?,
+            event: create_event(true)?,
             host: None,
             deadline,
             disconnect_on_drop: false,
@@ -361,9 +401,9 @@ fn create_pipe(name: &[u16], security: &SecurityDescriptor, first: bool) -> io::
     )
 }
 
-fn create_event() -> io::Result<OwnedHandle> {
+fn create_event(manual_reset: bool) -> io::Result<OwnedHandle> {
     // SAFETY: null options create a non-inheritable unnamed event.
-    let handle = unsafe { CreateEventW(null(), 1, 0, null()) };
+    let handle = unsafe { CreateEventW(null(), i32::from(manual_reset), 0, null()) };
     if handle.is_null() {
         return Err(io::Error::last_os_error());
     }

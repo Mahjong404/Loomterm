@@ -29,8 +29,19 @@ fn expired() -> LoomError {
 }
 
 pub(crate) fn digest(request: &Request) -> Result<[u8; 32]> {
-    let bytes = serde_json::to_vec(&request.action)
-        .map_err(|_| LoomError::new(ErrorCode::Conflict, "invalid_payload"))?;
+    // A foreground CLI launch reads a fresh layout revision on each connection.
+    // The first submission checks it before launch. On replay only the launch
+    // arguments identify the work, since the launch itself advanced the revision.
+    let bytes = match &request.action {
+        Action::New {
+            argv,
+            cwd,
+            background,
+            ..
+        } => serde_json::to_vec(&("new", argv, cwd, background)),
+        other => serde_json::to_vec(other),
+    }
+    .map_err(|_| LoomError::new(ErrorCode::Conflict, "invalid_payload"))?;
     Ok(Sha256::digest(bytes).into())
 }
 

@@ -49,6 +49,7 @@ static ACTIVATED: AtomicBool = AtomicBool::new(false);
 static OFFER: OnceLock<[OwnedHandle; 6]> = OnceLock::new();
 
 pub fn run() -> anyhow::Result<()> {
+    loom_platform::install::admit()?;
     let class = activation_class()?;
     registered(&class, || {
         let start = Instant::now();
@@ -258,6 +259,14 @@ unsafe extern "system" fn create(
         }
         return CLASS_E_NOAGGREGATION;
     }
+    // A registered single-use factory may outlive initial launch admission.
+    if loom_platform::install::admit().is_err() {
+        if !out.is_null() {
+            // SAFETY: COM supplies a writable output slot.
+            unsafe { *out = ptr::null_mut() };
+        }
+        return E_FAIL;
+    }
     // SAFETY: COM supplies the pointers for CreateInstance.
     unsafe { handoff_query(ptr::null_mut(), iid, out) }
 }
@@ -356,6 +365,7 @@ unsafe fn relay(
 
 fn route(root: &std::path::Path, action: Action) -> anyhow::Result<()> {
     use loom_platform::handoff::{HandoffTarget, open_desktop, route_handoff};
+    loom_platform::install::admit()?;
     let probe = loom_platform::probe(root)?;
     let active = probe.as_ref().is_some_and(|p| p.active);
     let mode = match probe {

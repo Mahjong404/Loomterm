@@ -26,7 +26,7 @@ fn fault(detail: &str) -> LoomError {
     LoomError::new(ErrorCode::StorageFault, detail)
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Environment {
     identity: EnvIdentity,
@@ -35,7 +35,7 @@ struct Environment {
     credential_refs: Vec<String>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Layout {
     workspace: Workspace,
@@ -255,6 +255,18 @@ impl SafeStore {
         self.observe(self.writer.check())
     }
 
+    // A replaced environment must not receive a layout or policy update from
+    // the previous writer, even if the workspace header is still unchanged.
+    fn check_environment(&self) -> Result<()> {
+        let disk = document::<Environment>(&self.writer.root, META)
+            .map_err(|_| fault("environment_read_failed"))?
+            .ok_or_else(|| fault("environment_missing"))?;
+        if disk.header != self.env.header || disk.value.identity.env_id != self.env.header.env_id {
+            return Err(fault("file_commit_conflict"));
+        }
+        Ok(())
+    }
+
     fn commit_layout(&mut self, value: Layout) -> Result<()> {
         self.writable()?;
         let next = self.observe(atomic::next(
@@ -262,11 +274,12 @@ impl SafeStore {
             &self.env.header.env_id,
             value,
         ))?;
-        self.observe(atomic::commit(
+        self.observe(atomic::commit_checked(
             &self.writer,
             WORKSPACE,
             Some(&self.layout.header),
             &next,
+            || self.check_environment(),
         ))?;
         self.layout = next;
         Ok(())

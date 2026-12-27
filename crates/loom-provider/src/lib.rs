@@ -33,6 +33,8 @@ pub struct ServiceHost(Host);
 pub struct LocalBackend(Host);
 
 pub struct Host {
+    #[cfg(windows)]
+    updates: Option<loom_platform::install::UpdateListener>,
     signal: Option<loom_platform::shutdown::Shutdown>,
     state: State,
     local: Lease,
@@ -88,8 +90,38 @@ fn transport(_: std::io::Error) -> LoomError {
     LoomError::new(ErrorCode::ProviderUnavailable, "control_endpoint")
 }
 
+/// Verify the terminal parser in memory before any environment discovery.
+#[cfg(windows)]
+pub fn health_check() -> Result<()> {
+    use alacritty_terminal::{
+        Term,
+        event::VoidListener,
+        index::{Column, Line},
+        term::{Config, test::TermSize},
+        vte::ansi::Processor,
+    };
+    let mut term = Term::new(Config::default(), &TermSize::new(12, 3), VoidListener);
+    let mut parser: Processor = Processor::new();
+    parser.advance(&mut term, b"\x1b[2;3HOK");
+    let row = &term.grid()[Line(1)];
+    if row[Column(2)].c != 'O' || row[Column(3)].c != 'K' {
+        return Err(LoomError::new(
+            ErrorCode::ProviderUnavailable,
+            "parser_self_test",
+        ));
+    }
+    Ok(())
+}
+
 fn run(mode: ProviderMode) -> Result<()> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    #[cfg(windows)]
+    if args.len() == 1 && args[0] == "--loom-health" {
+        return health_check();
+    }
+    #[cfg(windows)]
+    loom_platform::install::admit()
+        .map_err(|_| LoomError::new(ErrorCode::Busy, "installation_unavailable"))?;
     if args.len() == 1 && args[0] == "--launcher-identity" {
         // Print evidence for independent offline provisioning only. Never
         // write an enrollment from a CLI request or the online service.
@@ -133,12 +165,16 @@ impl Host {
         let server = Endpoint::new(&endpoint(store.identity()))
             .and_then(|e| e.bind())
             .map_err(transport)?;
+        #[cfg(windows)]
+        let updates = loom_platform::install::UpdateListener::start().map_err(transport)?;
         if !store.policy().recovery.restore_workspace_layout {
             store.save_workspace(&Default::default())?;
         }
         store.mark_running(&hello.instance_id)?;
         let (queue, inbox) = mpsc::sync_channel(MAX_CLIENTS);
         Ok(Self {
+            #[cfg(windows)]
+            updates,
             signal: None,
             server: Some(server),
             local: Lease::new(),
@@ -175,6 +211,10 @@ impl Host {
         self.clients.retain(|h| !h.is_finished());
         self.state.connections = self.clients.len();
         self.state.tick();
+        #[cfg(windows)]
+        if let Some(req) = self.updates.as_ref().and_then(|listener| listener.poll()) {
+            self.state.coordinate_install(req);
+        }
         if let Some(signal) = &self.signal {
             self.state.sync_tray(signal);
         }
@@ -199,7 +239,11 @@ impl Host {
             .map_err(transport)?
         {
             let hello = self.hello.clone();
-            let queue = self.queue.clone();
+            let queue = transport::Inbox {
+                tx: self.queue.clone(),
+                #[cfg(windows)]
+                wake: server.inbox_waker(),
+            };
             self.clients.push(thread::spawn(move || {
                 let _ = exchange(conn, &hello, &queue);
             }));

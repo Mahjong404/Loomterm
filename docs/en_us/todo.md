@@ -32,6 +32,7 @@
 
 ## GUI
 
+- Refine the visuals and interactions of the new native desktop interface to progressively match the target UI/UX guidelines and motion quality.
 - Offer a left sidebar layout combining Files and Git. Improve working directory tracking and manual navigation.
 - Improve native file management and Markdown and file previews, drawing on omni-previewer and Arke.
 - Extract LoomUI as a shared design system from Loomterm, Loomtable and related products. Maintain it independently when appropriate, with examples and a showcase site. Explore motion design including dot-matrix and linear Agent status animations and LUMEN physical damping.

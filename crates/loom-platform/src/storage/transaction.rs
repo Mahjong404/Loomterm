@@ -90,6 +90,8 @@ impl Transaction {
             || !self.env.value.credential_refs.is_empty()
             || self.layout.value.running_instance.is_some()
             || Uuid::parse_str(id).is_err()
+            || Uuid::parse_str(&self.env.value.host_id).is_err()
+            || self.layout.value.workspace.validate().is_err()
             || self
                 .before
                 .as_ref()
@@ -97,10 +99,20 @@ impl Transaction {
         {
             return Err(fault("journal_identity_mismatch"));
         }
-        let current = [
-            document::<Environment>(root, META)?.map(|d| d.header),
-            document::<Layout>(root, WORKSPACE)?.map(|d| d.header),
-        ];
+        let env = document::<Environment>(root, META)?;
+        let layout = document::<Layout>(root, WORKSPACE)?;
+        // A matching post-commit header is only a completed step if the
+        // payload also matches. In particular, never publish copied grants.
+        if env.as_ref().is_some_and(|d| {
+            d.value.identity.env_id != d.header.env_id
+                || (d.header == self.env.header && d.value != self.env.value)
+        }) || layout.as_ref().is_some_and(|d| {
+            d.value.workspace != self.layout.value.workspace
+                || (d.header == self.layout.header && d.value != self.layout.value)
+        }) {
+            return Err(fault("journal_payload_conflict"));
+        }
+        let current = [env.map(|d| d.header), layout.map(|d| d.header)];
         let next = [&self.env.header, &self.layout.header];
         let previous = |n: usize| self.before.as_ref().map(|p| &p[n]);
         // Verify *both* expected states before mutating either. A third

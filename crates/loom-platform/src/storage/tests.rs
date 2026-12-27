@@ -183,6 +183,72 @@ fn interrupted_transaction_requires_recovery_and_is_idempotent() {
 }
 
 #[test]
+fn recovery_preserves_new_enrollment_and_rejects_reintroduced_credentials() {
+    let tmp = tempdir().unwrap();
+    let a = tmp.path().join("original");
+    let b = tmp.path().join("copy");
+    let source = SafeStore::open(&a).unwrap();
+    fs::write(a.join(".owner.json"), b"old").unwrap();
+    duplicate(&a, &b);
+    let writer = Writer::acquire(b.canonicalize().unwrap()).unwrap();
+    let tx = Transaction::begin(&writer, Some((&source.env, &source.layout))).unwrap();
+    tx.interrupt_after_metadata(&writer).unwrap();
+    drop(writer);
+    let after = fs::read(b.join(META)).unwrap();
+    fs::write(b.join(".owner.json"), b"unrelated").unwrap();
+    rejected(SafeStore::recover(&b), ErrorCode::StorageFault);
+    assert_eq!(fs::read(b.join(".owner.json")).unwrap(), b"unrelated");
+    fs::write(b.join(".owner.json"), b"old").unwrap();
+    let mut altered: serde_json::Value = serde_json::from_slice(&after).unwrap();
+    altered["value"]["credential_refs"] = serde_json::json!(["stale"]);
+    fs::write(b.join(META), altered.to_string()).unwrap();
+    rejected(SafeStore::open(&b), ErrorCode::StorageFault);
+    assert_eq!(fs::read(b.join(".owner.json")).unwrap(), b"old");
+    assert_eq!(
+        fs::read(b.join(WORKSPACE)).unwrap(),
+        fs::read(a.join(WORKSPACE)).unwrap()
+    );
+    rejected(probe(&b), ErrorCode::StartUnknown);
+    fs::write(b.join(META), after).unwrap();
+    SafeStore::recover(&b).unwrap();
+    let copy = SafeStore::open(&b).unwrap();
+    assert!(copy.env.value.credential_refs.is_empty());
+    assert!(!b.join(".owner.json").exists());
+    assert_eq!(fs::read(a.join(".owner.json")).unwrap(), b"old");
+}
+
+#[test]
+fn metadata_conflict_blocks_policy_and_layout_until_explicit_retry() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let mut store = SafeStore::open(root).unwrap();
+    let snapshot = |name| fs::read(root.join(name)).unwrap();
+    let policy = snapshot("policy.toml");
+    let layout = snapshot(WORKSPACE);
+    let env = snapshot(META);
+    let mut altered: serde_json::Value = serde_json::from_slice(&env).unwrap();
+    altered["header"]["write_nonce"] = Uuid::new_v4().to_string().into();
+    fs::write(root.join(META), altered.to_string()).unwrap();
+    rejected(store.mark_stopped(), ErrorCode::StorageFault);
+    assert!(store.is_faulted());
+    rejected(
+        store.retry_workspace(&Workspace::default()),
+        ErrorCode::StorageFault,
+    );
+    fs::write(root.join(META), &env).unwrap();
+    rejected(store.mark_stopped(), ErrorCode::StorageFault);
+    assert_eq!(snapshot(WORKSPACE), layout);
+    store.retry_workspace(&Workspace::default()).unwrap();
+    fs::write(root.join(META), altered.to_string()).unwrap();
+    rejected(
+        store.save_policy(1, &Policy::restricted()),
+        ErrorCode::StorageFault,
+    );
+    assert_eq!(snapshot("policy.toml"), policy);
+    assert!(store.is_faulted());
+}
+
+#[test]
 fn recovery_stops_on_a_third_commit_and_leaves_evidence_intact() {
     let tmp = tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
