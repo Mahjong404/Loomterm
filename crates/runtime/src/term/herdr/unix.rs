@@ -7,7 +7,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(not(target_os = "macos"))]
 use std::os::fd::OwnedFd;
 
 use anyhow::Context as _;
