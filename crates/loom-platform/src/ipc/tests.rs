@@ -15,6 +15,22 @@ fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(15)
 }
 
+#[cfg(windows)]
+#[test]
+fn queued_wake_interrupts_accept_without_losing_the_next_peer() {
+    let endpoint = Endpoint::new(&label()).unwrap();
+    let mut listener = endpoint.bind().unwrap();
+    let wake = listener.inbox_waker();
+    wake.wake_by_ref();
+    let start = Instant::now();
+    assert!(listener.accept(deadline()).unwrap().is_none());
+    assert!(start.elapsed() < Duration::from_secs(2));
+    let _client = endpoint.connect(deadline()).unwrap();
+    assert!(listener.accept(deadline()).unwrap().is_some());
+    drop(listener);
+    wake.wake();
+}
+
 #[test]
 fn names_are_v1_only_and_read_only_probes_do_not_create_endpoints() {
     for name in [

@@ -199,7 +199,11 @@ impl Host {
             .map_err(transport)?
         {
             let hello = self.hello.clone();
-            let queue = self.queue.clone();
+            let queue = transport::Inbox {
+                tx: self.queue.clone(),
+                #[cfg(windows)]
+                wake: server.inbox_waker(),
+            };
             self.clients.push(thread::spawn(move || {
                 let _ = exchange(conn, &hello, &queue);
             }));

@@ -86,15 +86,24 @@ fn complete(mut conn: Connection) {
     conn.set_deadline(Instant::now() + Duration::from_millis(500));
     let _ = conn.finish_response();
 }
-fn transfer(
-    conn: Connection,
-    request: MediaRequest,
-    queue: &mpsc::SyncSender<Pending>,
-) -> Result<()> {
+pub(super) struct Inbox {
+    pub tx: mpsc::SyncSender<Pending>,
+    #[cfg(windows)]
+    pub wake: std::task::Waker,
+}
+
+impl Inbox {
+    fn send(&self, request: Pending) -> Result<()> {
+        self.tx.send(request).map_err(|_| disconnected())?;
+        #[cfg(windows)]
+        self.wake.wake_by_ref();
+        Ok(())
+    }
+}
+
+fn transfer(conn: Connection, request: MediaRequest, queue: &Inbox) -> Result<()> {
     let (tx, rx) = mpsc::channel();
-    queue
-        .send(Pending::Media(conn, request, tx))
-        .map_err(|_| disconnected())?;
+    queue.send(Pending::Media(conn, request, tx))?;
     let (mut conn, result) = rx
         .recv_timeout(Duration::from_secs(5))
         .map_err(|_| disconnected())?;
@@ -141,11 +150,7 @@ fn next(conn: &mut Connection, lease: &Lease, timeout: u64) -> Result<Request> {
     }
     Err(disconnected())
 }
-pub(super) fn exchange(
-    mut conn: Connection,
-    hello: &Hello,
-    queue: &mpsc::SyncSender<Pending>,
-) -> Result<()> {
+pub(super) fn exchange(mut conn: Connection, hello: &Hello, queue: &Inbox) -> Result<()> {
     conn.set_deadline(Instant::now() + Duration::from_secs(3));
     let verified = match receive_open(&mut conn)? {
         Open::Control(h) => h.verify(hello).map(|_| hello),
@@ -172,9 +177,7 @@ pub(super) fn exchange(
                     | Action::AttachView { .. }
             );
             let (tx, rx) = mpsc::channel();
-            queue
-                .send(Pending::Control(conn, control.0.clone(), request, tx))
-                .map_err(|_| disconnected())?;
+            queue.send(Pending::Control(conn, control.0.clone(), request, tx))?;
             let (connection, reply) = rx
                 .recv_timeout(Duration::from_secs(10))
                 .map_err(|_| disconnected())?;

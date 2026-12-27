@@ -1,5 +1,4 @@
-//! Exercise the complete ServiceHost -> RemoteBackend transport. Inject Kitty
-//! bytes into the PTY parser because a console host can strip application APCs.
+//! Test ServiceHost → RemoteBackend with Kitty bytes injected before console APC filtering.
 use crate::{Host, ServiceHost};
 use alacritty_terminal::vte::ansi::Processor;
 use loom_client::RemoteBackend;
@@ -20,6 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
+
+#[cfg(windows)]
+mod r5;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 const BYTES: usize = 768 * 768 * 4;
