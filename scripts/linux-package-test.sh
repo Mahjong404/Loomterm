@@ -8,6 +8,14 @@ case $package in /*) ;; *) fail "package path must be absolute" ;; esac
 [ -f "$package" ] || fail "no package $package"
 [ -e /.dockerenv ] || [ -e /run/.containerenv ] || fail "use a disposable container"
 [ "$(id -u)" -eq 0 ] || fail "container package tests need root"
+case $package in
+    *.AppImage)
+        version=${package##*/}
+        version=${version#Loomterm-}
+        version=${version%-linux-*.AppImage}
+        case $version in ''|*[!0-9.]*) fail "unsupported AppImage fixture version $version" ;; esac
+        ;;
+esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 app_id=io.loomterm.Loomterm
@@ -38,33 +46,49 @@ service_test() (
     root=$(runuser -u ci -- mktemp -d)
     cli=$1
     updater=$2
-    run_cli() {
-        runuser -u ci -- timeout 25s "$cli" --json --data-root "$root" "$@"
-    }
-    trap 'run_cli service stop --terminate >/dev/null 2>&1 || :; rm -rf "$root"' EXIT
-    if ! run_cli new --wait --timeout 20s -- /bin/sh -c 'printf SERVICE_TEST_OK' > "$work/cli-new.json" 2>&1; then
-        cat "$work/cli-new.json" >&2
-        fail "packaged CLI failed to start the Service at $cli"
+    service=$3
+    package_version=$4
+    trap 'rm -rf "$root"' EXIT
+    # Keep one enrolled shell as the direct parent of the packaged CLI. A
+    # timeout wrapper around each CLI would correctly fail parent validation.
+    if ! runuser -u ci -- timeout 90s /bin/sh -s -- "$root" "$cli" "$updater" "$service" "$package_version" <<'SERVICE_TEST'
+set -eu
+root=$1
+cli=$2
+updater=$3
+service=$4
+package_version=$5
+"$service" --launcher-identity > "$root/.owner.json"
+run_cli() { "$cli" --json --data-root "$root" "$@"; }
+trap 'run_cli service stop --terminate >/dev/null 2>&1 || :' EXIT
+if ! run_cli new --wait --timeout 20s -- /bin/sh -c 'printf SERVICE_TEST_OK' > "$root/cli-new.json" 2>&1; then
+    cat "$root/cli-new.json" >&2
+    echo "linux-package-test: packaged CLI failed to start the Service at $cli" >&2
+    exit 1
+fi
+if ! run_cli service status > "$root/service-status.json" 2>&1; then
+    cat "$root/service-status.json" >&2
+    echo "linux-package-test: packaged CLI could not query the Service at $cli" >&2
+    exit 1
+fi
+attempt=0
+while ! run_cli service stop --if-idle > "$root/service-stop.json" 2>&1; do
+    if ! grep -q '"code":"Busy"' "$root/service-stop.json" || [ "$attempt" -ge 50 ]; then
+        cat "$root/service-stop.json" >&2
+        echo 'linux-package-test: packaged Service did not become idle' >&2
+        exit 1
     fi
-    if ! run_cli service status > "$work/service-status.json" 2>&1; then
-        cat "$work/service-status.json" >&2
-        fail "packaged CLI could not query the Service at $cli"
+    attempt=$((attempt + 1))
+    sleep 0.1
+done
+grep -q 'SERVICE_TEST_OK' "$root/cli-new.json" || { echo 'linux-package-test: packaged CLI did not receive shell output' >&2; exit 1; }
+update=$("$updater" check "$package_version" "https://example.invalid/Loomterm-$package_version.tar.gz" 0000000000000000000000000000000000000000000000000000000000000000)
+printf '%s\n' "$update" | grep -q '"status":"checked"' || { echo 'linux-package-test: packaged updater rejected the release guide' >&2; exit 1; }
+echo 'PASSED: packaged Service started by enrolled CLI, answered status and stopped'
+SERVICE_TEST
+    then
+        fail "packaged Service smoke test failed at $cli"
     fi
-    attempt=0
-    while ! run_cli service stop --if-idle > "$work/service-stop.json" 2>&1; do
-        if ! grep -q '"code":"Busy"' "$work/service-stop.json" || [ "$attempt" -ge 50 ]; then
-            cat "$work/service-stop.json" >&2
-            fail 'packaged Service did not become idle'
-        fi
-        attempt=$((attempt + 1))
-        sleep 0.1
-    done
-    grep -q 'SERVICE_TEST_OK' "$work/cli-new.json" || fail 'packaged CLI did not receive shell output'
-    update=$(runuser -u ci -- timeout 10s "$updater" check "$version" \
-        "https://example.invalid/Loomterm-$version.tar.gz" \
-        0000000000000000000000000000000000000000000000000000000000000000)
-    printf '%s\n' "$update" | grep -q '"status":"checked"' || fail 'packaged updater rejected the release guide'
-    echo "PASSED: packaged Service started by CLI, owned a shell, answered status and stopped"
 )
 
 payload() {
@@ -106,7 +130,7 @@ case $package in
         payload "$work/squashfs-root"
         chmod 755 "$work"
         test_user
-        service_test "$work/squashfs-root/usr/bin/loomterm" "$work/squashfs-root/usr/bin/loomterm-updater"
+        service_test "$work/squashfs-root/usr/bin/loomterm" "$work/squashfs-root/usr/bin/loomterm-updater" "$work/squashfs-root/usr/bin/loomterm-service" "$version"
         seed_config
         install -m755 "$package" "$work/portable.AppImage"
         LINUX_TEST_CLI="$work/squashfs-root/usr/bin/loomterm" gui_test "$work/portable.AppImage" --appimage-extract-and-run
@@ -171,7 +195,7 @@ case $package in
     *.rpm) dnf install -y --setopt=install_weak_deps=False --setopt=tsflags='' "$package" ;;
 esac
 payload ""
-service_test /usr/bin/loomterm /usr/bin/loomterm-updater
+service_test /usr/bin/loomterm /usr/bin/loomterm-updater /usr/bin/loomterm-service "$version"
 gui_test /usr/bin/loomterm-desktop
 case $package in
     *.deb)
