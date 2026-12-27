@@ -2,7 +2,7 @@
 Type=Application
 Name=Loomterm
 Comment=A terminal on GPUI and Ely
-Exec=loomterm
+Exec=loomterm-desktop
 X-TerminalArgDir=--working-directory
 X-TerminalArgExec=-e
 Icon=io.loomterm.Loomterm

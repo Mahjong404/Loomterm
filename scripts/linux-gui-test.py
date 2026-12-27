@@ -95,8 +95,8 @@ def main():
         XDG_CACHE_HOME=str(base / "cache"), XDG_RUNTIME_DIR=str(runtime),
         RUST_LOG=env.get("RUST_LOG", "loomterm=debug,gpui_wgpu=info"),
     )
-    daemon = [env["LOOMTERM_TEST_DAEMON"], "--state-dir",
-              str(base / "data" / "Loomterm" / "daemon")]
+    data_root = str(base / "data" / "Loomterm-v1")
+    cli = env["LOOMTERM_TEST_CLI"]
     log_path = base / "app.log"
     with log_path.open("w") as log:
         process = subprocess.Popen(sys.argv[1:], env=env, stdout=log,
@@ -115,21 +115,18 @@ def main():
             if proof.read_text().strip() != env.get("LD_LIBRARY_PATH", "unset"):
                 raise RuntimeError("linux-gui-test: library path leaked into the shell")
             print(output(["xprop", "-id", window_id, "WM_CLASS", "_NET_WM_NAME"]).strip())
-            before = json.loads(output([*daemon, "list"]))
-            terminals = before["terminals"]
-            if len(terminals) != 1 or terminals[0]["pid"] <= 0:
-                raise RuntimeError("linux-gui-test: expected one daemon-owned PTY")
+            before = json.loads(output([cli, "--json", "--data-root", data_root, "list"]))
+            if len(before.get("terminals", [])) != 1:
+                raise RuntimeError("linux-gui-test: expected one service-owned PTY")
+            terminal_id = before["terminals"][0]
             subprocess.run(["xdotool", "windowfocus", window_id, "key", "ctrl+shift+q"],
                            check=True, timeout=5)
             result = process.wait(timeout=10)
             if result:
                 raise RuntimeError(f"linux-gui-test: application exited {result}")
-            after = json.loads(output([*daemon, "list"]))
-            identities = [(t["terminal"], t["pid"]) for t in after["terminals"]]
-            if (before["instance"] != after["instance"]
-                    or identities != [(terminals[0]["terminal"], terminals[0]["pid"])]
-                    or not Path("/proc", str(terminals[0]["pid"])).is_dir()):
-                raise RuntimeError("linux-gui-test: Terminal changed on GUI detach")
+            after = json.loads(output([cli, "--json", "--data-root", data_root, "list"]))
+            if len(after.get("terminals", [])) != 1 or after["terminals"][0] != terminal_id:
+                raise RuntimeError("linux-gui-test: terminal changed on GUI detach")
             print(f"PASSED: X11 window, painted frame, PTY, child environment and detach; {base}")
         except BaseException:
             print(log_path.read_text(), file=sys.stderr)
@@ -138,7 +135,8 @@ def main():
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
                 process.wait(timeout=10)
-            subprocess.run([*daemon, "stop"], capture_output=True, timeout=5, check=False)
+            subprocess.run([cli, "--json", "--data-root", data_root, "service", "stop", "--terminate"],
+                           capture_output=True, timeout=15, check=False)
 
 
 if __name__ == "__main__":

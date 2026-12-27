@@ -9,7 +9,7 @@ case $(uname -m) in
 esac
 scripts/linux-build.sh
 linux_run -i \
-    -e LINUX_BINARY=/src/target/release/loomterm loomterm-release sh -eu <<'EOF'
+    -e LINUX_BINARY_DIR=/src/target/release loomterm-release sh -eu <<'EOF'
 scripts/linux-tar.sh
 scripts/linux-deb.sh
 scripts/linux-appimage.sh

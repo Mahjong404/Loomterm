@@ -15,11 +15,13 @@ ln -s "usr/share/icons/hicolor/scalable/apps/$id.svg" "$appdir/$id.svg"
 ln -s "$id.svg" "$appdir/.DirIcon"
 mkdir -p "$appdir/usr/lib" "$appdir/usr/share/doc/loomterm/bundled-libraries"
 
-if ! ldd "$binary" > "$work/ldd" 2>&1 || grep -q 'not found' "$work/ldd"; then
-    cat "$work/ldd" >&2
-    echo 'linux-appimage: resolve the release binary libraries before packaging' >&2
-    exit 1
-fi
+for executable in "$desktop" "$service" "$binary" "$updater"; do
+    if ! ldd "$executable" > "$work/ldd" 2>&1 || grep -q 'not found' "$work/ldd"; then
+        cat "$work/ldd" >&2
+        echo "linux-appimage: resolve the libraries for $executable before packaging" >&2
+        exit 1
+    fi
+done
 
 # libxcb and its dependencies stay together on the host.
 for entry in \
@@ -73,7 +75,9 @@ for library in "$appdir"/usr/lib/*.so.*; do
         esac
     done < "$work/needed"
 done
-patchelf --set-rpath "\$ORIGIN/../lib" "$appdir/usr/bin/loomterm"
+for executable in loomterm-desktop loomterm-service loomterm loomterm-updater; do
+    patchelf --set-rpath "\$ORIGIN/../lib" "$appdir/usr/bin/$executable"
+done
 
 cache=$out/../linux-tools
 mkdir -p "$cache"

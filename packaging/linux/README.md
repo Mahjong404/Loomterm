@@ -1,7 +1,7 @@
 # Linux packages
 
-The Linux release builds the same x86_64 Client and Daemon executables for
-the tarball, DEB, AppImage and RPM.
+The Linux release builds the v0.1.0 Desktop, Service, CLI and updater executables
+for the tarball, DEB, AppImage and RPM. `loomterm` remains the console CLI name.
 The Docker builder uses Ubuntu 22.04 and Rust 1.100.1, the toolchain pinned by
 `rust-toolchain.toml`. The build baseline is glibc 2.35; a package does not make
 a newer binary compatible with an older glibc.
@@ -21,7 +21,7 @@ bridge network. Cargo downloads and compilation are cached under
 `target/linux-cargo` and `target/linux-build`. `CARGO_BUILD_JOBS` sets the job
 count, which defaults to two to limit memory use.
 
-This builds both release executables once and writes these files to `target/release`,
+This builds all four release executables once and writes these files to `target/release`,
 where `VERSION` is read from Cargo's package metadata:
 
 | Format | File |
@@ -42,24 +42,25 @@ their format through Docker. The tar script retains native ARM64 builds and
 their original host architecture suffix; these need validation on ARM hardware.
 The new formats and aggregate script require x86_64.
 
-To skip compilation, pass the Client path as `LINUX_BINARY` with the matching
-`loomterm-daemon` alongside it. Choose the output directory with `LINUX_OUT_DIR`.
+To skip compilation, place `loomterm-desktop`, `loomterm-service`, `loomterm-cli`
+and `loomterm-updater` together and set `LINUX_BINARY_DIR` to their directory.
+Choose the package output directory with `LINUX_OUT_DIR`.
 The AppImage bundler uses Ubuntu's native tools, library paths and license records:
 
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" \
   -v "$PWD:/src" -w /src \
-  -e LINUX_BINARY=/src/target/release/loomterm \
+  -e LINUX_BINARY_DIR=/src/target/release \
   -e LINUX_OUT_DIR=/src/target/release \
   loomterm-release scripts/linux-deb.sh
 ```
 
-Native packages install both executables in `/usr/bin`, the desktop entry in
+Native packages install the four executables in `/usr/bin`, the desktop entry in
 `/usr/share/applications`, and the existing SVG under the hicolor icon theme.
 ELF dependency scans supply native library requirements. Libraries loaded at
 runtime and external programs need explicit requirements as well: Git uses
 `git`, update checks use `curl`, and desktop links use `xdg-open`.
-Native packages strip both executables. The tarball keeps the original binaries.
+Native packages strip all four executables. The tarball keeps the original binaries.
 RPM builds use an isolated temporary database, so an unprivileged builder
 does not need a user or system RPM database.
 `man loomterm` describes startup and the settings location.

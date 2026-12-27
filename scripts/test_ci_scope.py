@@ -29,6 +29,18 @@ class ScopeTests(unittest.TestCase):
             result = classify("workflow_dispatch", "stage/r1", scope=scope)
             self.assertEqual(result, (True, "headless" if scope == "headless" else "full", False))
 
+    def test_platform_packaging_changes_request_full_package_ci(self):
+        for path in (
+            "scripts/linux-deb.sh",
+            "scripts/linux-package-test.sh",
+            "scripts/mac-app.sh",
+            "scripts/windows-installer.ps1",
+            "apps/loomterm-desktop/build.rs",
+            "crates/loom-updater/examples/seal-package.rs",
+            ".github/workflows/linux-packages.yml",
+        ):
+            self.assertEqual(classify("pull_request", "stage/r6", [path]), (True, "full", True))
+
 
 if __name__ == "__main__":
     unittest.main()

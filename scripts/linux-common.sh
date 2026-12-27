@@ -27,14 +27,14 @@ linux_version() {
 }
 
 linux_init() {
-    if [ -z "${LINUX_BINARY:-}" ]; then
+    if [ -z "${LINUX_BINARY_DIR:-}" ]; then
         if [ -n "${1:-}" ] && [ "$(uname -m)" != "$1" ]; then
             echo "linux-packaging: this format supports $1 only; use linux-tar.sh for ARM64" >&2
             exit 1
         fi
         scripts/linux-build.sh
         linux_run \
-            -e LINUX_BINARY=/src/target/release/loomterm \
+            -e LINUX_BINARY_DIR=/src/target/release \
             -e LINUX_HOST_ARCH="$(uname -m)" \
             loomterm-release "scripts/$(basename "$0")"
         exit
@@ -44,16 +44,21 @@ linux_init() {
     out=${LINUX_OUT_DIR:-"$PWD/target/release"}
     mkdir -p "$out"
     out=$(cd "$out" && pwd)
-    binary=${LINUX_BINARY:-"$PWD/target/release/loomterm"}
-    [ -x "$binary" ] || { echo "linux-packaging: no executable at $binary" >&2; exit 1; }
-    binary=$(cd "$(dirname "$binary")" && pwd)/$(basename "$binary")
-    daemon="$(dirname "$binary")/loomterm-daemon"
-    [ -x "$daemon" ] || { echo "linux-packaging: no executable at $daemon" >&2; exit 1; }
-    machine=$(linux_machine "$binary")
-    daemon_machine=$(linux_machine "$daemon")
-    [ "$machine" = "$daemon_machine" ] || {
-        echo "linux-packaging: $binary uses $machine while $daemon uses $daemon_machine" >&2; exit 1
-    }
+    release_dir=$(cd "${LINUX_BINARY_DIR:-$PWD/target/release}" && pwd)
+    desktop=$release_dir/loomterm-desktop
+    service=$release_dir/loomterm-service
+    binary=$release_dir/loomterm-cli
+    updater=$release_dir/loomterm-updater
+    for executable in "$desktop" "$service" "$binary" "$updater"; do
+        [ -x "$executable" ] || { echo "linux-packaging: no executable at $executable" >&2; exit 1; }
+    done
+    machine=$(linux_machine "$desktop")
+    for executable in "$service" "$binary" "$updater"; do
+        other=$(linux_machine "$executable")
+        [ "$machine" = "$other" ] || {
+            echo "linux-packaging: $executable uses $other while $desktop uses $machine" >&2; exit 1
+        }
+    done
     case $machine in
         *X86-64*) arch=x86_64 ;;
         AArch64) arch=aarch64 ;;
@@ -63,9 +68,7 @@ linux_init() {
         echo "linux-packaging: this format requires $1, found $arch" >&2
         exit 1
     fi
-    client_glibc=$(linux_glibc "$binary")
-    daemon_glibc=$(linux_glibc "$daemon")
-    glibc=$(printf '%s\n' "$client_glibc" "$daemon_glibc" | sort -V | tail -n 1)
+    glibc=$(for executable in "$desktop" "$service" "$binary" "$updater"; do linux_glibc "$executable"; done | sort -V | tail -n 1)
     newest=$(printf '%s\n' 2.35 "$glibc" | sort -V | tail -n 1)
     [ "$newest" = 2.35 ] || {
         echo "linux-packaging: binary requires glibc $glibc, above the 2.35 baseline" >&2; exit 1
@@ -89,8 +92,10 @@ linux_glibc() {
 
 linux_stage() {
     dest=$1
+    install -Dm755 "$desktop" "$dest/usr/bin/loomterm-desktop"
+    install -Dm755 "$service" "$dest/usr/bin/loomterm-service"
     install -Dm755 "$binary" "$dest/usr/bin/loomterm"
-    install -Dm755 "$daemon" "$dest/usr/bin/loomterm-daemon"
+    install -Dm755 "$updater" "$dest/usr/bin/loomterm-updater"
     install -Dm644 "packaging/linux/$id.desktop" "$dest/usr/share/applications/$id.desktop"
     install -Dm644 assets/icons/loomterm.svg "$dest/usr/share/icons/hicolor/scalable/apps/$id.svg"
     docs=$dest/usr/share/doc/loomterm

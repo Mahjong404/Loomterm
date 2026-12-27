@@ -10,8 +10,15 @@ HEADLESS = tuple(f"crates/{name}/" for name in (
     "daemon", "runtime", "loom-core", "loom-api", "loom-platform",
     "loom-protocol", "loom-provider", "loom-client", "loom-runtime", "loom-updater",
 )) + tuple(f"apps/loomterm-{name}/" for name in ("cli", "service", "handoff", "updater"))
-PACKAGING = ("packaging/", "assets/icons/", "scripts/windows-zip.ps1", "scripts/mac-app.sh",
-             "scripts/release-licenses.py", ".github/workflows/ci.yml")
+PACKAGING = ("packaging/", "assets/icons/", "scripts/windows-zip.ps1", "scripts/windows-installer.ps1",
+             "scripts/windows-install-check.ps1", "scripts/windows-user-path.ps1",
+             "scripts/test_windows_package.ps1", "scripts/mac-app.sh",
+             "scripts/linux-build.sh", "scripts/linux-common.sh", "scripts/linux-tar.sh",
+             "scripts/linux-deb.sh", "scripts/linux-rpm.sh", "scripts/linux-appimage.sh",
+             "scripts/linux-packages.sh", "scripts/linux-package-test.sh", "scripts/linux-gui-test.py",
+             "scripts/release-licenses.py", "apps/loomterm-desktop/build.rs",
+             "apps/loomterm-desktop/resources.rc", "crates/loom-updater/examples/seal-package.rs",
+             ".github/workflows/ci.yml", ".github/workflows/linux-packages.yml")
 DOC = re.compile(r"AGENTS\.md|README(?:\.[^/]+)?\.md|docs/.+\.md", re.DOTALL)
 GUI = re.compile(r"^(ely-gpui|gpui|ash |d3d12 |metal |wgpu|windows[-_]capture)", re.MULTILINE)
 NO_RUNTIME = {"loom-core", "loom-api", "loom-platform", "loom-protocol", "loomterm-cli",
@@ -29,9 +36,11 @@ def classify(event, branch, files=(), ready=True, scope="auto", package=False):
         return False, "headless", False
     if branch == "main":
         return True, "full", True
+    if any(path.startswith(PACKAGING) for path in code):
+        return True, "full", True
     if all(path.startswith(HEADLESS) for path in code):
         return True, "headless", False
-    return True, "full", any(path.startswith(PACKAGING) for path in code)
+    return True, "full", False
 
 
 def changes():
