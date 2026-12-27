@@ -362,7 +362,7 @@ fn route(root: &std::path::Path, action: Action) -> anyhow::Result<()> {
         Some(p) => p.policy.provider.mode,
         None => loom_platform::offline_policy(root)?.0.provider.mode,
     };
-    let local_launch = route_handoff(active, mode, false) == HandoffTarget::DesktopLocal;
+    let local_launch = route_handoff(active, mode) == HandoffTarget::DesktopLocal;
     if local_launch {
         open_desktop(root, None).context("launch Local Desktop")?;
         let deadline = Instant::now() + Duration::from_secs(10);

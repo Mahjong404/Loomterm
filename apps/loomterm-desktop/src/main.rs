@@ -121,7 +121,15 @@ fn main() {
                 let window = opening.await.expect("open Loomterm Desktop");
                 while let Ok(state) = updates.recv().await {
                     if window
-                        .update(cx, |view, _, cx| view.apply(state, cx))
+                        .update(cx, |view, window, cx| {
+                            if state.status["provider_mode"] == "local"
+                                && state.status["state"] == "stopped"
+                            {
+                                window.remove_window();
+                            } else {
+                                view.apply(state, cx);
+                            }
+                        })
                         .is_err()
                     {
                         break;

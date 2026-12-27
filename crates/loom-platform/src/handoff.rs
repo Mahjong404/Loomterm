@@ -10,7 +10,6 @@ pub enum HandoffTarget {
     ActiveInstance,
     Service,
     DesktopLocal,
-    RetainedInService,
 }
 
 /// The provider supplies the PID of its authenticated GUI lease. Restrict
@@ -57,19 +56,13 @@ pub fn open_desktop(root: &std::path::Path, pid: Option<u32>) -> std::io::Result
 
 /// Route a default-terminal activation while preserving the online instance
 /// as the sole authority. Local mode never starts Service as a side effect.
-pub fn route_handoff(
-    active_instance: bool,
-    mode: ProviderMode,
-    desktop_failed: bool,
-) -> HandoffTarget {
+pub fn route_handoff(active_instance: bool, mode: ProviderMode) -> HandoffTarget {
     if active_instance {
         return HandoffTarget::ActiveInstance;
     }
-    match (mode, desktop_failed) {
-        (ProviderMode::Local, false) => HandoffTarget::DesktopLocal,
-        (ProviderMode::Local, true) => HandoffTarget::DesktopLocal,
-        (ProviderMode::Service, false) => HandoffTarget::Service,
-        (ProviderMode::Service, true) => HandoffTarget::RetainedInService,
+    match mode {
+        ProviderMode::Local => HandoffTarget::DesktopLocal,
+        ProviderMode::Service => HandoffTarget::Service,
     }
 }
 
@@ -110,11 +103,11 @@ mod tests {
     #[test]
     fn active_instance_wins_every_mode() {
         assert_eq!(
-            route_handoff(true, ProviderMode::Local, false),
+            route_handoff(true, ProviderMode::Local),
             HandoffTarget::ActiveInstance
         );
         assert_eq!(
-            route_handoff(true, ProviderMode::Service, false),
+            route_handoff(true, ProviderMode::Service),
             HandoffTarget::ActiveInstance
         );
     }
@@ -122,20 +115,16 @@ mod tests {
     #[test]
     fn local_does_not_spawn_service() {
         assert_eq!(
-            route_handoff(false, ProviderMode::Local, false),
-            HandoffTarget::DesktopLocal
-        );
-        assert_eq!(
-            route_handoff(false, ProviderMode::Local, true),
+            route_handoff(false, ProviderMode::Local),
             HandoffTarget::DesktopLocal
         );
     }
 
     #[test]
-    fn failed_service_desktop_retains_work() {
+    fn offline_service_admits_before_desktop_activation() {
         assert_eq!(
-            route_handoff(false, ProviderMode::Service, true),
-            HandoffTarget::RetainedInService
+            route_handoff(false, ProviderMode::Service),
+            HandoffTarget::Service
         );
     }
 

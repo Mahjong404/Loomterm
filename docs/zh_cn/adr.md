@@ -131,16 +131,30 @@ Client 为仍可见的动画保留近期像素版本，最多额外缓存 64 帧
 - **命令与事件**。运行时同序解析 OSC 133、备用屏和 OSC 7502。只有确认空闲提示符、无草稿且持有控制权时才能提交 `run`。按命令编号等待，只保留有界的当前或最近命令文本，缺失时显式失败。事件长轮询保存有界游标和连接，断档时由调用方重新获取快照。CLI 观察视图使用服务端文本投影，重连只恢复观察或重新申请控制。
 - **Agent 与阅读**。L1 受业务 CLI 开关控制，终端内的 L2 独立解析。L1 绑定期间屏蔽低优先级来源，命令或终端退出时释放。按会话、任务和来源序号裁决迟到事件。新宿主的输入、自动回复和查询保留未读状态。只有显式标记或匹配当前桌面租约、可见 Pane 和发布代次的焦点回执可消费未读。
 
-### R4 Desktop 原生表面、能力切片与安全入口
+## R4 · 原生桌面与双宿主
 
-R4 采用 `loom-ui` 的 GPUI Canvas 作为 Desktop 终端表面。Canvas 只接收 `TerminalGrid` 快照和 `TerminalInput`，按实际字符格尺寸取整列行，并将滚动锚点与控制能力分开。`UiTerminalView<S, C>` 只保存 `TerminalViewSurface` 与 `TerminalControl` 两个能力切片，类型上不包含 PTY 所有权、终止或停止权限。窗口宿主拆分为入口和 Provider 后台模块，LocalBackend 与 RemoteBackend 共享同一快照和输入路径。
+### 实例、租约与能力边界
 
-侧栏、审批、只读 Files/Git、设置与托盘采用无副作用模型。Repository 分组使用全 Pane 探测结果和 TTL 缓存，Agent FocusReport 只在租约、焦点、非遮挡和 surface ready 同时成立时按单调 epoch 消费。审批请求必须匹配租约且未过期，人工接管必须显式交还。只读面板限制在根目录内，并拒绝过期异步结果。`policy.toml` 损坏时切换受限生效值并保留用户残稿，托盘默认关闭。顶部 40px 安全入口显示信任数量、待审批与 `Draining(Wait)`，不依赖可隐藏 Pane 标题。
+为了让关闭业务 CLI 后的桌面仍能管理工作，Desktop 在订阅首个终端前就取得独立 GUI 租约。在线实例保留路由权。没有在线实例时，Desktop 根据策略在进程内打开 Local，或按需启动 Service。IPC 在校验用户、进程身份和受管起源后，可凭同安装目录的 Desktop 映像认定外部 Owner。常规桌面启动无需预置 `.owner.json`。受管来源与证据冲突仍由三态起源规则裁决。
 
-影响是 Desktop 首次具备可独立编译、可测试的三表面骨架和安全边界。GPUI Canvas 当前绘制文本与光标，Kitty 纹理和物理窗口人工体验仍需 V5 复核。
+桌面后台线程通过 `WorkspaceRead` 和 `WorkspaceAdmin` 读取工作区、创建和关闭 Pane、审批及更新策略。布局写入携带 `expected_layout_rev`。LocalBackend 与 RemoteBackend 都实现 `TerminalViewSurface` 和 `TerminalControl`。`UiTerminalView` 仅借用这两项能力及视图标识。Canvas 接收投影帧，通过消息提交键盘、带修订号粘贴、滚动和控制视图的尺寸变化。终止工作由窗口管理命令处理。
 
-### R4 Windows Handoff 路由与隔离验证
+### 展示、焦点与审批
 
-默认终端激活先复用在线实例。无在线实例时，Service 模式进入 Service 路由，Desktop 启动失败时工作保留在 Service。Local 模式只进入 Desktop Local 路由，不暗启 Service。路由决策在 `loom-platform::route_handoff` 中保持纯函数，隔离验证使用基于 `LOOMTERM_ROOT` 的私有、确定性 CLSID 字符串模型，不写真实 `HKCU\Console\%%Startup`。Desktop 接收 `--handoff-launch` 时在 Local Provider 中显式创建新终端。
+Local 推进宿主事件循环，Service 连接另开 Watch 长轮询。后台合并脏视图，向 GPUI 的单槽通道发布最新状态，定期重读元数据。左右栏与 Pane 树分别适配窗口宽度。Canvas 按字体度量排格，使用列、行光标坐标，绘制 ANSI 样式、IME 预编辑和 Kitty 图像。纹理由桌面按图像版本缓存。
 
-这一决策保留既有 `loomterm-handoff.exe` 的 Service COM 接管与在线实例独占权，同时让 Local 入口具有可验证的启动路径。真实中文 IME、跨显示器 DPI、实体托盘图标和真实 COM 注册边界仍列入 V5 人工复核。
+侧栏按全 Tab 的 Pane 归组，并由领域层筛选 Agent 代表。桌面在下一帧复核窗口焦点、遮挡和视图绑定后发送正向焦点回执。Provider 校验租约、布局和焦点序号，按终端、会话和发布代次消费未读。焦点序号与发布代次独立。
+
+在线桌面可接收审批事件。一次性授权仅覆盖指定命令的冻结输出或单命令流。会话信任可单条或全部撤销，人工控制锁须显式交还。桌面失租时清除待审和未领取的请求。Local 有工作或活跃客户端时关窗需确认，确认后关闭宿主。Service 关窗分离，重新打开可查看等待停服状态并取消等待或强制结束。
+
+### 存储与只读面板
+
+策略更新由持有 `.lock` 的 Provider 比较策略修订号和文件摘要后原子替换。`auth_epoch` 只随授权字段变化。解析失败时，冷启动采用受限策略，在线保留上次有效快照，两者都阻断业务 CLI 并保留残稿。语言、减少动态效果和自动检查更新等显示偏好单独存入 `desktop.json`。更新检查查询 GitHub 最新发行信息。
+
+为避免目录遍历与 Git 命令占用输入路径，Provider 在独立工作线程中处理仓库探测和 Files/Git 请求，最多并发三项。仓库结果按目录短期缓存，面板按请求代次取消和淘汰旧结果。Files 校验导航根，Git 禁用可选锁，并在启动前检查目录与仓库配置。保守检查会使部分挂载点或使用外部配置的合法仓库显示不可用。
+
+### Windows 接管与托盘
+
+COM 中继先选择在线实例。离线 Local 通过 `--handoff-launch` 启动 Desktop，等待权威实例就绪后提交句柄。Service 接管后尝试激活或启动 Desktop，启动失败时工作仍保留。终端来自 Provider 对六个 ConPTY 句柄的接管。隔离实验按数据根派生私有 CLSID，使用跨进程 COM，不修改系统默认终端注册。
+
+Windows Service 在关机通知窗口线程上管理 Shell 托盘图标。`service_ui.show_tray_icon` 默认关闭，显隐独立于工作数量和桌面连接。菜单可打开桌面、显示活跃工作数和请求完全退出。关闭图标保留 Service，停服时移除图标。其他平台不提供这套 Win32 托盘与 COM 集成。

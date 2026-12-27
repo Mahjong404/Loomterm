@@ -150,10 +150,28 @@ impl TestHost {
 #[test]
 #[ignore = "interactive desktop, sibling Handoff + Desktop binaries and Explorer required"]
 fn private_cross_process_handoff() {
-    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
     };
+    struct DesktopWindow {
+        pid: u32,
+        visible: bool,
+    }
+    unsafe extern "system" fn find_window(hwnd: HWND, data: LPARAM) -> i32 {
+        let mut owner = 0;
+        // SAFETY: the synchronous enumerator borrows the caller's DesktopWindow.
+        unsafe {
+            let target = &mut *(data as *mut DesktopWindow);
+            GetWindowThreadProcessId(hwnd, &mut owner);
+            target.visible = owner == target.pid && IsWindowVisible(hwnd) != 0;
+            i32::from(!target.visible)
+        }
+    }
     unsafe extern "system" fn close_window(hwnd: HWND, pid: LPARAM) -> i32 {
         let mut owner = 0;
         // SAFETY: restrict close to the isolated provider's authenticated GUI.
@@ -209,6 +227,27 @@ fn private_cross_process_handoff() {
         assert_eq!(gui["active"], 1);
         assert_eq!(gui["tray_visible"], false);
         let pid = gui["desktop_pid"].as_u64().unwrap();
+        // SAFETY: pin the authenticated GUI process before asking it to exit.
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid as u32) };
+        assert!(!handle.is_null());
+        // SAFETY: OpenProcess transferred a unique handle.
+        let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+        let deadline = Instant::now() + Duration::from_secs(12);
+        // The lease can precede the first visible GPUI window.
+        let mut desktop = DesktopWindow {
+            pid: pid as u32,
+            visible: false,
+        };
+        loop {
+            // SAFETY: the callback never retains the stack pointer.
+            unsafe { EnumWindows(Some(find_window), (&raw mut desktop) as LPARAM) };
+            if desktop.visible {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{mode} desktop did not open");
+            thread::sleep(Duration::from_millis(50));
+        }
+        eprintln!("{mode} Desktop window visible, tray initially off");
         if mode == "service" {
             for flag in [true, false, true] {
                 fs::write(
@@ -232,6 +271,10 @@ fn private_cross_process_handoff() {
         // SAFETY: only the authenticated Desktop PID for this temporary root.
         unsafe { EnumWindows(Some(close_window), pid as LPARAM) };
         assert!(host.stop());
+        // SAFETY: the owned process handle remains live across the wait.
+        let wait = unsafe { WaitForSingleObject(process.as_raw_handle(), 12000) };
+        assert_eq!(wait, WAIT_OBJECT_0, "{mode} Desktop did not exit");
+        eprintln!("{mode} Desktop exited");
     }
 }
 
@@ -284,6 +327,12 @@ fn cold_then_online_handoff_keeps_one_instance_during_mode_change() {
     let mut host = TestHost::new();
     host.spawn("cold-marker");
     let instance = host.await_marker("cold-marker");
+    // This isolated installation deliberately has no Desktop. Failure to
+    // start the UI must leave the accepted terminal discoverable.
+    assert!(!host.install.path().join("loomterm-desktop.exe").exists());
+    let accepted = loom_client::call(&host.root, Action::Status).unwrap();
+    assert_eq!(accepted["active"], 1);
+    assert!(accepted["desktop_pid"].is_null());
     reject_non_relay(&host.root);
     let policy = host.root.join("policy.toml");
     let text = fs::read_to_string(&policy).unwrap();

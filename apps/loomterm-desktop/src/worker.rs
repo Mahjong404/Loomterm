@@ -31,10 +31,6 @@ struct Worker {
     changed: bool,
     last: Instant,
 }
-fn invalid() -> LoomError {
-    LoomError::new(ErrorCode::ProtocolMismatch, "invalid_desktop_state")
-}
-
 impl Worker {
     fn new(root: &Path) -> Result<Self> {
         let host = Backend::open(root)?;
@@ -78,8 +74,7 @@ impl Worker {
         s.metadata = metadata;
         s.access = access;
         s.workspace = workspace;
-        // An Owner may have transferred control over a separate CLI
-        // connection. Only freshly loaded metadata may downgrade a binding.
+        // Only fresh authority metadata can revoke a binding after CLI takeover.
         for (id, b) in &mut self.bindings {
             if b.control && s.metadata[id]["desktop_control"] != true {
                 b.control = false;
@@ -195,12 +190,11 @@ impl Worker {
             Command::Preferences(prefs) => {
                 let file = self.root.join("desktop.json");
                 let tmp = file.with_extension("json.tmp");
-                std::fs::write(
-                    &tmp,
-                    serde_json::to_vec_pretty(&prefs).map_err(|_| invalid())?,
-                )
-                .and_then(|()| std::fs::rename(tmp, file))
-                .map_err(|_| LoomError::new(ErrorCode::StorageFault, "desktop_preferences"))?;
+                serde_json::to_vec_pretty(&prefs)
+                    .map_err(std::io::Error::other)
+                    .and_then(|bytes| std::fs::write(&tmp, bytes))
+                    .and_then(|()| std::fs::rename(tmp, file))
+                    .map_err(|_| LoomError::new(ErrorCode::StorageFault, "desktop_preferences"))?;
             }
             Command::Action(query @ (Action::FilesList { .. } | Action::GitStatus { .. })) => {
                 self.panel(query)
@@ -235,8 +229,7 @@ impl Worker {
             }
             Command::Visible(ids) => {
                 self.visible = ids;
-                // Resolve ownership again before attaching a newly visible
-                // tab, including handbacks initiated by a different client.
+                // Reload any handback before attaching a newly visible tab.
                 self.refresh = true;
             }
             Command::Input(id, input) => {
@@ -459,6 +452,11 @@ impl Worker {
                 if remote {
                     pending = rx.recv_timeout(Duration::from_millis(750)).ok();
                 }
+            }
+            // An external stop may win the race with a Local close prompt.
+            if !remote && !out.is_closed() {
+                self.state.status = json!({"state":"stopped","provider_mode":"local"});
+                let _ = out.force_send(Arc::new(self.state.clone()));
             }
             Ok(())
         })();
