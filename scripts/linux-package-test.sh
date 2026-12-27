@@ -13,9 +13,11 @@ case $package in
         version=${package##*/}
         version=${version#Loomterm-}
         version=${version%-linux-*.AppImage}
-        case $version in ''|*[!0-9.]*) fail "unsupported AppImage fixture version $version" ;; esac
         ;;
+    *.deb) version=$(dpkg-deb -f "$package" Version) ;;
+    *.rpm) version=$(rpm -qp --qf '%{VERSION}' "$package") ;;
 esac
+case $version in ''|*[!0-9.]*) fail "unsupported package version $version" ;; esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 app_id=io.loomterm.Loomterm
