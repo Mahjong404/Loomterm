@@ -111,7 +111,14 @@ def main():
                         break
                 time.sleep(0.25)
             else:
-                raise RuntimeError("linux-gui-test: no painted window with a running PTY")
+                result = process.poll()
+                if result is None:
+                    raise RuntimeError(
+                        "linux-gui-test: application stayed alive without a painted window or shell proof"
+                    )
+                raise RuntimeError(
+                    f"linux-gui-test: application exited {result} before a painted window or shell proof"
+                )
             if proof.read_text().strip() != env.get("LD_LIBRARY_PATH", "unset"):
                 raise RuntimeError("linux-gui-test: library path leaked into the shell")
             print(output(["xprop", "-id", window_id, "WM_CLASS", "_NET_WM_NAME"]).strip())
