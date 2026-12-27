@@ -42,8 +42,14 @@ service_test() (
         runuser -u ci -- timeout 25s "$cli" --json --data-root "$root" "$@"
     }
     trap 'run_cli service stop --terminate >/dev/null 2>&1 || :; rm -rf "$root"' EXIT
-    run_cli new --wait --timeout 20s -- /bin/sh -c 'printf SERVICE_TEST_OK' > "$work/cli-new.json"
-    run_cli service status > "$work/service-status.json"
+    if ! run_cli new --wait --timeout 20s -- /bin/sh -c 'printf SERVICE_TEST_OK' > "$work/cli-new.json" 2>&1; then
+        cat "$work/cli-new.json" >&2
+        fail "packaged CLI failed to start the Service at $cli"
+    fi
+    if ! run_cli service status > "$work/service-status.json" 2>&1; then
+        cat "$work/service-status.json" >&2
+        fail "packaged CLI could not query the Service at $cli"
+    fi
     attempt=0
     while ! run_cli service stop --if-idle > "$work/service-stop.json" 2>&1; do
         if ! grep -q '"code":"Busy"' "$work/service-stop.json" || [ "$attempt" -ge 50 ]; then
@@ -72,7 +78,9 @@ payload() {
     done
     desktop="$root/usr/share/applications/$app_id.desktop"
     [ -f "$desktop" ] || fail "missing desktop entry"
-    desktop-file-validate "$desktop"
+    if ! desktop-file-validate "$desktop"; then
+        fail "invalid desktop entry: $desktop"
+    fi
     [ -s "$root/usr/share/icons/hicolor/scalable/apps/$app_id.svg" ] || fail "missing icon"
     [ -s "$root/usr/share/doc/loomterm/copyright" ] || fail "missing license"
     [ -s "$root/usr/share/doc/loomterm/THIRD-PARTY-LICENSES.txt" ] || fail "missing dependency license notices"
