@@ -17,8 +17,16 @@ import time
 from PIL import Image, ImageStat
 
 
-def output(args):
-    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=5)
+def output(args, *, env=None):
+    try:
+        return subprocess.check_output(
+            args, text=True, stderr=subprocess.DEVNULL, timeout=5, env=env
+        )
+    except subprocess.CalledProcessError as error:
+        detail = (error.output or "").strip()
+        raise RuntimeError(
+            f"linux-gui-test: command failed ({error.returncode}): {args}; {detail}"
+        ) from error
 
 
 def app_window(process_id):
@@ -141,7 +149,9 @@ def main():
             if proof.read_text().strip() != env.get("LD_LIBRARY_PATH", "unset"):
                 raise RuntimeError("linux-gui-test: library path leaked into the shell")
             print(output(["xprop", "-id", window_id, "WM_CLASS", "_NET_WM_NAME"]).strip())
-            before = json.loads(output([cli, "--json", "--data-root", data_root, "list"]))
+            before = json.loads(output(
+                [cli, "--json", "--data-root", data_root, "list"], env=env
+            ))
             if len(before.get("terminals", [])) != 1:
                 raise RuntimeError("linux-gui-test: expected one service-owned PTY")
             terminal_id = before["terminals"][0]
@@ -150,7 +160,9 @@ def main():
             result = process.wait(timeout=10)
             if result:
                 raise RuntimeError(f"linux-gui-test: application exited {result}")
-            after = json.loads(output([cli, "--json", "--data-root", data_root, "list"]))
+            after = json.loads(output(
+                [cli, "--json", "--data-root", data_root, "list"], env=env
+            ))
             if len(after.get("terminals", [])) != 1 or after["terminals"][0] != terminal_id:
                 raise RuntimeError("linux-gui-test: terminal changed on GUI detach")
             print(f"PASSED: X11 window, painted frame, PTY, child environment and detach; {base}")
@@ -162,7 +174,7 @@ def main():
                 os.killpg(process.pid, signal.SIGTERM)
                 process.wait(timeout=10)
             subprocess.run([cli, "--json", "--data-root", data_root, "service", "stop", "--terminate"],
-                           capture_output=True, timeout=15, check=False)
+                           capture_output=True, timeout=15, check=False, env=env)
 
 
 if __name__ == "__main__":
