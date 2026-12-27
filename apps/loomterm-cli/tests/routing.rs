@@ -80,6 +80,52 @@ fn set_local(root: &Path) {
     fs::write(root.join("policy.toml"), toml::to_string(&policy).unwrap()).unwrap();
 }
 
+#[cfg(windows)]
+#[test]
+fn sharing_violation_after_launch_keeps_one_discoverable_work_item() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = Running(Root::new());
+    start(&root);
+    let path = root.join("workspace.json");
+    // Keep both JSON documents readable for fresh CLI discovery but deny
+    // delete sharing through the entire atomic rename retry interval.
+    let held = fs::File::options()
+        .read(true)
+        .share_mode(1 | 2)
+        .open(&path)
+        .unwrap();
+    let before = fs::read(&path).unwrap();
+    let id = uuid::Uuid::now_v7().to_string();
+    let args = [
+        "new",
+        "--request-id",
+        &id,
+        "--",
+        "cmd.exe",
+        "/d",
+        "/q",
+        "/k",
+    ];
+    let receipt = ok(&root, &args);
+    drop(held);
+    assert_eq!(receipt["layout_saved"], false);
+    assert_eq!(receipt["storage_err"]["code"], "StorageFault");
+    let terminal = receipt["terminal_id"].as_str().unwrap();
+    assert_eq!(ok(&root, &["inspect", "--request-id", &id]), receipt);
+    assert_eq!(ok(&root, &args), receipt);
+    let status = ok(&root, STATUS);
+    assert_eq!(status["storage_fault"], true);
+    assert_eq!(status["surviving_ids"], serde_json::json!([terminal]));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let repaired = ok(&root, &["service", "stop", "--retry"]);
+    assert_eq!(repaired["layout_saved"], true);
+    assert_eq!(repaired["storage_fault"], false);
+    assert!(fs::read_to_string(path).unwrap().contains(terminal));
+    ok(&root, &["send", terminal, "exit", "--enter"]);
+    ok(&root, &["wait", terminal, "--timeout", "10s"]);
+    stop(&root);
+}
+
 #[test]
 fn local_policy_precedes_first_launch_and_the_live_host_owns_the_route() {
     let fresh = Running(Root::new());

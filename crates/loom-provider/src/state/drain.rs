@@ -70,10 +70,9 @@ impl State {
                 self.transition(Phase::Ready);
                 self.idle = Instant::now();
             }
-            Phase::Wait(_) if create || matches!(action, Action::Run { .. }) => {
+            Phase::Wait(_) | Phase::Failed if create || matches!(action, Action::Run { .. }) => {
                 return Err(stopping());
             }
-            Phase::Failed if create => return Err(stopping()),
             Phase::Terminate(_)
                 if create
                     || attach
@@ -98,6 +97,9 @@ impl State {
         {
             return Err(stopping());
         }
+        if create && self.store.is_faulted() {
+            return Err(LoomError::new(ErrorCode::StorageFault, "storage_read_only"));
+        }
         Ok(())
     }
 
@@ -114,6 +116,7 @@ impl State {
             {
                 self.transition(Phase::IfIdle(now));
             }
+            Phase::Wait(_) if self.store.is_faulted() => self.transition(Phase::Failed),
             Phase::Wait(deadline) | Phase::Terminate(deadline) if !empty && now >= deadline => {
                 self.transition(Phase::Failed)
             }
@@ -136,7 +139,7 @@ impl State {
         match self.store.mark_stopped() {
             Ok(()) => self.transition(Phase::Closed),
             Err(e) => {
-                self.storage_error = Some(e);
+                self.storage_error.get_or_insert(e);
                 self.transition(Phase::Failed);
             }
         }
@@ -168,11 +171,13 @@ impl State {
                 self.idle = Instant::now();
             }
             Action::StopTerminate => self.terminate(),
-            Action::StopRetry if self.store.is_faulted() => {
-                let w = self.workspace().clone();
-                self.store.retry_workspace(&w)?;
-                self.unsaved = None;
-                self.storage_error = None;
+            Action::StopRetry if self.store.is_faulted() || matches!(self.phase, Phase::Failed) => {
+                if self.store.is_faulted() {
+                    let w = self.workspace().clone();
+                    self.store.retry_workspace(&w)?;
+                    self.unsaved = None;
+                    self.storage_error = None;
+                }
                 if matches!(self.phase, Phase::Failed) {
                     self.transition(Phase::Wait(Instant::now() + Duration::from_secs(300)));
                 }

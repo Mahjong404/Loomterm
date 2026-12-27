@@ -103,6 +103,54 @@ fn replay_returns_one_receipt_and_does_not_launch_a_second_process() {
 }
 
 #[test]
+fn foreground_replay_after_a_lost_reply_uses_the_original_launch_arguments() {
+    let root = Root::new();
+    let id = Uuid::now_v7().to_string();
+    #[cfg(windows)]
+    let program = ["cmd.exe", "/d", "/c", "echo once >> foreground"];
+    #[cfg(unix)]
+    let program = ["/bin/sh", "-c", "echo once >> foreground"];
+    let launch = |argv: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_loomterm-cli"));
+        command
+            .current_dir(&*root)
+            .env("LOOMTERM_ROOT", root.as_os_str())
+            .args(["new", "--request-id", &id, "--"])
+            .args(argv);
+        command
+    };
+    // Discard the first CLI's output, then recover by ID. After the process
+    // exits both creating and pruning its Pane have advanced the layout.
+    assert!(
+        launch(&program)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let receipt = ok(&root, &["inspect", "--request-id", &id]);
+    let terminal = receipt["terminal_id"].as_str().unwrap();
+    ok(&root, &["wait", terminal, "--timeout", "10s"]);
+    let second = launch(&program).output().unwrap();
+    assert!(second.status.success(), "{second:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&second.stdout).unwrap(),
+        receipt
+    );
+    let conflict = launch(&["changed"]).output().unwrap();
+    assert!(!conflict.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&conflict.stdout).unwrap()["code"],
+        "Conflict"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("foreground")).unwrap().trim(),
+        "once"
+    );
+    stop(&root);
+}
+
+#[test]
 fn bounded_result_expires_before_idle_shutdown() {
     let root = Root::new();
     let first = start(&root);

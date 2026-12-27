@@ -84,6 +84,7 @@ pub(super) fn locate(root: &Path, create: bool) -> Result<Option<PathBuf>> {
     for marker in [
         "data/Loomterm",
         "config/Loomterm",
+        "cache/Loomterm",
         "daemon",
         "instance.lock",
         "control.sock",

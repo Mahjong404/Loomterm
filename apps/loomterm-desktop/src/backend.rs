@@ -13,13 +13,27 @@ use loom_provider::LocalBackend;
 use loom_ui::UiTerminalView;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
+
+#[cfg(test)]
+mod storage_tests;
+
 pub enum Backend {
     Local(Box<LocalBackend>),
     Remote(RemoteBackend),
 }
 impl Backend {
     pub fn open(root: &Path) -> Result<Self> {
-        let state = probe(root)?;
+        let state = match probe(root) {
+            // A confirmed copy may have already discarded launcher enrollment.
+            // Only launch, never a read-only probe, may replay the journal.
+            Err(e) if e.code == ErrorCode::StartUnknown && e.detail == "identity_pending" => {
+                let _guard =
+                    loom_platform::StartupGuard::acquire(root, std::time::Duration::from_secs(5))?;
+                loom_platform::SafeStore::recover(root)?;
+                probe(root)?
+            }
+            result => result?,
+        };
         if state.as_ref().is_some_and(|p| p.interrupted) {
             return Err(LoomError::new(
                 ErrorCode::StartUnknown,

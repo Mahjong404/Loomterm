@@ -21,7 +21,14 @@ impl State {
     pub fn refresh(&mut self) {
         self.last_refresh = Instant::now();
         let had_error = self.store.policy_error().is_some();
-        let changed = self.store.reload_policy() == Ok(true);
+        let changed = match self.store.reload_policy() {
+            Ok(changed) => changed,
+            Err(error) if error.code == ErrorCode::StorageFault => {
+                self.storage_error.get_or_insert(error);
+                return;
+            }
+            Err(_) => false,
+        };
         if changed || had_error != self.store.policy_error().is_some() {
             self.policy_changed();
         }

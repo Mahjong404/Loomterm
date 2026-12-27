@@ -319,9 +319,6 @@ impl State {
                         ..
                     }
                 );
-                if self.store.is_faulted() {
-                    return Err(LoomError::new(ErrorCode::StorageFault, "storage_read_only"));
-                }
                 if self.live.len() >= 128 || argv.len() > 1024 || !cwd.is_absolute() {
                     return Err(LoomError::new(ErrorCode::Busy, "launch_limits"));
                 }

@@ -150,6 +150,16 @@ pub(super) fn commit<T: Serialize + DeserializeOwned>(
     expected: Option<&FileCommitHeader>,
     next: &Document<T>,
 ) -> Result<()> {
+    commit_checked(writer, name, expected, next, || Ok(()))
+}
+
+pub(super) fn commit_checked<T: Serialize + DeserializeOwned>(
+    writer: &Writer,
+    name: &str,
+    expected: Option<&FileCommitHeader>,
+    next: &Document<T>,
+    check: impl Fn() -> Result<()>,
+) -> Result<()> {
     let data = serde_json::to_vec(next).map_err(|_| fault("invalid_document"))?;
     if data.len() > JSON_LIMIT {
         return Err(fault("state_size_limit"));
@@ -159,6 +169,6 @@ pub(super) fn commit<T: Serialize + DeserializeOwned>(
         if disk.as_ref().map(|d| &d.header) != expected {
             return Err(fault("file_commit_conflict"));
         }
-        Ok(())
+        check()
     })
 }

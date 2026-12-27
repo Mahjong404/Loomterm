@@ -3982,6 +3982,7 @@ dependencies = [
  "loom-provider",
  "loom-ui",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
