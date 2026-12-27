@@ -105,20 +105,41 @@ def main():
             deadline = time.monotonic() + 20
             window_id = None
             while time.monotonic() < deadline and process.poll() is None:
-                if proof.exists():
-                    window_id = app_window(process.pid)
-                    if window_id and painted(window_id, base):
-                        break
+                window_id = app_window(process.pid)
+                if window_id and painted(window_id, base):
+                    break
                 time.sleep(0.25)
             else:
                 result = process.poll()
                 if result is None:
                     raise RuntimeError(
-                        "linux-gui-test: application stayed alive without a painted window or shell proof"
+                        "linux-gui-test: application stayed alive without a painted window"
                     )
                 raise RuntimeError(
-                    f"linux-gui-test: application exited {result} before a painted window or shell proof"
+                    f"linux-gui-test: application exited {result} before a painted window"
                 )
+            geometry = output(["xwininfo", "-id", window_id])
+            width = int(re.search(r"Width: (\d+)", geometry).group(1))
+            height = int(re.search(r"Height: (\d+)", geometry).group(1))
+            # The initial Workspace is empty in a fresh profile. Click its centered
+            # New terminal button before waiting for the configured shell's proof.
+            xdotool_x = min(width - 10, width // 2 + 130)
+            xdotool_y = max(80, height // 2)
+            subprocess.run(
+                ["xdotool", "windowfocus", window_id, "mousemove", "--sync", "--window",
+                 window_id, str(xdotool_x), str(xdotool_y), "click", "1"],
+                check=True, timeout=5,
+            )
+            shell_deadline = time.monotonic() + 20
+            while time.monotonic() < shell_deadline and not proof.exists() and process.poll() is None:
+                time.sleep(0.25)
+            if not proof.exists():
+                raise RuntimeError(
+                    f"linux-gui-test: first-terminal button did not start the configured shell, "
+                    f"application exit status {process.poll()}"
+                )
+            if not painted(window_id, base):
+                raise RuntimeError("linux-gui-test: terminal window did not paint its frame")
             if proof.read_text().strip() != env.get("LD_LIBRARY_PATH", "unset"):
                 raise RuntimeError("linux-gui-test: library path leaked into the shell")
             print(output(["xprop", "-id", window_id, "WM_CLASS", "_NET_WM_NAME"]).strip())
