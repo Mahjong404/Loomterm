@@ -1,9 +1,12 @@
 //! Release metadata and explicit, verified update handoff.
 use crate::WorkspaceView;
-use gpui::{Context, PathPromptOptions, SystemNotification};
+#[cfg(windows)]
+use gpui::PathPromptOptions;
+use gpui::{Context, SystemNotification};
 use loom_updater::Download;
+#[cfg(windows)]
+use std::path::PathBuf;
 use std::{
-    path::PathBuf,
     process::{Command, Stdio},
     time::Duration,
 };
@@ -15,6 +18,7 @@ pub(crate) enum Updates {
     Checking,
     Current,
     Available(Download),
+    #[cfg_attr(not(windows), allow(dead_code))]
     Applying,
     Failed,
 }

@@ -1,6 +1,7 @@
 //! Each UI key has both translations. Missing either string fails compilation.
 macro_rules! catalog {
     ($($key:ident => ($en:literal,$zh:literal)),+ $(,)?) => {
+        #[cfg_attr(not(windows), allow(dead_code))]
         #[derive(Clone,Copy,Debug,PartialEq,Eq)]
         pub(crate) enum Key { $($key,)+ }
         impl crate::WorkspaceView {
