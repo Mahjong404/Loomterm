@@ -272,6 +272,9 @@ fn policy_drafts_survive_hot_and_cold_loads_and_stale_saves() {
     assert!(!s.is_faulted());
     rejected(s.save_policy(3, &tray), ErrorCode::PolicyReloadFailed);
     drop(s);
+    let (offline, warning) = super::offline_policy(root).unwrap();
+    assert_eq!(offline, Policy::restricted());
+    assert_eq!(warning.unwrap().code, ErrorCode::PolicyReloadFailed);
     let mut cold = SafeStore::open(root).unwrap();
     assert_eq!(
         cold.policy_error().unwrap().code,

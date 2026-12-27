@@ -1,0 +1,84 @@
+use crate::RemoteBackend;
+use loom_api::{
+    Reply, ScrollAnchor, TerminalControl, TerminalViewSurface, ViewKey, ViewportSnapshot,
+};
+use loom_core::{FocusReport, ReadKey};
+use loom_protocol::Action;
+impl RemoteBackend {
+    fn send_view(&mut self, v: &ViewKey, action: Action) -> Reply<()> {
+        self.validate_view(v)?;
+        self.request(action).map(drop)
+    }
+}
+impl TerminalViewSurface for RemoteBackend {
+    fn snapshot(&mut self, v: &ViewKey) -> Reply<ViewportSnapshot> {
+        self.validate_view(v)?;
+        serde_json::from_slice(RemoteBackend::snapshot(self, &v.view_id)?.bytes())
+            .map_err(|_| loom_protocol::snapshot_required())
+    }
+    fn image(&mut self, v: &ViewKey, revision: u64, version: u64) -> Reply<Vec<u8>> {
+        self.validate_view(v)?;
+        Ok(RemoteBackend::image(self, &v.view_id, revision, version)?
+            .bytes()
+            .to_vec())
+    }
+    fn scroll(&mut self, v: &ViewKey, anchor: ScrollAnchor) -> Reply<()> {
+        self.send_view(
+            v,
+            Action::Scroll {
+                view_id: v.view_id.clone(),
+                target: v.terminal_id.clone(),
+                offset: match anchor {
+                    ScrollAnchor::Tail => 0,
+                    ScrollAnchor::Relative(delta) => delta,
+                },
+            },
+        )
+    }
+    fn focus(&mut self, v: &ViewKey, report: &FocusReport, presented: &ReadKey) -> Reply<()> {
+        self.send_view(
+            v,
+            Action::FocusReport {
+                view_id: v.view_id.clone(),
+                report: report.clone(),
+                presented: presented.clone(),
+            },
+        )
+    }
+}
+
+impl TerminalControl for RemoteBackend {
+    fn key(&mut self, v: &ViewKey, key: String, modifiers: u8) -> Reply<()> {
+        self.send_view(
+            v,
+            Action::Key {
+                view_id: v.view_id.clone(),
+                target: v.terminal_id.clone(),
+                key,
+                modifiers,
+            },
+        )
+    }
+    fn resize(&mut self, v: &ViewKey, columns: u16, rows: u16) -> Reply<()> {
+        self.send_view(
+            v,
+            Action::Resize {
+                view_id: v.view_id.clone(),
+                target: v.terminal_id.clone(),
+                columns,
+                rows,
+            },
+        )
+    }
+    fn paste(&mut self, v: &ViewKey, revision: u64, text: String) -> Reply<()> {
+        self.send_view(
+            v,
+            Action::Paste {
+                view_id: v.view_id.clone(),
+                target: v.terminal_id.clone(),
+                revision,
+                text,
+            },
+        )
+    }
+}

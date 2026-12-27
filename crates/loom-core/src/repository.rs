@@ -2,7 +2,7 @@ use crate::{Pane, Tab};
 use std::path::PathBuf;
 
 /// The provider supplies Git facts for each worktree. Never compare basenames.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum LogicalRepository {
     Remote {
         authority: String,
@@ -104,21 +104,21 @@ fn remote(url: &str) -> Option<LogicalRepository> {
     })
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum RepositoryProbe {
     Unavailable,
     Unassociated,
     Found(LogicalRepository),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum Association {
     Unassociated,
     Single(LogicalRepository),
     Mixed,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, Eq, PartialEq)]
 pub enum RepositoryGroup {
     #[default]
     Unknown,

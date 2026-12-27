@@ -122,7 +122,10 @@ impl Ledger {
         {
             return Ok(());
         }
-        let terminal = if matches!(r.action, Action::New { .. } | Action::Handoff { .. }) {
+        let terminal = if matches!(
+            r.action,
+            Action::New { .. } | Action::PaneSplit { .. } | Action::Handoff { .. }
+        ) {
             receipt
                 .as_ref()
                 .ok()
@@ -172,6 +175,7 @@ mod tests {
         let req = Request {
             request_id: "01890a5d-ac96-774b-bcce-b302099a8057".into(),
             action: Action::New {
+                expected_layout_rev: 0,
                 argv: vec![],
                 cwd: ".".into(),
                 background: true,

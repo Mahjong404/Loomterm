@@ -3799,12 +3799,14 @@ name = "loom-api"
 version = "0.0.1"
 dependencies = [
  "loom-core",
+ "serde",
 ]
 
 [[package]]
 name = "loom-client"
 version = "0.0.1"
 dependencies = [
+ "loom-api",
  "loom-core",
  "loom-platform",
  "loom-protocol",
@@ -3857,6 +3859,7 @@ version = "0.0.1"
 dependencies = [
  "alacritty_terminal",
  "arc-swap",
+ "libc",
  "loom-api",
  "loom-client",
  "loom-core",
@@ -3869,6 +3872,22 @@ dependencies = [
  "toml 1.1.8+spec-1.1.0",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "loom-ui"
+version = "0.0.1"
+dependencies = [
+ "ely-gpui-component",
+ "gpui",
+ "image",
+ "loom-api",
+ "loom-core",
+ "loom-protocol",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
@@ -3949,6 +3968,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "loomterm-desktop"
+version = "0.0.1"
+dependencies = [
+ "async-channel",
+ "gpui",
+ "gpui_platform",
+ "loom-api",
+ "loom-client",
+ "loom-core",
+ "loom-platform",
+ "loom-protocol",
+ "loom-provider",
+ "loom-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "loomterm-handoff"
 version = "0.0.1"
 dependencies = [
@@ -3975,6 +4011,7 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "loom-api",
  "memchr",
  "polling",
  "rustix-openpty",

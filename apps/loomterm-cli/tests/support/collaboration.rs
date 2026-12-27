@@ -41,6 +41,9 @@ fn marked_task() {
     let Some(path) = fixture_path() else { return };
     println!("OUTSIDE_BEFORE\x1b]133;C;aid=loomterm\x07FROZEN_TEXT");
     std::io::stdout().flush().unwrap();
+    within(LIMIT, || path.with_extension("advance").exists());
+    println!("AFTER_SNAPSHOT");
+    std::io::stdout().flush().unwrap();
     within(LIMIT, || path.with_extension("more").exists());
     println!("AFTER_APPROVAL\x1b]7502;state=blocked;task=worker;seq=1;reason=waiting\x1b\\");
     std::io::stdout().flush().unwrap();
@@ -160,6 +163,26 @@ fn managed_agent_workflow() {
     );
     let once = approval(invoke(&["read", t]));
     ok(&root, &["access", "approve", &once, "--mode", "once"]);
+    fs::write(task.0.with_extension("advance"), b"go").unwrap();
+    within(LIMIT, || {
+        ok(&root, &["read", t])["tail"]
+            .as_str()
+            .unwrap()
+            .contains("AFTER_SNAPSHOT")
+    });
+    let snapshot = invoke(&["access", "claim", &once]);
+    assert_eq!(
+        snapshot["frozen_lines"].as_str().unwrap().trim(),
+        "FROZEN_TEXT",
+        "{snapshot}"
+    );
+    assert_eq!(snapshot["max_reads"], 1);
+    assert_eq!(invoke(&["access", "claim", &once])["code"], "AccessDenied");
+    let before_disable = approval(invoke(&["read", t]));
+    ok(
+        &root,
+        &["access", "approve", &before_disable, "--mode", "once"],
+    );
     let policy = |policy: loom_core::Policy| {
         fs::write(root.join("policy.toml"), toml::to_string(&policy).unwrap()).unwrap();
         assert_eq!(
@@ -185,14 +208,11 @@ fn managed_agent_workflow() {
             .unwrap()
             .contains("AFTER_APPROVAL")
     });
-    let snapshot = invoke(&["access", "claim", &once]);
+    // Re-enabling CLI access must not resurrect unclaimed grants.
     assert_eq!(
-        snapshot["frozen_lines"].as_str().unwrap().trim(),
-        "FROZEN_TEXT",
-        "{snapshot}"
+        invoke(&["access", "claim", &before_disable])["code"],
+        "AccessDenied"
     );
-    assert_eq!(snapshot["max_reads"], 1);
-    assert_eq!(invoke(&["access", "claim", &once])["code"], "AccessDenied");
     let revoked = approval(invoke(&["read", t]));
     ok(&root, &["access", "approve", &revoked, "--mode", "once"]);
     ok(&root, &["access", "revoke", &revoked]);

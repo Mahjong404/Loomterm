@@ -160,7 +160,8 @@ fn manual_policy_edits_preserve_drafts_and_owner_control() {
     let warning = policy_when(&root, |v| v["policy_error"]["code"] == "PolicyReloadFailed");
     assert_eq!(warning["policy"], tray["policy"]);
     assert_eq!(warning["policy_rev"], tray["policy_rev"]);
-    ok(&root, &["list"]);
+    assert_eq!(warning["cli_enabled"], false);
+    err(&root, &["list"], "AccessDenied");
     stop(&root);
     assert_eq!(fs::read_to_string(&path).unwrap(), draft);
 

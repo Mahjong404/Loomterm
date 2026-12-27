@@ -64,6 +64,11 @@ pub enum ApprovalScope {
 pub enum Action {
     Status,
     Policy,
+    PolicyUpdate {
+        expected_rev: u64,
+        policy: loom_core::Policy,
+    },
+    DesktopLease,
     List,
     ListPage {
         state: Option<String>,
@@ -72,13 +77,16 @@ pub enum Action {
     },
     Groups,
     GroupCreate {
+        expected_layout_rev: u64,
         name: String,
     },
     GroupAssign {
+        expected_layout_rev: u64,
         target: String,
         group: Option<String>,
     },
     GroupDelete {
+        expected_layout_rev: u64,
         target: String,
     },
     Receipt {
@@ -88,6 +96,7 @@ pub enum Action {
         target: String,
     },
     New {
+        expected_layout_rev: u64,
         argv: Vec<String>,
         cwd: PathBuf,
         background: bool,
@@ -184,12 +193,15 @@ pub enum Action {
     StopRetry,
     StopForce,
     PaneDetach {
+        expected_layout_rev: u64,
         target: String,
     },
     TabDetach {
+        expected_layout_rev: u64,
         target: String,
     },
     TabClose {
+        expected_layout_rev: u64,
         target: String,
     },
     Interrupt {
@@ -211,8 +223,44 @@ pub enum Action {
         target: String,
     },
     Split {
+        expected_layout_rev: u64,
         target: String,
         other: String,
+    },
+    PaneSplit {
+        target: String,
+        axis: loom_core::Axis,
+        argv: Vec<String>,
+        cwd: PathBuf,
+        expected_layout_rev: u64,
+    },
+    PaneAttach {
+        target: String,
+        terminal_id: String,
+        axis: loom_core::Axis,
+        expected_layout_rev: u64,
+    },
+    TabAttach {
+        target: String,
+        expected_layout_rev: u64,
+    },
+    PaneClose {
+        target: String,
+        terminate: bool,
+        expected_layout_rev: u64,
+    },
+    RepoStatus,
+    FilesList {
+        path: PathBuf,
+        root: PathBuf,
+        generation: u64,
+    },
+    GitStatus {
+        path: PathBuf,
+        generation: u64,
+    },
+    PanelCancel {
+        generation: u64,
     },
     Layout,
     Subscribe {
@@ -256,6 +304,63 @@ pub enum Action {
 }
 
 impl Action {
+    pub fn layout_revision(&mut self) -> Option<&mut u64> {
+        match self {
+            Self::New {
+                background: true, ..
+            } => None,
+            Self::PaneDetach {
+                expected_layout_rev,
+                ..
+            }
+            | Self::TabDetach {
+                expected_layout_rev,
+                ..
+            }
+            | Self::TabClose {
+                expected_layout_rev,
+                ..
+            }
+            | Self::GroupCreate {
+                expected_layout_rev,
+                ..
+            }
+            | Self::GroupAssign {
+                expected_layout_rev,
+                ..
+            }
+            | Self::GroupDelete {
+                expected_layout_rev,
+                ..
+            }
+            | Self::Split {
+                expected_layout_rev,
+                ..
+            }
+            | Self::New {
+                expected_layout_rev,
+                ..
+            }
+            | Self::PaneSplit {
+                expected_layout_rev,
+                ..
+            }
+            | Self::PaneAttach {
+                expected_layout_rev,
+                ..
+            }
+            | Self::TabAttach {
+                expected_layout_rev,
+                ..
+            }
+            | Self::PaneClose {
+                expected_layout_rev,
+                ..
+            } => Some(expected_layout_rev),
+            _ => None,
+        }
+    }
+
     pub fn target(&self) -> Option<&str> {
         match self {
             Self::Inspect { target }
@@ -272,9 +377,13 @@ impl Action {
             | Self::Send { target, .. }
             | Self::Wait { target }
             | Self::Close { target, .. }
-            | Self::PaneDetach { target }
-            | Self::TabDetach { target }
-            | Self::TabClose { target }
+            | Self::PaneSplit { target, .. }
+            | Self::PaneAttach { target, .. }
+            | Self::TabAttach { target, .. }
+            | Self::PaneClose { target, .. }
+            | Self::PaneDetach { target, .. }
+            | Self::TabDetach { target, .. }
+            | Self::TabClose { target, .. }
             | Self::Interrupt { target }
             | Self::Attach { target }
             | Self::AttachView { target, .. }
@@ -298,9 +407,14 @@ impl Action {
             self,
             Self::Status
                 | Self::Policy
+                | Self::DesktopLease
                 | Self::List
                 | Self::ListPage { .. }
                 | Self::Groups
+                | Self::RepoStatus
+                | Self::FilesList { .. }
+                | Self::GitStatus { .. }
+                | Self::PanelCancel { .. }
                 | Self::Layout
                 | Self::Receipt { .. }
                 | Self::Inspect { .. }

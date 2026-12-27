@@ -19,10 +19,22 @@ fn conflict() -> LoomError {
 }
 
 impl State {
+    fn transition(&mut self, next: Phase) {
+        self.phase = next;
+        self.journal.publish("drain", "", None);
+    }
+
+    pub fn terminating(&self) -> bool {
+        matches!(self.phase, Phase::Terminate(_))
+    }
     pub fn closed(&self) -> bool {
         matches!(self.phase, Phase::Closed)
     }
     pub(super) fn status(&self) -> serde_json::Value {
+        #[cfg(windows)]
+        let desktop_pid = self.views.desktop_pid();
+        #[cfg(not(windows))]
+        let desktop_pid: Option<u32> = None;
         let desired = self.store.policy().provider.mode;
         let (name, reason) = match self.phase {
             Phase::Ready => ("ready", None),
@@ -36,13 +48,18 @@ impl State {
         "instance_id":self.hello.instance_id,"host_id":self.store.host_id(),
         "provider_mode":self.mode,"pending_mode":(self.mode!=desired).then_some(desired),
         "active":self.live.len(),"active_clients":self.connections.saturating_sub(1),
+        "tray_visible":self.tray_visible,
+        "desktop_pid":desktop_pid,
         "surviving_ids":self.live.keys().collect::<Vec<_>>(),
         "policy_error":self.store.policy_error(),"storage_fault":self.store.is_faulted(),
         "layout_saved":self.unsaved.is_none(),"storage_err":self.storage_error})
     }
 
     pub(crate) fn admit(&mut self, action: &Action) -> Result<()> {
-        let create = matches!(action, Action::New { .. } | Action::Handoff { .. });
+        let create = matches!(
+            action,
+            Action::New { .. } | Action::PaneSplit { .. } | Action::Handoff { .. }
+        );
         let attach = matches!(
             action,
             Action::Attach { .. } | Action::AttachView { .. } | Action::Subscribe { .. }
@@ -50,10 +67,12 @@ impl State {
         match self.phase {
             Phase::Closed => return Err(stopping()),
             Phase::IfIdle(_) if create => {
-                self.phase = Phase::Ready;
+                self.transition(Phase::Ready);
                 self.idle = Instant::now();
             }
-            Phase::Wait(_) if create => return Err(stopping()),
+            Phase::Wait(_) if create || matches!(action, Action::Run { .. }) => {
+                return Err(stopping());
+            }
             Phase::Failed if create => return Err(stopping()),
             Phase::Terminate(_)
                 if create
@@ -93,10 +112,10 @@ impl State {
                     && self.idle.elapsed().as_secs()
                         >= self.store.policy().provider.idle_exit_secs =>
             {
-                self.phase = Phase::IfIdle(now);
+                self.transition(Phase::IfIdle(now));
             }
             Phase::Wait(deadline) | Phase::Terminate(deadline) if !empty && now >= deadline => {
-                self.phase = Phase::Failed
+                self.transition(Phase::Failed)
             }
             _ => {}
         }
@@ -115,10 +134,10 @@ impl State {
             _ => return,
         }
         match self.store.mark_stopped() {
-            Ok(()) => self.phase = Phase::Closed,
+            Ok(()) => self.transition(Phase::Closed),
             Err(e) => {
                 self.storage_error = Some(e);
-                self.phase = Phase::Failed;
+                self.transition(Phase::Failed);
             }
         }
     }
@@ -127,7 +146,7 @@ impl State {
         for t in self.live.values_mut() {
             t.stop();
         }
-        self.phase = Phase::Terminate(Instant::now() + Duration::from_secs(10));
+        self.transition(Phase::Terminate(Instant::now() + Duration::from_secs(10)));
     }
 
     pub(super) fn stop(&mut self, a: &Action) -> Response {
@@ -139,13 +158,13 @@ impl State {
                 if !matches!(self.phase, Phase::Ready | Phase::IfIdle(_)) {
                     return Err(stopping());
                 }
-                self.phase = Phase::IfIdle(Instant::now());
+                self.transition(Phase::IfIdle(Instant::now()));
             }
             Action::StopWait if matches!(self.phase, Phase::Ready | Phase::IfIdle(_)) => {
-                self.phase = Phase::Wait(Instant::now() + Duration::from_secs(300));
+                self.transition(Phase::Wait(Instant::now() + Duration::from_secs(300)));
             }
             Action::StopCancel if matches!(self.phase, Phase::Wait(_) | Phase::Failed) => {
-                self.phase = Phase::Ready;
+                self.transition(Phase::Ready);
                 self.idle = Instant::now();
             }
             Action::StopTerminate => self.terminate(),
@@ -155,12 +174,12 @@ impl State {
                 self.unsaved = None;
                 self.storage_error = None;
                 if matches!(self.phase, Phase::Failed) {
-                    self.phase = Phase::Wait(Instant::now() + Duration::from_secs(300));
+                    self.transition(Phase::Wait(Instant::now() + Duration::from_secs(300)));
                 }
             }
             // An explicit exit leaves the crash marker intact on failed storage.
             Action::StopForce if matches!(self.phase, Phase::Failed) && self.live.is_empty() => {
-                self.phase = Phase::Closed
+                self.transition(Phase::Closed)
             }
             _ => return Err(conflict()),
         }

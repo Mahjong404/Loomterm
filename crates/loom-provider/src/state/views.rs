@@ -26,19 +26,47 @@ impl Drop for Subscription {
     }
 }
 pub(super) struct Subscriptions {
+    desktop: Option<Lease>,
     entries: BTreeMap<String, Subscription>,
     tickets: Tickets,
     budget: Budget,
     writers: Budget,
 }
 impl Subscriptions {
-    pub(super) fn has_remote(&self) -> bool {
-        self.entries.values().any(|s| s.peer.is_some())
+    #[cfg(windows)]
+    pub(super) fn desktop_pid(&self) -> Option<u32> {
+        self.desktop
+            .as_ref()
+            .filter(|lease| lease.live())
+            .map(|lease| lease.pid)
     }
-    pub(super) fn is_local(&self, lease: &Lease) -> bool {
-        self.entries
-            .values()
-            .any(|s| s.peer.is_none() && s.lease.id == lease.id)
+    pub(super) fn has_remote(&self) -> bool {
+        self.has_live_desktop_lease() || self.entries.values().any(|s| s.peer.is_some())
+    }
+    pub(super) fn register_desktop(&mut self, lease: &Lease) -> Result<()> {
+        if !lease.live() {
+            return Err(revoked());
+        }
+        if self.has_live_desktop_lease() && !self.is_desktop(lease) {
+            return Err(LoomError::new(ErrorCode::Busy, "desktop_attached"));
+        }
+        self.desktop = Some(lease.clone());
+        Ok(())
+    }
+    pub(super) fn has_live_desktop_lease(&self) -> bool {
+        self.desktop.as_ref().is_some_and(Lease::live)
+    }
+    pub(super) fn is_desktop(&self, lease: &Lease) -> bool {
+        self.desktop
+            .as_ref()
+            .is_some_and(|gui| gui.id == lease.id && gui.live())
+    }
+    pub(super) fn revoke_cli(&self) {
+        for sub in self.entries.values() {
+            if !self.is_desktop(&sub.lease) {
+                sub.lease.revoke();
+            }
+        }
     }
     pub(super) fn release(&mut self, target: &str) {
         for s in self.entries.values_mut().filter(|s| s.target == target) {
@@ -49,6 +77,7 @@ impl Subscriptions {
 impl Default for Subscriptions {
     fn default() -> Self {
         Self {
+            desktop: None,
             entries: Default::default(),
             tickets: Tickets::default(),
             budget: Budget::new(96 * MIB),
@@ -102,8 +131,14 @@ impl State {
     pub(super) fn prune_views(&mut self) {
         let epoch = self.store.auth_epoch();
         let v = &mut self.views;
+        if v.desktop.as_ref().is_some_and(|l| !l.live()) {
+            v.desktop = None;
+            self.access.desktop_lost();
+            self.probes.reset_panel();
+        }
+        let desktop = v.desktop.as_ref().map(|gui| &gui.id);
         v.entries.retain(|id, sub| {
-            if sub.peer.is_some() && sub.epoch != epoch {
+            if sub.peer.is_some() && Some(&sub.lease.id) != desktop && sub.epoch != epoch {
                 sub.lease.revoke();
             }
             let Some(t) = self.live.get(&sub.target) else {
@@ -260,7 +295,11 @@ impl State {
                 return self.agent_focus(lease, view_id, &target, report, presented);
             }
             Unsubscribe { view_id } => {
-                let (id, s) = self.binding(lease, view_id)?;
+                // A child may finish between Layout and Unsubscribe. Its
+                // subscription was already pruned; the GUI lease is still live.
+                let Ok((id, s)) = self.binding(lease, view_id) else {
+                    return Ok(json!({"released":view_id}));
+                };
                 let id = id.clone();
                 if let Some(t) = self.live.get(&s.target) {
                     Views::new(&t.pty).remove(&id);
@@ -433,23 +472,12 @@ impl std::ops::Deref for LocalImage {
         self.0.data.as_slice()
     }
 }
-impl crate::LocalBackend {
-    pub fn snapshot(&mut self, view: &str) -> Result<Arc<LocalFrame<Snapshot>>> {
-        let h = &mut self.0;
-        h.state.tick();
-        let (id, s) = h.state.binding(&h.local, view)?;
-        h.state.snapshot(id, s).map(Arc::new)
-    }
-    pub fn image(&self, view: &str, revision: u64, version: u64) -> Result<Arc<LocalImage>> {
-        let h = &self.0;
-        let (id, s) = h.state.binding(&h.local, view)?;
-        h.state
-            .pixels(id, s, revision, version)
-            .map(|p| Arc::new(LocalImage(p)))
-    }
-}
+mod local;
 impl State {
     pub fn revoke_all(&mut self) {
+        if let Some(gui) = self.views.desktop.take() {
+            gui.revoke();
+        }
         for s in self.views.entries.values() {
             s.lease.revoke()
         }

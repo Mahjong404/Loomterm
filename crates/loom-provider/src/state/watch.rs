@@ -4,6 +4,18 @@ use super::*;
 use crate::transport::Reply;
 use loom_protocol::Result;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+#[derive(Default)]
+struct Dirty(AtomicBool);
+impl std::task::Wake for Dirty {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref()
+    }
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
 const HISTORY: usize = 512;
 const PAGE: usize = 64;
 const WAITERS: usize = 12;
@@ -16,6 +28,7 @@ struct Event {
 }
 
 struct Waiter {
+    desktop: bool,
     principal: Principal,
     target: Option<String>,
     cursor: u64,
@@ -26,6 +39,7 @@ struct Waiter {
 
 #[derive(Default)]
 pub(super) struct Journal {
+    activity: BTreeMap<String, Arc<Dirty>>,
     events: VecDeque<Event>,
     seq: u64,
     waiters: Vec<Waiter>,
@@ -51,7 +65,18 @@ impl Journal {
 
 impl State {
     pub(super) fn poll_commands(&mut self) {
+        self.journal
+            .activity
+            .retain(|id, _| self.live.contains_key(id));
         for (id, t) in &self.live {
+            let dirty = self.journal.activity.entry(id.clone()).or_insert_with(|| {
+                let flag = Arc::new(Dirty::default());
+                t.pty.wake_on_activity(flag.clone().into());
+                flag
+            });
+            if dirty.0.swap(false, Ordering::AcqRel) && self.views.has_live_desktop_lease() {
+                self.journal.publish("frame", id, None);
+            }
             let progress = t.pty.shell_commands().progress();
             let previous = self.commands.get(id).copied().unwrap_or_default();
             if previous != progress {
@@ -67,7 +92,7 @@ impl State {
             }
         }
     }
-    pub(super) fn cursor(&self) -> String {
+    pub(crate) fn cursor(&self) -> String {
         format!("{}:{}", self.hello.instance_id, self.journal.seq)
     }
 
@@ -87,8 +112,14 @@ impl State {
         Ok(seq)
     }
 
-    fn page(&self, principal: &Principal, target: Option<&str>, cursor: u64) -> Response {
-        if !self.store.policy().access.cli_workspace_api {
+    fn page(
+        &self,
+        principal: &Principal,
+        target: Option<&str>,
+        cursor: u64,
+        desktop: bool,
+    ) -> Response {
+        if !desktop && !self.cli_enabled() {
             return Err(access::denied("workspace_disabled"));
         }
         let stream = target
@@ -136,9 +167,10 @@ impl State {
         principal: &Principal,
         target: Option<&str>,
         cursor: Option<&str>,
+        desktop: bool,
     ) -> Response {
         let seq = self.parse_cursor(cursor)?;
-        let mut page = self.page(principal, target, seq)?;
+        let mut page = self.page(principal, target, seq, desktop)?;
         if cursor.is_none() {
             let event = if let Some(id) = target.filter(|id| id.starts_with("a_")) {
                 let (terminal, command) = self.stream_scope(principal, id)?;
@@ -165,6 +197,7 @@ impl State {
         action: Action,
         reply: Reply,
         initial: Response,
+        desktop: bool,
     ) {
         if let Action::Watch {
             target, timeout_ms, ..
@@ -177,6 +210,7 @@ impl State {
                 return;
             }
             self.journal.waiters.push(Waiter {
+                desktop,
                 principal,
                 target,
                 cursor: self.journal.seq,
@@ -208,7 +242,7 @@ impl State {
                 index += 1;
                 continue;
             }
-            let page = self.page(&w.principal, w.target.as_deref(), w.cursor);
+            let page = self.page(&w.principal, w.target.as_deref(), w.cursor, w.desktop);
             if page
                 .as_ref()
                 .is_ok_and(|v| v["events"].as_array().is_some_and(Vec::is_empty))
@@ -261,8 +295,9 @@ impl State {
         };
         let end = (start + limit as usize).min(ids.len());
         let next = (end < ids.len()).then(|| ids[end - 1]);
+        let metadata = self.metadata_map(ids[start..end].iter().copied());
         Ok(
-            json!({"instance_id":self.hello.instance_id,"terminals":&ids[start..end],"next_cursor":next,"cursor":self.cursor()}),
+            json!({"workspace":self.workspace(),"metadata":metadata,"instance_id":self.hello.instance_id,"terminals":&ids[start..end],"next_cursor":next,"cursor":self.cursor()}),
         )
     }
 }

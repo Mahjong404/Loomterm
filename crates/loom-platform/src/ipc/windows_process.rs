@@ -49,7 +49,7 @@ impl Process {
         Ok(Self { handle, pid })
     }
 
-    pub(super) fn matches_image(&self, install: &std::path::Path, names: &[&str]) -> bool {
+    pub(crate) fn matches_image(&self, install: &std::path::Path, names: &[&str]) -> bool {
         use std::{ffi::OsString, os::windows::ffi::OsStringExt};
         use windows_sys::Win32::System::Threading::{
             PROCESS_NAME_WIN32, QueryFullProcessImageNameW,

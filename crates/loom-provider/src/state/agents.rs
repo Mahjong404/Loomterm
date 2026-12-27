@@ -208,6 +208,17 @@ impl State {
         {
             return Ok(json!({"consumed":false}));
         }
+        // A plain Shell has no publication to acknowledge. Keep its verified
+        // pane focus for @focused but never mark a future session as read.
+        if presented.session_id.is_empty() && presented.published_epoch == 0 {
+            self.agents.focus = Some(Focus {
+                binding,
+                tracker: FocusTracker::default(),
+                view_id: view_id.into(),
+                lease: lease.clone(),
+            });
+            return Ok(json!({"consumed":false}));
+        }
         let session = self
             .agents
             .sessions

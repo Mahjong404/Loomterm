@@ -130,3 +130,31 @@ These findings inform the next interface review under the [design](design.md). P
 - **Approval scope.** Continue to verify OS peer identity. In headless mode the Owner explicitly enables simulated approvals. Otherwise cross-terminal requests return `approval_required_no_gui`. Resolve the target at request time and bind the source terminal, instance, business request, action, scope and expiry. Freeze one command's output at approval for a single claim. End command streams on completion, timeout or revocation. Approval never replays writes. Workspace trust ends with the source terminal or instance and respects human locks and the control plane boundary.
 - **Commands and events.** The runtime observes OSC 133, alternate screen transitions and OSC 7502 in order. Require a confirmed idle prompt, no draft and input authority for `run`. Wait by command ID and retain bounded text for the current or most recent command. Fail explicitly on unavailable output. Long polls retain bounded cursor history and connections. A gap requires a fresh snapshot. CLI views render server text projections. Reconnection restores observation or requests control again.
 - **Agent facts and read receipts.** Workspace CLI policy gates L1. The terminal continues to parse L2 independently. An L1 binding suppresses lower priority reports until the command or terminal ends. Check session, task and source sequence before accepting updates. Input, automatic replies and queries on the new hosts preserve unread state. Consumption requires an explicit acknowledgement or a focus report matching the current desktop lease, visible pane and publication generation.
+
+## R4 · Native desktop and dual hosting
+
+### Instances, leases and capabilities
+
+Desktop acquires a GUI lease before subscribing to any terminal so it can manage work even when the business CLI is disabled. A live instance retains routing authority. Otherwise, Desktop opens Local in process or starts Service on demand according to policy. After checking the user, process identity and managed origins, IPC can recognize the Desktop executable in the same installation as an external Owner. Normal desktop startup requires no pre-existing `.owner.json`. The three-way origin rules still govern managed callers and conflicting evidence.
+
+The desktop worker uses `WorkspaceRead` and `WorkspaceAdmin` for workspace reads, pane creation and closure, approvals and policy changes. Layout mutations carry `expected_layout_rev`. LocalBackend and RemoteBackend both implement `TerminalViewSurface` and `TerminalControl`. `UiTerminalView` borrows only these capabilities and a view key. The canvas receives projected frames and sends messages for keys, revision-bound paste, scrolling and control-view resizing. Window management commands handle termination.
+
+### Presentation, focus and approval
+
+Local drives the host event loop. A separate Watch long poll serves remote connections. The worker coalesces dirty views, publishes the latest state through a single-slot channel to GPUI and periodically refreshes metadata. The side panels and pane tree respond independently to window width. The canvas uses measured font metrics, column-row cursor coordinates, ANSI styles, IME preedit and Kitty images. Desktop caches textures by image version.
+
+The sidebar groups each tab using all its panes and relies on the domain model to filter and select representative agents. On the next frame, Desktop rechecks focus, occlusion and the binding before acknowledging presentation. The provider validates the lease, layout and focus sequence and consumes unread state by terminal, session and publication epoch. The focus sequence is independent of the publication epoch.
+
+A live desktop can receive approval events. One-time access covers frozen output or a single command stream for a specific command. Users can revoke individual or all session trusts and must explicitly hand back human control. Losing the desktop lease clears pending and unclaimed requests. Closing Local with work or active clients requires confirmation before host shutdown. Closing a Service window detaches it. Reopening shows a pending shutdown and allows cancellation or forced termination.
+
+### Storage and read-only panels
+
+The provider holding `.lock` checks the policy revision and file digest before atomic replacement. Only authorization changes advance `auth_epoch`. On parse failure, cold startup uses restricted policy and a running provider retains its last valid snapshot. Both block business CLI access and preserve the draft. Desktop stores preferences such as language, reduced motion and automatic update checks separately in `desktop.json`. Update checks query the latest GitHub release.
+
+To keep directory traversal and Git commands off the input path, the provider dispatches repository discovery and Files/Git queries to at most three concurrent workers. Repository results have a short per-directory cache. Panel generations support cancellation and rejection of stale results. Files checks the navigation root. Git runs with optional locks disabled after directory and repository configuration checks. Conservative checks can make some mounts or legitimate repositories with external configuration unavailable.
+
+### Windows handoff and tray
+
+The COM relay selects a live instance first. For offline Local it launches Desktop with `--handoff-launch` and waits for the instance before offering handles. Following Service admission, the relay attempts to activate or launch Desktop. Work survives a launch failure. The provider creates the terminal from six transferred ConPTY handles. Isolated experiments use cross-process COM with a private CLSID derived from the data root and leave the system default terminal registration untouched.
+
+Windows Service manages the Shell icon on its shutdown notification window thread. The `service_ui.show_tray_icon` setting defaults to off and is independent of workload and desktop connections. The menu opens Desktop, shows the active workload count and offers a full exit. Hiding the icon keeps Service running. Shutdown removes the icon. Other platforms do not provide this Win32 tray and COM integration.

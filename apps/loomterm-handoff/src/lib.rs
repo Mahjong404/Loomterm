@@ -33,6 +33,8 @@ use windows_sys::{
     core::{BSTR, GUID, HRESULT, IID_IUnknown, IUnknown_Vtbl},
 };
 
+mod proxy;
+
 // Distinct from the legacy daemon. Registration in the user's registry is
 // solely the installer's responsibility, never the relay's.
 const CLASS: GUID = GUID::from_u128(0x96ed36ed_ccaf_4317_965c_ad34641676e4);
@@ -47,11 +49,8 @@ static ACTIVATED: AtomicBool = AtomicBool::new(false);
 static OFFER: OnceLock<[OwnedHandle; 6]> = OnceLock::new();
 
 pub fn run() -> anyhow::Result<()> {
-    ensure!(
-        std::env::var_os("LOOMTERM_ROOT").is_none(),
-        "isolated environments require a private COM class"
-    );
-    registered(&CLASS, || {
+    let class = activation_class()?;
+    registered(&class, || {
         let start = Instant::now();
         while !ACTIVATED.load(Ordering::Acquire) {
             ensure!(
@@ -65,6 +64,18 @@ pub fn run() -> anyhow::Result<()> {
         }
         Ok(())
     })
+}
+
+fn activation_class() -> anyhow::Result<GUID> {
+    if std::env::var_os("LOOMTERM_ROOT").is_none() {
+        return Ok(CLASS);
+    }
+    let root = loom_platform::resolve_root(None)?;
+    let class = loom_platform::handoff::private_class_id(&root.to_string_lossy());
+    Ok(GUID::from_u128(u128::from_str_radix(
+        &class.replace('-', ""),
+        16,
+    )?))
 }
 
 fn registered<T>(class: &GUID, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
@@ -85,6 +96,13 @@ fn registered<T>(class: &GUID, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow:
     let hr = unsafe { CoInitializeEx(ptr::null(), COINIT_MULTITHREADED as u32) };
     ensure!(hr >= 0, "initialize Handoff COM apartment: {hr:#x}");
     let mut registration = Registration(0);
+    let _proxy = if std::env::var_os("LOOMTERM_ROOT").is_some() {
+        Some(proxy::Proxy::install(
+            &std::env::current_exe()?.with_file_name("OpenConsoleProxy.dll"),
+        )?)
+    } else {
+        None
+    };
     // SAFETY: the factory is static and the cookie is writable.
     let hr = unsafe {
         CoRegisterClassObject(
@@ -332,8 +350,41 @@ unsafe fn relay(
         .map(|handle| handle.as_raw_handle() as u64)
         .collect();
     let root = loom_platform::resolve_root(None)?;
-    loom_client::call(&root, Action::Handoff { payload, title })?;
+    route(&root, Action::Handoff { payload, title })?;
     Ok((reader.into(), writer.into()))
+}
+
+fn route(root: &std::path::Path, action: Action) -> anyhow::Result<()> {
+    use loom_platform::handoff::{HandoffTarget, open_desktop, route_handoff};
+    let probe = loom_platform::probe(root)?;
+    let active = probe.as_ref().is_some_and(|p| p.active);
+    let mode = match probe {
+        Some(p) => p.policy.provider.mode,
+        None => loom_platform::offline_policy(root)?.0.provider.mode,
+    };
+    let local_launch = route_handoff(active, mode) == HandoffTarget::DesktopLocal;
+    if local_launch {
+        open_desktop(root, None).context("launch Local Desktop")?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // Only retry observation. Never resend a handle offer.
+        while !loom_platform::probe(root)
+            .is_ok_and(|p| p.is_some_and(|p| p.active && p.running_instance.is_some()))
+        {
+            ensure!(Instant::now() < deadline, "Local Desktop not ready");
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+    let admitted = loom_client::call(root, action)?;
+    let pid = admitted["desktop_pid"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok());
+    if (pid.is_some() || admitted["provider_mode"] == "service")
+        && let Err(e) = open_desktop(root, pid)
+    {
+        // A successful admission must return both ends even if GUI launch fails.
+        eprintln!("Desktop launch failed, Handoff retained by provider: {e}");
+    }
+    Ok(())
 }
 
 fn duplicate(handle: HANDLE) -> anyhow::Result<OwnedHandle> {
@@ -365,4 +416,4 @@ fn duplicate(handle: HANDLE) -> anyhow::Result<OwnedHandle> {
 #[cfg(feature = "test-relay")]
 mod fixture;
 #[cfg(feature = "test-relay")]
-pub use fixture::exercise;
+pub use fixture::{exercise, exercise_remote};

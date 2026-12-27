@@ -1,6 +1,8 @@
 //! OS shutdown notifications never run provider code inside a signal or
 //! window callback. The service polls requested(), settles and calls complete().
 pub use native::Shutdown;
+#[cfg(windows)]
+mod tray;
 
 #[cfg(unix)]
 mod native {
@@ -23,6 +25,14 @@ mod native {
     }
 
     impl Shutdown {
+        pub fn for_root(_: &std::path::Path) -> io::Result<Self> {
+            Self::install()
+        }
+        pub fn sync_tray(&self, _: bool, _: usize, _: Option<u32>) {}
+        pub fn tray_visible(&self) -> bool {
+            false
+        }
+
         pub fn install() -> io::Result<Self> {
             let mut monitor = Self {
                 requested: Arc::default(),
@@ -87,6 +97,7 @@ mod native {
 
 #[cfg(windows)]
 mod native {
+    use super::tray;
     use std::{
         cell::OnceCell,
         io,
@@ -116,12 +127,14 @@ mod native {
     const BUDGET: Duration = Duration::from_secs(4);
     pub struct Shutdown {
         hwnd: usize,
+        tray: Arc<tray::Tray>,
         requested: Arc<AtomicBool>,
         done: mpsc::SyncSender<()>,
         pump: Option<JoinHandle<()>>,
     }
 
     struct Signal {
+        tray: Arc<tray::Tray>,
         requested: Arc<AtomicBool>,
         done: mpsc::Receiver<()>,
     }
@@ -132,9 +145,14 @@ mod native {
 
     impl Shutdown {
         pub fn install() -> io::Result<Self> {
+            Self::for_root(&crate::resolve_root(None).map_err(io::Error::other)?)
+        }
+        pub fn for_root(root: &std::path::Path) -> io::Result<Self> {
             let requested = Arc::default();
+            let tray = Arc::new(tray::Tray::new(root));
             let (done, settled) = mpsc::sync_channel(1);
             let state = Signal {
+                tray: tray.clone(),
                 requested: Arc::clone(&requested),
                 done: settled,
             };
@@ -161,10 +179,19 @@ mod native {
             };
             Ok(Self {
                 hwnd,
+                tray,
                 requested,
                 done,
                 pump: Some(pump),
             })
+        }
+
+        pub fn sync_tray(&self, enabled: bool, count: usize, desktop: Option<u32>) {
+            self.tray.update(self.hwnd as HWND, enabled, count, desktop);
+        }
+
+        pub fn tray_visible(&self) -> bool {
+            self.tray.visible()
         }
 
         pub fn requested(&self) -> bool {
@@ -231,6 +258,11 @@ mod native {
                 Ok(())
             };
             if !hwnd.is_null() {
+                SIGNAL.with(|local| {
+                    if let Some(state) = local.get() {
+                        state.tray.remove(hwnd);
+                    }
+                });
                 DestroyWindow(hwnd);
             }
             UnregisterClassW(class.lpszClassName, class.hInstance);
@@ -244,6 +276,13 @@ mod native {
         w: WPARAM,
         l: LPARAM,
     ) -> LRESULT {
+        if SIGNAL.with(|local| {
+            local
+                .get()
+                .is_some_and(|state| state.tray.handle(hwnd, message, l, &state.requested))
+        }) {
+            return 0;
+        }
         match message {
             // Another app may veto the query. Do not kill live work until
             // Windows commits. No synchronous wait on cancelled shutdown.

@@ -1,22 +1,28 @@
 //! Provider capabilities without transport framing or runtime handles.
 #![forbid(unsafe_code)]
 
-use loom_core::{AgentStateRecord, FocusReport, LoomError, Policy, ReadKey, TerminalId, Workspace};
+use loom_core::{
+    AgentStateRecord, Axis, FocusReport, LoomError, PaneId, Policy, ReadKey, RepositoryGroup,
+    TerminalId, Workspace,
+};
+use std::{collections::BTreeMap, path::PathBuf};
 
 pub type Reply<T> = Result<T, LoomError>;
 
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct TerminalSummary {
-    pub terminal_id: TerminalId,
-    pub title: String,
-    pub running: bool,
+#[derive(serde::Deserialize)]
+pub struct PolicySnapshot {
+    pub policy: Policy,
+    pub policy_rev: u64,
+    pub policy_error: Option<LoomError>,
 }
 
 pub trait WorkspaceRead {
-    fn list(&self) -> Reply<Vec<TerminalSummary>>;
-    fn layout(&self) -> Reply<Workspace>;
-    fn inspect(&self, terminal_id: &str) -> Reply<TerminalSummary>;
-    fn agents(&self, terminal_id: &str) -> Reply<Vec<AgentStateRecord>>;
+    /// Layout and its display metadata must come from one provider snapshot.
+    type Metadata;
+    fn layout(&mut self) -> Reply<(Workspace, Self::Metadata)>;
+    fn policy(&mut self) -> Reply<PolicySnapshot>;
+    fn agents(&mut self) -> Reply<Vec<AgentStateRecord>>;
+    fn repositories(&mut self, layout_rev: u64) -> Reply<BTreeMap<String, RepositoryGroup>>;
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -26,123 +32,133 @@ pub struct ViewKey {
     pub view_id: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScrollAnchor {
     Tail,
-    Logical { line: u64, column: u32 },
+    Relative(i32),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ModeSnapshot {
+#[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct ViewportSnapshot {
     pub revision: u64,
+    pub offset: usize,
+    /// True until the client explicitly navigates again. Rows follow the tail.
+    pub anchor_lost: bool,
+    pub rows: Vec<String>,
+    /// UTF-8 row byte offsets. Only non-default styles occupy this bounded list.
+    pub styles: Vec<Style>,
+    pub styles_truncated: bool,
+    pub columns: usize,
+    pub lines: usize,
+    pub images: Vec<ImageRef>,
+    pub modes: ModeSnapshot,
+    /// Column and row relative to the view, both zero-based.
+    pub cursor: Option<(usize, usize)>,
+    pub text_truncated: bool,
+    pub images_truncated: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct Style {
+    pub row: usize,
+    pub start: usize,
+    pub end: usize,
+    pub fg: Option<u32>,
+    pub bg: Option<u32>,
+    pub inverse: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct ModeSnapshot {
     pub application_cursor: bool,
     pub bracketed_paste: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct ImageRef {
-    pub image_id: u32,
-    pub generation: u64,
-    pub byte_len: u64,
+    pub version: u64,
+    pub byte_len: usize,
+    pub width: u32,
+    pub height: u32,
+    /// X, Y, width, height in cells.
+    pub whole: [f32; 4],
+    pub clip: [f32; 4],
+    pub layer: u8,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ViewportSnapshot {
-    pub revision: u64,
-    pub anchor: ScrollAnchor,
-    pub rows: Vec<String>,
-    pub images: Vec<ImageRef>,
-    pub modes: ModeSnapshot,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RowDelta {
-    pub base_revision: u64,
-    pub revision: u64,
-    pub rows: Vec<(u32, String)>,
-}
-
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct ImageChunk {
-    pub offset: u64,
-    pub bytes: Vec<u8>,
-}
-
-/// Reading and scrolling never acknowledge Agent results.
+/// A view key is fenced by the provider instance and live subscription.
+/// Each input is reauthorized against ownership and the current control epoch.
 pub trait TerminalViewSurface {
-    fn snapshot(&self, view: &ViewKey) -> Reply<ViewportSnapshot>;
-    fn delta(&self, view: &ViewKey, base_revision: u64) -> Reply<RowDelta>;
-    fn image(&self, view: &ViewKey, image: &ImageRef, offset: u64, limit: u32)
-    -> Reply<ImageChunk>;
-    fn scroll(&self, view: &ViewKey, anchor: ScrollAnchor) -> Reply<()>;
-    fn focus(&self, view: &ViewKey, report: &FocusReport, presented: &ReadKey) -> Reply<()>;
-}
-
-/// Display settings and unrelated layout changes have no bearing on a bound
-/// control operation.
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct ControlTarget {
-    pub instance_id: String,
-    pub terminal_id: TerminalId,
-    pub auth_epoch: u64,
-    pub control_epoch: u64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ControlIntent {
-    Acquire,
-    Release,
-    HandBack,
+    fn snapshot(&mut self, view: &ViewKey) -> Reply<ViewportSnapshot>;
+    fn image(&mut self, view: &ViewKey, revision: u64, version: u64) -> Reply<Vec<u8>>;
+    fn scroll(&mut self, view: &ViewKey, anchor: ScrollAnchor) -> Reply<()>;
+    fn focus(&mut self, view: &ViewKey, report: &FocusReport, presented: &ReadKey) -> Reply<()>;
 }
 
 pub trait TerminalControl {
-    fn input(&self, target: &ControlTarget, bytes: &[u8]) -> Reply<()>;
-    fn resize(&self, target: &ControlTarget, columns: u16, rows: u16) -> Reply<()>;
-    fn transfer(&self, target: &ControlTarget, intent: ControlIntent) -> Reply<ControlTarget>;
+    fn key(&mut self, view: &ViewKey, key: String, modifiers: u8) -> Reply<()>;
+    fn paste(&mut self, view: &ViewKey, revision: u64, text: String) -> Reply<()>;
+    fn resize(&mut self, view: &ViewKey, columns: u16, rows: u16) -> Reply<()>;
 }
 
 /// A view only receives the two non-administrative slices.
 ///
 /// ```
 /// use loom_api::{TerminalView,ViewKey,ViewportSnapshot,Reply};
-/// fn render(view:&dyn TerminalView,key:&ViewKey)->Reply<ViewportSnapshot>{
+/// fn render(view:&mut dyn TerminalView,key:&ViewKey)->Reply<ViewportSnapshot>{
 ///     view.snapshot(key)
 /// }
 /// ```
 /// ```compile_fail,E0599
 /// use loom_api::{TerminalView, WorkspaceAdmin};
-/// fn forbidden(view:&dyn TerminalView) { view.kill("terminal"); }
+/// fn forbidden(view:&mut dyn TerminalView) { view.close("pane".into(), true, 1); }
 /// ```
 /// ```compile_fail,E0599
 /// use loom_api::TerminalView;
-/// fn forbidden(view:&dyn TerminalView) { view.stop(); }
+/// fn forbidden(view:&mut dyn TerminalView) { view.kill("terminal"); }
 /// ```
 /// ```compile_fail,E0599
 /// use loom_api::TerminalView;
-/// fn forbidden(view:&dyn TerminalView) { view.terminate("terminal"); }
+/// fn forbidden(view:&mut dyn TerminalView) { view.stop(); }
+/// ```
+/// ```compile_fail,E0599
+/// use loom_api::TerminalView;
+/// fn forbidden(view:&mut dyn TerminalView) { view.terminate("terminal"); }
 /// ```
 pub trait TerminalView: TerminalViewSurface + TerminalControl {}
 impl<T: TerminalViewSurface + TerminalControl + ?Sized> TerminalView for T {}
 
 #[derive(Debug, Clone, Eq, PartialEq)]
-pub struct CreateTerminal {
-    pub request_id: String,
-    pub argv: Vec<String>,
-    pub background: bool,
+pub enum Placement {
+    Tab { background: bool },
+    Split { target: PaneId, axis: Axis },
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
+pub struct CreateTerminal {
+    pub expected_layout_rev: u64,
+    pub argv: Vec<String>,
+    pub cwd: PathBuf,
+    pub placement: Placement,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, serde::Deserialize)]
 pub struct CreatedTerminal {
     pub terminal_id: TerminalId,
     pub layout_saved: bool,
     pub storage_err: Option<LoomError>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApprovalDecision {
+    Deny,
+    Once,
+    Session,
+}
+
 pub trait WorkspaceAdmin {
-    fn create(&self, request: CreateTerminal) -> Reply<CreatedTerminal>;
-    fn close(&self, terminal_id: &str) -> Reply<()>;
-    fn kill(&self, terminal_id: &str) -> Reply<()>;
-    fn decide(&self, approval_id: &str, approved: bool) -> Reply<()>;
-    fn policy(&self) -> Reply<(u64, Policy)>;
-    fn change_policy(&self, expected_rev: u64, policy: Policy) -> Reply<u64>;
+    fn create(&mut self, request: CreateTerminal) -> Reply<CreatedTerminal>;
+    fn close(&mut self, pane: PaneId, terminate: bool, expected_layout_rev: u64) -> Reply<()>;
+    fn decide(&mut self, approval_id: String, decision: ApprovalDecision) -> Reply<()>;
+    fn change_policy(&mut self, expected_rev: u64, policy: Policy) -> Reply<u64>;
 }

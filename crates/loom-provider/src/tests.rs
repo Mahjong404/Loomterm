@@ -41,12 +41,16 @@ fn new_shell(root: &Path) -> loom_protocol::Action {
     #[cfg(unix)]
     let args = ["/bin/sh", "-s"];
     New {
+        expected_layout_rev: 0,
         argv: args.into_iter().map(String::from).collect(),
         cwd: root.to_owned(),
         background: false,
     }
 }
-fn call(host: &mut Host, action: loom_protocol::Action) -> Response {
+fn call(host: &mut Host, mut action: loom_protocol::Action) -> Response {
+    if let Some(rev) = action.layout_revision() {
+        *rev = host.state.workspace().layout_rev;
+    }
     host.direct(Request {
         request_id: Uuid::now_v7().to_string(),
         action,
@@ -178,6 +182,7 @@ fn split_and_detach_never_terminate_work() {
         call(
             &mut host,
             Split {
+                expected_layout_rev: 0,
                 target: a.clone(),
                 other: b.clone(),
             },
@@ -186,11 +191,19 @@ fn split_and_detach_never_terminate_work() {
         call(
             &mut host,
             PaneDetach {
+                expected_layout_rev: 0,
                 target: format!("pane_{b}"),
             },
         )
         .unwrap();
-        call(&mut host, TabDetach { target: a }).unwrap();
+        call(
+            &mut host,
+            TabDetach {
+                expected_layout_rev: 0,
+                target: a,
+            },
+        )
+        .unwrap();
         assert_eq!(call(&mut host, Status).unwrap()["active"], 2);
         host.terminate();
         finish(&mut host);
@@ -287,6 +300,7 @@ fn partial_exit_contracts_only_dead_pane_and_timeout_preserves_survivor() {
         call(
             &mut host,
             Split {
+                expected_layout_rev: 0,
                 target: a.clone(),
                 other: b.clone(),
             },
@@ -315,7 +329,14 @@ fn partial_exit_contracts_only_dead_pane_and_timeout_preserves_survivor() {
         assert_eq!(failed["state"], "drain_failed");
         assert_eq!(failed["surviving_ids"], serde_json::json!([a]));
         call(&mut host, StopCancel).unwrap();
-        call(&mut host, TabClose { target: a }).unwrap();
+        call(
+            &mut host,
+            TabClose {
+                expected_layout_rev: 0,
+                target: a,
+            },
+        )
+        .unwrap();
         host.terminate();
         finish(&mut host);
     }
@@ -428,13 +449,14 @@ fn agent_focus_requires_live_bound_view_and_exact_publication() {
         .unwrap();
     assert_eq!(ack["consumed"], true);
     assert!(!record(local.request(req(emit(3))).unwrap()).unread());
-    let other = local.request(req(new_shell(dir.path()))).unwrap()["terminal_id"]
+    let other = call(local.host(), new_shell(dir.path())).unwrap()["terminal_id"]
         .as_str()
         .unwrap()
         .to_owned();
-    local
-        .request(req(ApprovalSimulator { enabled: true }))
-        .unwrap();
+    assert_eq!(
+        local.request(req(AccessStatus)).unwrap()["simulator"],
+        false
+    );
     let pending = local
         .host()
         .state
@@ -469,4 +491,5 @@ fn agent_focus_requires_live_bound_view_and_exact_publication() {
     finish(local.host());
 }
 
+mod desktop;
 mod r3;

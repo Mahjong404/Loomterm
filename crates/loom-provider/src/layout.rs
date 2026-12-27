@@ -100,3 +100,83 @@ pub fn split(w: &mut Workspace, target: &str, other: &str) -> Result<()> {
     };
     Ok(())
 }
+
+pub fn find_pane<'a>(w: &'a Workspace, target: &str) -> Result<&'a Pane> {
+    for tab in &w.tabs {
+        let mut found = None;
+        tab.layout.visit(&mut |pane| {
+            if pane.id == target {
+                found = Some(pane);
+            }
+            Ok(())
+        })?;
+        if let Some(pane) = found {
+            return Ok(pane);
+        }
+    }
+    Err(missing())
+}
+
+pub fn insert(w: &mut Workspace, target: &str, axis: Axis, terminal_id: &str) -> Result<()> {
+    fn branch<'a>(
+        node: &'a mut SplitLayout,
+        target: &str,
+        depth: u8,
+    ) -> Result<Option<&'a mut SplitLayout>> {
+        if depth >= 32 {
+            return Err(conflict());
+        }
+        match node {
+            SplitLayout::Leaf(p) if p.id != target => Ok(None),
+            SplitLayout::Leaf(_) => Ok(Some(node)),
+            SplitLayout::Split { first, second, .. } => match branch(first, target, depth + 1)? {
+                Some(child) => Ok(Some(child)),
+                None => branch(second, target, depth + 1),
+            },
+        }
+    }
+    for tab in &mut w.tabs {
+        if let Some(node) = branch(&mut tab.layout, target, 1)? {
+            let new = Tab::terminal(
+                String::new(),
+                format!("pane_{terminal_id}"),
+                terminal_id.into(),
+            );
+            *node = SplitLayout::Split {
+                axis,
+                first: Box::new(node.clone()),
+                second: Box::new(new.layout),
+            };
+            w.validate().map_err(|_| conflict())?;
+            w.layout_rev = w.layout_rev.checked_add(1).ok_or_else(conflict)?;
+            return Ok(());
+        }
+    }
+    Err(missing())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_specific_leaf_and_contract_detached_branch() {
+        let mut w = Workspace::default();
+        w.add_tab(Tab::terminal("a".into(), "pane_a".into(), "a".into()))
+            .unwrap();
+        insert(&mut w, "pane_a", Axis::Vertical, "b").unwrap();
+        insert(&mut w, "pane_b", Axis::Horizontal, "c").unwrap();
+        assert_eq!(w.layout_rev, 3);
+        assert_eq!(terminal(find_pane(&w, "pane_c").unwrap()), "c");
+        remove(&mut w, |p| p.id == "pane_b").unwrap();
+        assert!(matches!(
+            w.tabs[0].layout,
+            SplitLayout::Split {
+                axis: Axis::Vertical,
+                ..
+            }
+        ));
+        assert_eq!(work(&w, "a").unwrap(), ["a", "c"]);
+        assert_eq!(w.layout_rev, 4);
+    }
+}

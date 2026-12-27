@@ -55,6 +55,7 @@ fn run(notify: impl FnOnce(u32)) {
         thread::sleep(Duration::from_millis(20));
     }
     let work = Action::New {
+        expected_layout_rev: 0,
         argv: vec![
             std::env::current_exe()
                 .unwrap()

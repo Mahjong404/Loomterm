@@ -2,7 +2,6 @@ use super::*;
 use crate::term::graphics::{CellBounds, Picture, bounded_runs};
 use alacritty_terminal::term::{Term, TermMode, cell::Flags};
 use alacritty_terminal::vte::ansi::Color;
-use serde::Serialize;
 
 const TEXT: usize = 256 * 1024;
 const PLACEMENTS: usize = 128;
@@ -11,36 +10,9 @@ const ANIMATED: usize = 64;
 const ANIMATED_PIXELS: usize = 32 * 1024 * 1024;
 const MAX_RUNS: usize = 4096;
 
-#[derive(Clone, Debug, Serialize)]
-pub struct Snapshot {
-    pub revision: u64,
-    pub offset: usize,
-    /// True until the client explicitly navigates again. Rows follow the tail.
-    pub anchor_lost: bool,
-    pub rows: Vec<String>,
-    /// UTF-8 row byte offsets. Only non-default styles occupy this bounded list.
-    pub styles: Vec<Style>,
-    pub styles_truncated: bool,
-    pub columns: usize,
-    pub lines: usize,
-    pub images: Vec<Placement>,
-    pub modes: Modes,
-    /// Column and row relative to the view, both zero-based.
-    pub cursor: Option<(usize, usize)>,
-    pub text_truncated: bool,
-    pub images_truncated: bool,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Style {
-    pub row: usize,
-    pub start: usize,
-    pub end: usize,
-    pub fg: Option<u32>,
-    pub bg: Option<u32>,
-    pub inverse: bool,
-}
-
+pub use loom_api::{
+    ImageRef as Placement, ModeSnapshot as Modes, Style, ViewportSnapshot as Snapshot,
+};
 /// Palette entries occupy 0..=255. RGB uses a tag above the low 24 bits.
 fn encode_color(color: Color) -> Option<u32> {
     match color {
@@ -74,24 +46,6 @@ impl Styles {
             self.truncated = true;
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Modes {
-    pub application_cursor: bool,
-    pub bracketed_paste: bool,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Placement {
-    pub version: u64,
-    pub byte_len: usize,
-    pub width: u32,
-    pub height: u32,
-    /// X, Y, width, height in cells.
-    pub whole: [f32; 4],
-    pub clip: [f32; 4],
-    pub layer: u8,
 }
 
 fn bounds(b: CellBounds) -> [f32; 4] {

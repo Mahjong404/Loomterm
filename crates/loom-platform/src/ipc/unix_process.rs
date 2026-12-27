@@ -8,6 +8,36 @@ pub(crate) struct Process {
 }
 
 impl Process {
+    pub(crate) fn matches_image(&self, install: &std::path::Path, names: &[&str]) -> bool {
+        #[cfg(target_os = "linux")]
+        let actual = std::fs::read_link(format!("/proc/{}/exe", self.pid));
+        #[cfg(target_os = "macos")]
+        let actual = {
+            use std::os::unix::ffi::OsStrExt;
+            let mut buffer = [0u8; 4096];
+            // SAFETY: proc_pidpath writes at most the supplied buffer size.
+            let n = unsafe {
+                libc::proc_pidpath(
+                    self.pid as i32,
+                    buffer.as_mut_ptr().cast(),
+                    buffer.len() as u32,
+                )
+            };
+            if n <= 0 || n as usize > buffer.len() {
+                return false;
+            }
+            std::fs::canonicalize(std::ffi::OsStr::from_bytes(&buffer[..n as usize]))
+        };
+        actual.is_ok_and(|path| {
+            names.iter().any(|name| {
+                install
+                    .join(name)
+                    .canonicalize()
+                    .is_ok_and(|expected| expected == path)
+            })
+        })
+    }
+
     pub(crate) fn open(pid: u32) -> io::Result<Self> {
         Ok(Self {
             pid,

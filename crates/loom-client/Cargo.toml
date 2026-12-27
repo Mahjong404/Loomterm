@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+loom-api = { path = "../loom-api" }
 loom-core = { path = "../loom-core" }
 loom-platform = { path = "../loom-platform" }
 loom-protocol = { path = "../loom-protocol" }

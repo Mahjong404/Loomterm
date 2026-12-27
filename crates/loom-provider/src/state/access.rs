@@ -111,6 +111,18 @@ impl AccessState {
         });
     }
 
+    pub fn desktop_lost(&mut self) {
+        self.requests.clear();
+    }
+
+    pub fn clear_cli(&mut self) {
+        self.requests.clear();
+        for trust in self.trusted.values() {
+            trust.grant.revoke();
+        }
+        self.trusted.clear();
+    }
+
     pub fn prune(&mut self) {
         let now = Instant::now();
         self.requests.retain(|_, a| a.expires > now);
@@ -129,7 +141,7 @@ impl State {
         let Ok(digest) = crate::ledger::digest(request) else {
             return denied("invalid_request");
         };
-        if !self.access.simulator {
+        if !self.access.simulator && !self.views.has_live_desktop_lease() {
             return denied("approval_required_no_gui");
         }
         if let Some((id, request)) = self
@@ -165,6 +177,7 @@ impl State {
                 decision: Decision::Pending,
             },
         );
+        self.journal.publish("approval", target, None);
         approval_error("approval_required", &id)
     }
 
@@ -198,6 +211,28 @@ impl State {
                     self.access.epoch += 1;
                 }
                 Ok(json!({"enabled":enabled}))
+            }
+            Action::AccessRevoke { target } if target == "@all" => {
+                let origins: Vec<_> = self
+                    .access
+                    .trusted
+                    .values()
+                    .map(|t| t.origin.clone())
+                    .collect();
+                self.access.clear_cli();
+                if !origins.is_empty() {
+                    self.access.epoch += 1;
+                }
+                let mut first = None;
+                for origin in &origins {
+                    if let Err(e) = self.revoke_origin(origin) {
+                        first.get_or_insert(e);
+                    }
+                }
+                if let Some(e) = first {
+                    return Err(e);
+                }
+                Ok(json!({"revoked":origins.len(),"auth_epoch":self.auth_epoch()}))
             }
             Action::AccessRevoke { target } => {
                 let origin = self.access.revoke(target)?;

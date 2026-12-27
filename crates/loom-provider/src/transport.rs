@@ -10,12 +10,16 @@ use std::{
 
 #[derive(Clone)]
 pub(crate) struct Lease {
+    #[cfg(windows)]
+    pub pid: u32,
     pub id: String,
     active: Arc<AtomicBool>,
 }
 impl Lease {
     pub fn new() -> Self {
         Self {
+            #[cfg(windows)]
+            pid: std::process::id(),
             id: Uuid::now_v7().to_string(),
             active: Arc::new(AtomicBool::new(true)),
         }
@@ -150,13 +154,22 @@ pub(super) fn exchange(
     };
     send(&mut conn, &verified)?;
     if verified.is_ok() {
+        #[cfg(windows)]
+        let control = Control(Lease {
+            pid: conn.peer().map_or(0, |p| p.identity().pid),
+            ..Lease::new()
+        });
+        #[cfg(not(windows))]
         let control = Control(Lease::new());
         let mut persistent = false;
         loop {
             let request = next(&mut conn, &control.0, if persistent { 30 } else { 4 })?;
             let subscribe = matches!(
                 request.action,
-                Action::Subscribe { .. } | Action::AttachView { .. }
+                Action::Layout
+                    | Action::DesktopLease
+                    | Action::Subscribe { .. }
+                    | Action::AttachView { .. }
             );
             let (tx, rx) = mpsc::channel();
             queue

@@ -51,6 +51,20 @@ pub struct Peer {
 }
 
 impl Peer {
+    pub fn is_desktop(&self) -> bool {
+        std::env::current_exe().is_ok_and(|exe| {
+            exe.parent().is_some_and(|install| {
+                self.process.matches_image(
+                    install,
+                    &[if cfg!(windows) {
+                        "loomterm-desktop.exe"
+                    } else {
+                        "loomterm-desktop"
+                    }],
+                )
+            })
+        }) && self.process.identity().is_ok_and(|id| id == self.identity)
+    }
     pub fn identity(&self) -> ProcessIdentity {
         self.identity
     }
@@ -94,6 +108,7 @@ impl Peer {
         match (matched, external) {
             (Some(id), false) => Principal::TerminalPrincipal(id.to_owned()),
             (None, true) => Principal::Owner,
+            (None, false) if self.is_desktop() => Principal::Owner,
             _ => Principal::UnknownPrincipal,
         }
     }

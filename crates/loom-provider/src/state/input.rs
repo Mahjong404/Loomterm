@@ -13,6 +13,8 @@ pub(super) struct ControlLease {
     holder: Option<Principal>,
     control_epoch: Arc<AtomicU64>,
     pub human_override_locked: bool,
+    // Handback remains effective across tab changes and Desktop reattachment.
+    handed_back: bool,
     expires_at: Option<Instant>,
     connection: Option<Lease>,
 }
@@ -21,13 +23,18 @@ impl ControlLease {
     pub fn occupied(&self) -> bool {
         self.holder.is_some()
     }
+    pub(super) fn held_by_desktop(&self, state: &State) -> bool {
+        self.connection
+            .as_ref()
+            .is_some_and(|l| l.live() && state.views.is_desktop(l))
+    }
     pub fn status(&self) -> Value {
         json!({"holder":match self.holder.as_ref() {
             Some(Principal::Owner)=> Some("owner"),
             Some(Principal::TerminalPrincipal(id))=>Some(id.as_str()),
             _=>None,
         }, "control_epoch":self.control_epoch.load(Ordering::Acquire),
-        "human_override_locked":self.human_override_locked,
+        "human_override_locked":self.human_override_locked, "handed_back":self.handed_back,
         "remaining_ms":self.expires_at.map(|t|t.saturating_duration_since(Instant::now()).as_millis())})
     }
     fn invalidate(&mut self) {
@@ -82,10 +89,11 @@ pub(super) fn settle(input: PendingInput, value: Value) -> Response {
 
 impl State {
     pub(super) fn disable_cli(&mut self) {
+        self.access.clear_cli();
         for (id, c) in &mut self.controls {
             if c.connection
                 .as_ref()
-                .is_some_and(|l| self.views.is_local(l))
+                .is_some_and(|l| self.views.is_desktop(l))
             {
                 continue;
             }
@@ -97,24 +105,32 @@ impl State {
     }
 
     pub(super) fn takeover(&mut self, id: &str, lease: Option<Lease>) -> Result<()> {
-        self.release_control(id, false)?;
+        self.invalidate_control(id)?;
         let c = self.controls.get_mut(id).unwrap();
         c.holder = Some(Principal::Owner);
         c.connection = lease;
         c.human_override_locked = true;
+        c.handed_back = false;
         self.journal.publish("takeover", id, None);
         Ok(())
     }
 
-    pub(super) fn release_control(&mut self, id: &str, handback: bool) -> Result<()> {
+    fn invalidate_control(&mut self, id: &str) -> Result<()> {
         let t = self.live.get(id).ok_or_else(layout::missing)?;
         let c = self.controls.entry(id.into()).or_default();
         c.invalidate();
         self.views.release(id);
         let receipt = t.pty.input_barrier().map_err(queue_error)?;
-        settle(receipt, json!({}))?;
+        settle(receipt, json!({})).map(drop)
+    }
+
+    pub(super) fn release_control(&mut self, id: &str, handback: bool) -> Result<()> {
+        self.invalidate_control(id)?;
+        self.journal.publish("control", id, None);
         if handback {
+            let c = self.controls.get_mut(id).unwrap();
             c.human_override_locked = false;
+            c.handed_back = true;
         }
         Ok(())
     }
