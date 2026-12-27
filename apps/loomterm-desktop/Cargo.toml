@@ -6,6 +6,9 @@ rust-version = "1.100"
 license = "MIT"
 publish = false
 
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 loom-api = { path = "../../crates/loom-api" }
 async-channel = "2.5"

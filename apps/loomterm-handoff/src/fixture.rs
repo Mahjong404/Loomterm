@@ -14,7 +14,7 @@ pub fn exercise() -> anyhow::Result<(OwnedHandle, OwnedHandle)> {
         "test requires an isolated root"
     );
     let class = activation_class()?;
-    registered(&class, || invoke(&class, false))
+    registered(&[class], || invoke(&class, false))
 }
 
 pub fn exercise_remote(install: &std::path::Path) -> anyhow::Result<(OwnedHandle, OwnedHandle)> {

@@ -128,24 +128,48 @@ jobs:
       - name: Build
         if: needs.changes.outputs.scope == 'full'
         run: cargo build --locked
+      - name: Install NSIS
+        if: needs.changes.outputs.package == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
+          if (-not (Test-Path -LiteralPath (Join-Path $nsis 'makensis.exe'))) {
+            choco install nsis --no-progress --yes
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed' }
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $nsis 'makensis.exe'))) { throw 'makensis.exe is unavailable after NSIS installation' }
+          $nsis >> $env:GITHUB_PATH
+      - name: Validate isolated Windows packaging behavior
+        if: needs.changes.outputs.package == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test_windows_package.ps1
       - name: Build Windows ZIP
         if: needs.changes.outputs.package == 'true' && runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/windows-zip.ps1
+        env:
+          LOOM_RELEASE_PRIVATE_KEY: ${{ secrets.LOOM_RELEASE_PRIVATE_KEY }}
+        run: ./scripts/windows-zip.ps1 -Target $env:RUST_TARGET
+      - name: Build Windows NSIS installer
+        if: needs.changes.outputs.package == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/windows-installer.ps1 -Target $env:RUST_TARGET
       - name: Build macOS disk image
         if: needs.changes.outputs.package == 'true' && runner.os == 'macOS'
         run: sh scripts/mac-app.sh
       - name: Verify macOS disk image
         if: needs.changes.outputs.package == 'true' && runner.os == 'macOS'
         run: hdiutil verify target/release/Loomterm-*.dmg
-      - name: Keep the Windows ZIP
+      - name: Keep Windows packages
         if: needs.changes.outputs.package == 'true' && runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Loomterm-${{ matrix.target }}
           if-no-files-found: error
           compression-level: 0
-          path: target/release/Loomterm-*-windows-*.zip
+          path: |
+            target/${{ matrix.target }}/release/Loomterm-*-windows-*.zip
+            target/${{ matrix.target }}/release/Loomterm-*-windows-*.zip.sha256
+            target/${{ matrix.target }}/release/Loomterm-*-windows-*-setup.exe
       - name: Keep the macOS disk image
         if: needs.changes.outputs.package == 'true' && runner.os == 'macOS'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -153,7 +177,9 @@ jobs:
           name: Loomterm-${{ matrix.target }}
           if-no-files-found: error
           compression-level: 0
-          path: target/release/Loomterm-*.dmg
+          path: |
+            target/release/Loomterm-*.dmg
+            target/release/Loomterm-*.dmg.sha256
 
   gate:
     name: CI gate
