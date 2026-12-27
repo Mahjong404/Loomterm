@@ -56,6 +56,12 @@ use loom_platform::service_process::ServiceProcess;
 #[cfg(unix)]
 type ServiceProcess = std::process::Child;
 
+#[cfg(windows)]
+fn installation() -> Result<PathBuf> {
+    loom_platform::install::root().map_err(|_| unavailable())
+}
+
+#[cfg(unix)]
 fn installation() -> Result<PathBuf> {
     let exe = std::env::current_exe().map_err(|_| unavailable())?;
     let bin = exe.parent().ok_or_else(unavailable)?;

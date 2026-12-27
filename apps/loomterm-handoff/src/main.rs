@@ -3,6 +3,12 @@
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
     use std::process::ExitCode;
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--loom-health")])
+    {
+        return ExitCode::SUCCESS;
+    }
     let mut args = std::env::args_os().skip(1);
     if !args
         .next()

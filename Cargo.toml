@@ -18,6 +18,8 @@ members = [
     "crates/loom-protocol",
     "crates/loom-provider",
     "crates/loom-client",
+    "crates/loom-updater",
+    "apps/loomterm-updater",
     "apps/loomterm-handoff",
     "apps/loomterm-service",
     "apps/loomterm-cli",

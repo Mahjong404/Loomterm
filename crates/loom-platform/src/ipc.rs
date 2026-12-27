@@ -50,7 +50,21 @@ pub struct Peer {
     parent: Option<ProcessIdentity>,
 }
 
+#[cfg(windows)]
+pub(crate) fn installed_process(pid: u32, root: &std::path::Path, image: &str) -> bool {
+    native::Process::open(pid).is_ok_and(|p| p.matches_image(root, &[image]))
+}
+
 impl Peer {
+    #[cfg(windows)]
+    pub(crate) fn outside_origins<'a>(
+        &self,
+        mut origins: impl Iterator<Item = &'a Origin>,
+    ) -> bool {
+        origins.all(|o| matches!(o.contains(&self.process), Ok(false)))
+            && self.process.identity().is_ok_and(|id| id == self.identity)
+    }
+
     pub fn is_desktop(&self) -> bool {
         std::env::current_exe().is_ok_and(|exe| {
             exe.parent().is_some_and(|install| {

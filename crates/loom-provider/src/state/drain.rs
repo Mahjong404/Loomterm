@@ -19,6 +19,26 @@ fn conflict() -> LoomError {
 }
 
 impl State {
+    #[cfg(windows)]
+    pub(crate) fn coordinate_install(&mut self, request: loom_platform::install::UpdateRequest) {
+        if !request.authorized(self.live.values().map(|t| &t.origin)) {
+            return;
+        }
+        // Only an explicit request may enter Wait. Leave ongoing drains and
+        // failed storage untouched. The updater has no termination authority.
+        let status = if request.drain() && matches!(self.phase, Phase::Ready | Phase::IfIdle(_)) {
+            self.stop(&Action::StopWait)
+                .unwrap_or_else(|_| self.status())
+        } else {
+            self.status()
+        };
+        request.finish(json!({
+            "env_id":status["env_id"], "active":status["active"],
+            "state":status["state"], "drain":status["drain"],
+            "desktop_pid":status["desktop_pid"], "storage_fault":status["storage_fault"]
+        }));
+    }
+
     fn transition(&mut self, next: Phase) {
         self.phase = next;
         self.journal.publish("drain", "", None);

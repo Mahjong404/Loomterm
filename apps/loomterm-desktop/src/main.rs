@@ -38,6 +38,19 @@ fn application() -> gpui::Application {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--loom-health")])
+    {
+        loom_provider::health_check().expect("terminal self-test");
+        return;
+    }
+    #[cfg(windows)]
+    if let Err(error) = loom_platform::install::admit() {
+        eprintln!("Desktop installation unavailable: {error}");
+        std::process::exit(1);
+    }
     let explicit = std::env::args_os()
         .skip_while(|a| a != "--data-root")
         .nth(1)

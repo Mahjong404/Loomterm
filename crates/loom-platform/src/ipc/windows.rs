@@ -218,6 +218,20 @@ pub struct Connection {
 }
 
 impl Connection {
+    pub(crate) fn is_install_target(&self, root: &std::path::Path, pid: u32) -> bool {
+        self.is_installed_host(root)
+            && self
+                .host
+                .as_ref()
+                .is_some_and(|p| p.identity().is_ok_and(|id| id.pid == pid))
+    }
+
+    pub(crate) fn take_updater(&mut self, root: &std::path::Path) -> Option<Peer> {
+        self.peer
+            .take()
+            .filter(|p| p.process.matches_image(root, &["loomterm-updater.exe"]))
+    }
+
     /// A relay may only offer handle numbers to a live host alongside itself.
     pub fn is_installed_host(&self, install: &std::path::Path) -> bool {
         self.host.as_ref().is_some_and(|host| {
