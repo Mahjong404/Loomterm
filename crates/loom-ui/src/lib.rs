@@ -22,7 +22,7 @@ pub use layout::{Breakpoints, ColumnMetrics, Side, clamp_sidebar_width};
 pub use loom_api::{TerminalControl, TerminalViewSurface};
 pub use readonly_panel::{FileEntry, GitChange, PanelError, ReadOnlyPanel};
 pub use repository::{ProbeCache, RepositoryGroup, RepositoryKind, RepositoryProbe, group_panes};
-pub use settings::{AboutCard, PolicyDocument, SettingsCopy, TrayPolicy, UiLanguage, UpdateStatus};
+pub use settings::{AboutCard, SettingsCopy, TrayPolicy, UiLanguage, UpdateStatus};
 pub use terminal_canvas::{GridExtent, TerminalGrid, TerminalInput, grid_extent};
 pub use theme::{MotionTokens, ThemeTokens};
 pub use view::UiTerminalView;

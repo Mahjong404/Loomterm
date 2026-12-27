@@ -1,4 +1,4 @@
-//! Service-only admission. Never trust a PID or an in-process handle value
+//! Shared Local/Service admission. Never trust a PID or an in-process handle value
 //! from a request. The peer is pinned when the pipe connection is accepted.
 use loom_core::{ErrorCode, LoomError};
 use loom_platform::ipc::Peer;
@@ -12,7 +12,7 @@ use windows_sys::Win32::{
     System::Threading::{GetCurrentProcess, GetProcessId},
 };
 
-pub(crate) fn adopt(peer: &Peer, payload: &[u64]) -> Result<Pty, LoomError> {
+pub(crate) fn adopt(peer: &Peer, payload: &[u64], title: &str) -> Result<Pty, LoomError> {
     let [server, reference, signal, launcher, output, input] = *payload else {
         return Err(LoomError::new(ErrorCode::Conflict, "handoff_payload"));
     };
@@ -60,6 +60,7 @@ pub(crate) fn adopt(peer: &Peer, payload: &[u64]) -> Result<Pty, LoomError> {
         launcher,
         pid,
         None,
+        title.to_owned(),
         RuntimeConfig::default(),
         TerminalPalette::default(),
     )

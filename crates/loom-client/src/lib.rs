@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod remote;
 mod snapshot;
+mod surface;
 pub use remote::RemoteBackend;
 
 use loom_core::{ErrorCode, LoomError, ProviderMode};
@@ -122,6 +123,7 @@ fn connect(p: &Probe) -> Result<Connection> {
 }
 #[derive(Clone, Copy)]
 enum Bootstrap {
+    Desktop,
     Work,
     #[cfg(windows)]
     Relay,
@@ -131,13 +133,18 @@ impl Bootstrap {
     fn verify(self, root: &Path) -> Result<()> {
         match self {
             Self::Work => require_launcher(root),
-            #[cfg(windows)]
-            Self::Relay => {
-                // COM's parent is not a trusted launcher. A relay can only
-                // wake an already enrolled environment, never claim Owner.
-                loom_platform::launcher(root)?;
-                Ok(())
+            Self::Desktop => {
+                let exe = std::env::current_exe().map_err(|_| denied())?;
+                if exe.file_stem().is_some_and(|s| s == "loomterm-desktop") {
+                    Ok(())
+                } else {
+                    Err(denied())
+                }
             }
+            #[cfg(windows)]
+            // Relay admission is image-verified on both pipe ends. It never
+            // enrolls a launcher or gains permission to run Owner operations.
+            Self::Relay => Ok(()),
         }
     }
 }
@@ -167,7 +174,7 @@ fn cold(root: &Path, source: Bootstrap) -> Result<Connection> {
     }
     let mode = match &state {
         Some(p) => p.policy.provider.mode,
-        None => loom_platform::offline_policy(root)?.provider.mode,
+        None => loom_platform::offline_policy(root)?.0.provider.mode,
     };
     if mode != ProviderMode::Service {
         return Err(LoomError::new(
@@ -207,7 +214,7 @@ fn offline(root: &Path, state: Option<Probe>, action: Action) -> Response {
     let Some(p) = state else {
         return match action {
             Action::Status | Action::List | Action::ListPage { .. } => Ok(
-                json!({"state":"uninitialized","service_installed":installed,"provider_mode":loom_platform::offline_policy(root)?.provider.mode}),
+                json!({"state":"uninitialized","service_installed":installed,"provider_mode":loom_platform::offline_policy(root)?.0.provider.mode}),
             ),
             _ => Err(unavailable()),
         };
@@ -272,6 +279,16 @@ fn call_inner(root: &Path, action: Action, request_id: Option<&str>) -> Response
             state => return offline(root, state, action),
         },
     };
+    // CLI verbs have no cached layout. Read a revision on this same
+    // connection before sending the mutation, without replaying a write.
+    let mut action = action;
+    if let Some(rev) = action.layout_revision()
+        && *rev == u64::MAX
+    {
+        *rev = request(&mut conn, Action::Layout)?["workspace"]["layout_rev"]
+            .as_u64()
+            .ok_or_else(unavailable)?;
+    }
     request_inner(&mut conn, action, request_id)
 }
 

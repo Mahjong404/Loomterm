@@ -65,6 +65,7 @@ fn replay_client() {
     let mut req = Request {
         request_id: Uuid::now_v7().to_string(),
         action: Action::New {
+            expected_layout_rev: 0,
             argv: argv.into_iter().map(str::to_owned).collect(),
             cwd: root.clone(),
             background: true,

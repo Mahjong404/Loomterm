@@ -1,53 +1,35 @@
-//! UI-side view ownership. A view keeps only the two capability slices and
-//! therefore cannot terminate or own a PTY by construction.
-
-use loom_api::{ControlTarget, Reply, ScrollAnchor, TerminalControl, TerminalViewSurface, ViewKey};
+//! Short-lived borrow of just the input and presentation capabilities.
+use loom_api::{Reply, ScrollAnchor, TerminalView, ViewKey, ViewportSnapshot};
 use loom_core::{FocusReport, ReadKey};
 
-pub struct UiTerminalView<S, C> {
-    surface: S,
-    control: C,
+pub struct UiTerminalView<'a> {
+    backend: &'a mut dyn TerminalView,
+    key: &'a ViewKey,
 }
 
-impl<S, C> UiTerminalView<S, C>
-where
-    S: TerminalViewSurface,
-    C: TerminalControl,
-{
-    pub fn new(surface: S, control: C) -> Self {
-        Self { surface, control }
+impl<'a> UiTerminalView<'a> {
+    pub fn new(backend: &'a mut dyn TerminalView, key: &'a ViewKey) -> Self {
+        Self { backend, key }
     }
-
-    pub fn snapshot(&self, key: &ViewKey) -> Reply<loom_api::ViewportSnapshot> {
-        self.surface.snapshot(key)
+    pub fn snapshot(&mut self) -> Reply<ViewportSnapshot> {
+        self.backend.snapshot(self.key)
     }
-
-    pub fn scroll(&self, key: &ViewKey, anchor: ScrollAnchor) -> Reply<()> {
-        self.surface.scroll(key, anchor)
+    pub fn image(&mut self, revision: u64, version: u64) -> Reply<Vec<u8>> {
+        self.backend.image(self.key, revision, version)
     }
-
-    pub fn focus(&self, key: &ViewKey, report: &FocusReport, presented: &ReadKey) -> Reply<()> {
-        self.surface.focus(key, report, presented)
+    pub fn scroll(&mut self, anchor: ScrollAnchor) -> Reply<()> {
+        self.backend.scroll(self.key, anchor)
     }
-
-    pub fn input(&self, target: &ControlTarget, bytes: &[u8]) -> Reply<()> {
-        self.control.input(target, bytes)
+    pub fn focus(&mut self, report: &FocusReport, presented: &ReadKey) -> Reply<()> {
+        self.backend.focus(self.key, report, presented)
     }
-
-    pub fn resize(&self, target: &ControlTarget, columns: u16, rows: u16) -> Reply<()> {
-        self.control.resize(target, columns, rows)
+    pub fn key(&mut self, key: String, modifiers: u8) -> Reply<()> {
+        self.backend.key(self.key, key, modifiers)
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::mem::size_of;
-
-    #[test]
-    fn view_is_only_two_capability_handles() {
-        // This generic view has no PTY, process, or kill/stop field. The
-        // compile-time API surface is the ownership invariant under test.
-        assert_eq!(size_of::<UiTerminalView<(), ()>>(), 0);
+    pub fn paste(&mut self, revision: u64, text: String) -> Reply<()> {
+        self.backend.paste(self.key, revision, text)
+    }
+    pub fn resize(&mut self, columns: u16, rows: u16) -> Reply<()> {
+        self.backend.resize(self.key, columns, rows)
     }
 }

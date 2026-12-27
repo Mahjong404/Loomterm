@@ -3799,12 +3799,14 @@ name = "loom-api"
 version = "0.0.1"
 dependencies = [
  "loom-core",
+ "serde",
 ]
 
 [[package]]
 name = "loom-client"
 version = "0.0.1"
 dependencies = [
+ "loom-api",
  "loom-core",
  "loom-platform",
  "loom-protocol",
@@ -3878,8 +3880,6 @@ dependencies = [
  "gpui",
  "loom-api",
  "loom-core",
- "serde",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -3963,8 +3963,10 @@ dependencies = [
 name = "loomterm-desktop"
 version = "0.0.1"
 dependencies = [
+ "async-channel",
  "gpui",
  "gpui_platform",
+ "loom-api",
  "loom-client",
  "loom-core",
  "loom-platform",
@@ -4001,6 +4003,7 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "loom-api",
  "memchr",
  "polling",
  "rustix-openpty",

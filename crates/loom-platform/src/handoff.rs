@@ -10,8 +10,49 @@ pub enum HandoffTarget {
     ActiveInstance,
     Service,
     DesktopLocal,
-    DesktopService,
     RetainedInService,
+}
+
+/// The provider supplies the PID of its authenticated GUI lease. Restrict
+/// activation to that process, even when several data roots are running.
+#[cfg(windows)]
+pub fn open_desktop(root: &std::path::Path, pid: Option<u32>) -> std::io::Result<()> {
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM},
+        UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE,
+            SetForegroundWindow, ShowWindowAsync,
+        },
+    };
+    unsafe extern "system" fn activate(hwnd: HWND, pid: LPARAM) -> i32 {
+        let mut owner = 0;
+        // SAFETY: EnumWindows provides a borrowed HWND for this callback.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut owner);
+            if owner != pid as u32 || IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            if IsIconic(hwnd) != 0 {
+                ShowWindowAsync(hwnd, SW_RESTORE);
+            }
+            SetForegroundWindow(hwnd);
+            0
+        }
+    }
+    if let Some(pid) = pid {
+        // SAFETY: callback only receives a numeric PID and never retains HWNDs.
+        unsafe { EnumWindows(Some(activate), pid as LPARAM) };
+        return Ok(());
+    }
+    let desktop = std::env::current_exe()?.with_file_name("loomterm-desktop.exe");
+    std::process::Command::new(desktop)
+        .arg("--handoff-launch")
+        .env("LOOMTERM_ROOT", root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
 }
 
 /// Route a default-terminal activation while preserving the online instance

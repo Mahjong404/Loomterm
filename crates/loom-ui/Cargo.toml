@@ -9,5 +9,3 @@ publish = false
 gpui = { version = "=0.3.0", default-features = false }
 loom-api = { path = "../loom-api" }
 loom-core = { path = "../loom-core" }
-serde = { version = "1", features = ["derive"] }
-toml = "0.8.23"

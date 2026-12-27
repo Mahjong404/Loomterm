@@ -38,6 +38,7 @@ fn feed_image(host: &mut Host, root: &Path) -> String {
     let args = ["/bin/sh", "-c", "echo R2_MEDIA_READY; exec /bin/sh -s"];
     let work = host
         .direct(request(Action::New {
+            expected_layout_rev: 0,
             argv: args.into_iter().map(String::from).collect(),
             cwd: root.to_owned(),
             background: true,
@@ -245,6 +246,7 @@ fn online_local_routes_cli_work_without_spawning_a_service() {
         call(
             root,
             Action::New {
+                expected_layout_rev: 0,
                 argv: args.into_iter().map(String::from).collect(),
                 cwd: root.to_owned(),
                 background: true,
@@ -423,3 +425,6 @@ fn revocation_closes_a_parked_watch_within_budget() {
         });
     });
 }
+
+#[path = "workspace_test.rs"]
+mod workspace_test;

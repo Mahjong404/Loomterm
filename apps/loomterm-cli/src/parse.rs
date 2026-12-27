@@ -74,32 +74,40 @@ pub(crate) fn parse(mut args: Vec<String>, argv: Option<Vec<String>>) -> Result<
         ["service", "stop", "--force"] => Action::StopForce,
         ["layout"] | ["tab" | "pane", "list"] => Action::Layout,
         ["pane", "detach", id] => Action::PaneDetach {
+            expected_layout_rev: u64::MAX,
             target: (*id).into(),
         },
         ["tab", "detach", id] => Action::TabDetach {
+            expected_layout_rev: u64::MAX,
             target: (*id).into(),
         },
         ["tab", "close", id] if terminate => Action::TabClose {
+            expected_layout_rev: u64::MAX,
             target: (*id).into(),
         },
         ["split", id, other] | ["tab", "split", id, other] => Action::Split {
+            expected_layout_rev: u64::MAX,
             target: (*id).into(),
             other: (*other).into(),
         },
         ["policy"] | ["policy", "show"] => Action::Policy,
         ["group", "list"] => Action::Groups,
         ["group", "create", name] => Action::GroupCreate {
+            expected_layout_rev: u64::MAX,
             name: (*name).into(),
         },
         ["group", "assign", target] => Action::GroupAssign {
+            expected_layout_rev: u64::MAX,
             target: (*target).into(),
             group: None,
         },
         ["group", "assign", target, group] => Action::GroupAssign {
+            expected_layout_rev: u64::MAX,
             target: (*target).into(),
             group: Some((*group).into()),
         },
         ["group", "delete", target] => Action::GroupDelete {
+            expected_layout_rev: u64::MAX,
             target: (*target).into(),
         },
         ["agent", ..] => agent_action.ok_or_else(invalid)?,
@@ -118,6 +126,7 @@ pub(crate) fn parse(mut args: Vec<String>, argv: Option<Vec<String>>) -> Result<
             }
         }
         ["new"] => Action::New {
+            expected_layout_rev: u64::MAX,
             argv: argv.unwrap_or_default(),
             cwd: std::env::current_dir().map_err(|_| invalid())?,
             background,

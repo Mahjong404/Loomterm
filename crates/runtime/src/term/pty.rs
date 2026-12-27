@@ -254,6 +254,7 @@ pub fn adopt(
     launcher: std::os::windows::io::OwnedHandle,
     pid: u32,
     name: Option<&str>,
+    title: String,
     config: RuntimeConfig,
     palette: TerminalPalette,
 ) -> anyhow::Result<(Pty, Events, Launch)> {
@@ -267,7 +268,7 @@ pub fn adopt(
             config,
             palette,
             desktop: None,
-            title: String::new(),
+            title,
         },
     )
 }

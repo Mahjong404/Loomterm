@@ -1,4 +1,4 @@
-mod handoff;
+pub mod handoff;
 mod storage;
 pub use handoff::{HandoffTarget, private_class_id, route_handoff};
 pub use storage::{

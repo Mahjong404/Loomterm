@@ -82,10 +82,11 @@ pub(super) fn settle(input: PendingInput, value: Value) -> Response {
 
 impl State {
     pub(super) fn disable_cli(&mut self) {
+        self.access.clear_cli();
         for (id, c) in &mut self.controls {
             if c.connection
                 .as_ref()
-                .is_some_and(|l| self.views.is_local(l))
+                .is_some_and(|l| self.views.is_desktop(l))
             {
                 continue;
             }

@@ -48,6 +48,7 @@ struct Session {
     conn: Option<Connection>,
     instance: String,
     lease: Option<String>,
+    desktop: bool,
     views: HashMap<String, Binding>,
     hidden: VecDeque<Arc<MediaObject>>,
 }
@@ -206,8 +207,49 @@ pub struct RemoteBackend {
 }
 
 impl RemoteBackend {
-    /// Only attach to an already running host. The first operation must
-    /// subscribe, which changes an ordinary RPC connection into a GUI lease.
+    pub(crate) fn validate_view(&self, v: &loom_api::ViewKey) -> Result<()> {
+        let s = lock(&self.session)?;
+        if s.instance != v.instance_id {
+            return Err(changed());
+        }
+        if s.lease.is_none()
+            || s.views
+                .get(&v.view_id)
+                .is_none_or(|b| b.target != v.terminal_id)
+        {
+            return Err(disconnected());
+        }
+        Ok(())
+    }
+
+    /// Acquire an authenticated lease even before the first subscription.
+    pub fn desktop(root: &Path, launch: bool) -> Result<Self> {
+        if launch {
+            drop(crate::cold(root, crate::Bootstrap::Desktop)?);
+        }
+        let backend = Self::connect(root)?;
+        backend.acquire_desktop()?;
+        Ok(backend)
+    }
+    fn acquire_desktop(&self) -> Result<()> {
+        let mut session = lock(&self.session)?;
+        let response = session.rpc(Action::DesktopLease)?;
+        let id = response["gui_lease_id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(disconnected)?;
+        session.lease = Some(id.to_owned());
+        session.desktop = true;
+        Ok(())
+    }
+    pub fn instance_id(&self) -> Result<String> {
+        Ok(lock(&self.session)?.instance.clone())
+    }
+    pub fn gui_lease_id(&self) -> Result<String> {
+        lock(&self.session)?.lease.clone().ok_or_else(disconnected)
+    }
+
+    /// Connect without starting or claiming the host.
     pub fn connect(root: &Path) -> Result<Self> {
         let state = probe(root)?.ok_or_else(unavailable)?;
         if state.interrupted {
@@ -221,6 +263,7 @@ impl RemoteBackend {
             conn: Some(conn),
             instance: state.running_instance.ok_or_else(unknown)?,
             lease: None,
+            desktop: false,
             views: HashMap::new(),
             hidden: VecDeque::new(),
         }));
@@ -265,16 +308,17 @@ impl RemoteBackend {
     }
 
     pub fn request(&self, action: Action) -> Response {
+        if lock(&self.session)?.lease.is_none() {
+            self.acquire_desktop()?;
+        }
         let mut session = lock(&self.session)?;
-        if session.lease.is_none()
-            || matches!(
-                action,
-                Action::Subscribe { .. }
-                    | Action::Unsubscribe { .. }
-                    | Action::RenewMedia { .. }
-                    | Action::Handoff { .. }
-            )
-        {
+        if matches!(
+            action,
+            Action::Subscribe { .. }
+                | Action::Unsubscribe { .. }
+                | Action::RenewMedia { .. }
+                | Action::Handoff { .. }
+        ) {
             return Err(disconnected());
         }
         session.rpc(action)
@@ -300,6 +344,11 @@ impl RemoteBackend {
             return Err(changed());
         }
         session.conn = Some(connect(&state)?);
+        if session.desktop {
+            drop(session);
+            self.acquire_desktop()?;
+            session = lock(&self.session)?;
+        }
         let views = session.views.clone();
         for (id, view) in views {
             if let Err(e) = session.subscribe(&view.target, &id, view.control) {

@@ -1,5 +1,6 @@
 //! Shared, single-owner admission loop. Transport workers never hold
 //! a borrow into the terminal map or the storage transaction.
+mod surface;
 mod transport;
 pub use state::views::{LocalFrame, LocalImage};
 use transport::{Lease, Pending, exchange};
@@ -32,6 +33,7 @@ pub struct ServiceHost(Host);
 pub struct LocalBackend(Host);
 
 pub struct Host {
+    signal: Option<loom_platform::shutdown::Shutdown>,
     state: State,
     local: Lease,
     server: Option<Server>,
@@ -107,9 +109,10 @@ fn run(mode: ProviderMode) -> Result<()> {
 
 impl Host {
     fn open(root: &Path, mode: ProviderMode) -> Result<Self> {
-        loom_platform::launcher(root)?;
         let mut store = SafeStore::open(root)?;
-        let owner = loom_platform::launcher(root)?;
+        // Enrollment only authenticates external CLI children. In its absence
+        // the OS-verified Desktop remains usable and no launcher is trusted.
+        let owner = loom_platform::launcher(root).ok();
         if store.running_instance().is_some() {
             return Err(LoomError::new(
                 ErrorCode::StartUnknown,
@@ -136,6 +139,7 @@ impl Host {
         store.mark_running(&hello.instance_id)?;
         let (queue, inbox) = mpsc::sync_channel(MAX_CLIENTS);
         Ok(Self {
+            signal: None,
             server: Some(server),
             local: Lease::new(),
             state: State::new(store, hello.clone(), owner),
@@ -171,6 +175,9 @@ impl Host {
         self.clients.retain(|h| !h.is_finished());
         self.state.connections = self.clients.len();
         self.state.tick();
+        if let Some(signal) = &self.signal {
+            self.state.sync_tray(signal);
+        }
         if let Ok(pending) = self.inbox.try_recv() {
             pending.dispatch(&mut self.state);
             return Ok(());
@@ -200,14 +207,19 @@ impl Host {
         Ok(())
     }
     pub fn run(&mut self) -> Result<()> {
-        let signal = if self.state.mode == ProviderMode::Service {
-            Some(loom_platform::shutdown::Shutdown::install().map_err(transport)?)
+        self.signal = if self.state.mode == ProviderMode::Service {
+            Some(
+                loom_platform::shutdown::Shutdown::for_root(
+                    &self.state.store.identity().last_known_path,
+                )
+                .map_err(transport)?,
+            )
         } else {
             None
         };
         let mut shutting_down = false;
         while !self.stopped() {
-            if !shutting_down && signal.as_ref().is_some_and(|s| s.requested()) {
+            if !shutting_down && self.signal.as_ref().is_some_and(|s| s.requested()) {
                 shutting_down = true;
                 self.terminate();
             }
@@ -217,7 +229,7 @@ impl Host {
         self.server.take();
         // Disconnect outstanding RPC reply waiters before joining workers.
         self.inbox = mpsc::sync_channel(0).1;
-        if let Some(s) = signal {
+        if let Some(s) = self.signal.take() {
             s.complete();
         }
         for worker in self.clients.drain(..) {

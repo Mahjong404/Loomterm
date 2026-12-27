@@ -200,6 +200,7 @@ pub fn adopt(handoff: crate::defterm::Handoff, cx: &mut App) -> Startup {
         launcher,
         pid,
         name.as_deref(),
+        title.clone(),
         SettingsStore::get(cx).runtime_config(),
         themes::runtime_palette(cx),
     )?;

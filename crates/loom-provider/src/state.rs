@@ -1,6 +1,6 @@
 use crate::{ids::Issued, layout};
 use arc_swap::ArcSwap;
-use loom_core::{Policy, ProviderMode, Workspace};
+use loom_core::{ProviderMode, Workspace};
 use std::sync::Arc;
 mod access;
 mod admission;
@@ -12,22 +12,10 @@ use drain::Phase;
 #[cfg(test)]
 mod media_test;
 mod operations;
+mod probes;
 pub(crate) mod views;
 
-pub struct PolicyAuthSnapshot {
-    pub policy: Policy,
-    pub policy_rev: u64,
-    pub auth_epoch: u64,
-}
-impl From<&loom_platform::SafeStore> for PolicyAuthSnapshot {
-    fn from(store: &loom_platform::SafeStore) -> Self {
-        Self {
-            policy: store.policy().clone(),
-            policy_rev: store.policy_rev(),
-            auth_epoch: store.auth_epoch(),
-        }
-    }
-}
+mod policy;
 use crate::terminal::Terminal;
 use loom_core::{Access, ErrorCode, LoomError, Principal, Tab};
 use loom_platform::{
@@ -35,6 +23,7 @@ use loom_platform::{
     ipc::{Peer, ProcessIdentity},
 };
 use loom_protocol::{Action, Hello, RESULT_LIMIT, RESULT_SECS, Request, Response};
+pub use policy::PolicyAuthSnapshot;
 use serde_json::json;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -50,6 +39,7 @@ struct Completed {
 }
 
 pub struct State {
+    tray_visible: bool,
     pub store: SafeStore,
     pub connections: usize,
     views: views::Subscriptions,
@@ -70,16 +60,18 @@ pub struct State {
     last_refresh: Instant,
     agents: agents::Agents,
     hello: Hello,
-    owner: ProcessIdentity,
+    owner: Option<ProcessIdentity>,
     idle: Instant,
     live: BTreeMap<String, Terminal>,
     results: VecDeque<Completed>,
     requests: crate::ledger::Ledger,
+    probes: probes::Probes,
 }
 
 impl State {
-    pub fn new(store: SafeStore, hello: Hello, owner: ProcessIdentity) -> Self {
+    pub fn new(store: SafeStore, hello: Hello, owner: Option<ProcessIdentity>) -> Self {
         Self {
+            tray_visible: false,
             mode: store.policy().provider.mode,
             snapshot: Arc::new(ArcSwap::from_pointee(PolicyAuthSnapshot::from(&store))),
             ids: Issued::default(),
@@ -104,17 +96,34 @@ impl State {
             live: BTreeMap::new(),
             results: VecDeque::new(),
             requests: crate::ledger::Ledger::default(),
+            probes: Default::default(),
         }
+    }
+
+    pub fn sync_tray(&mut self, signal: &loom_platform::shutdown::Shutdown) {
+        #[cfg(windows)]
+        let desktop = self.views.desktop_pid();
+        #[cfg(not(windows))]
+        let desktop = None;
+        signal.sync_tray(
+            self.store.policy().service_ui.show_tray_icon,
+            self.live.len(),
+            desktop,
+        );
+        self.tray_visible = signal.tray_visible();
     }
 
     pub fn tick(&mut self) {
         if (self.journal.has_waiters() || !self.inputs.is_empty() || self.views.has_remote())
             && self.last_refresh.elapsed() >= Duration::from_millis(30)
+            || self.mode == ProviderMode::Service
+                && self.last_refresh.elapsed() >= Duration::from_secs(1)
         {
             self.refresh();
         }
         self.complete_inputs();
         self.poll_commands();
+        self.poll_probes();
         self.poll_agents();
         let mut finished = Vec::new();
         for (id, terminal) in &mut self.live {
@@ -173,36 +182,28 @@ impl State {
     pub fn principal(&self, peer: Option<&Peer>) -> Principal {
         peer.map_or(Principal::UnknownPrincipal, |p| {
             p.principal(
-                Some(&self.owner),
+                self.owner.as_ref(),
                 self.live.iter().map(|(id, t)| (id.as_str(), &t.origin)),
             )
         })
     }
-    pub fn refresh(&mut self) {
-        self.last_refresh = Instant::now();
-        if self.store.reload_policy() == Ok(true) {
-            // Invalidate pending CLI checks before re-enabling can make an
-            // old grant usable again. Direct desktop views remain independent.
-            if !self.store.policy().access.cli_workspace_api {
-                self.disable_cli();
-            }
-            self.publish_policy();
-            self.prune_views();
-            self.wake_watchers();
-        }
-    }
+    #[cfg(test)]
     pub fn handle(&mut self, principal: Principal, request: Request) -> Response {
         self.dispatch(principal, request, false)
     }
     pub fn local(&mut self, lease: &crate::Lease, request: Request) -> Response {
         self.tick();
         self.refresh();
+        self.views.register_desktop(lease)?;
+        if matches!(request.action, Action::DesktopLease) {
+            return Ok(json!({"gui_lease_id":lease.id,"instance_id":self.hello.instance_id}));
+        }
         if Self::is_view(&request.action) {
             return self.view_request(lease, None, &request.action);
         }
         self.dispatch(Principal::Owner, request, true)
     }
-    fn dispatch(&mut self, principal: Principal, request: Request, desktop: bool) -> Response {
+    fn dispatch(&mut self, principal: Principal, mut request: Request, desktop: bool) -> Response {
         self.tick();
         self.refresh();
         if !desktop {
@@ -211,12 +212,17 @@ impl State {
         if let Some(previous) = self.requests.prepare(&principal, &request)? {
             return previous;
         }
+        if let Some(expected) = request.action.layout_revision()
+            && *expected != self.workspace().layout_rev
+        {
+            return Err(LoomError::new(ErrorCode::Conflict, "layout_revision"));
+        }
         // The single admission loop covers dispatch and recording; no second request can
         // enter between process creation and publishing its receipt.
         let mut result = if request.action.target() == Some("@children") {
             self.children(&principal, &request.action)
         } else {
-            self.execute(&request.action, &principal)
+            self.execute(&request.action, &principal, desktop)
         };
         match &mut result {
             Ok(v) if !matches!(request.action, Action::Receipt { .. }) => {
@@ -234,13 +240,23 @@ impl State {
         result
     }
 
-    fn execute(&mut self, action: &Action, principal: &Principal) -> Response {
+    fn execute(&mut self, action: &Action, principal: &Principal, desktop: bool) -> Response {
         self.admit(action)?;
         match action {
             Action::Status => Ok(self.status()),
+            Action::PolicyUpdate {
+                expected_rev,
+                policy,
+            } => {
+                self.store.save_policy(*expected_rev, policy)?;
+                if self.store.policy_rev() != *expected_rev {
+                    self.policy_changed();
+                }
+                Ok(json!({"policy_rev":self.store.policy_rev(),"auth_epoch":self.auth_epoch()}))
+            }
             Action::Policy => Ok(
                 json!({"policy":self.store.policy(),"policy_rev":self.store.policy_rev(),
-                "auth_epoch":self.auth_epoch(),"policy_error":self.store.policy_error()}),
+                "auth_epoch":self.auth_epoch(),"cli_enabled":self.cli_enabled(),"policy_error":self.store.policy_error()}),
             ),
             Action::Receipt { id } => self.requests.lookup(principal, id),
             Action::AccessStatus
@@ -250,6 +266,9 @@ impl State {
             | Action::ApprovalClaim { .. }
             | Action::AccessApprove { .. } => {
                 let r = self.access_action(action, principal);
+                if r.is_ok() && !matches!(action, Action::AccessStatus) {
+                    self.journal.publish("access", "", None);
+                }
                 self.publish_policy();
                 self.wake_watchers();
                 r
@@ -267,7 +286,7 @@ impl State {
                     .as_deref()
                     .map(|t| self.resolve(principal, t))
                     .transpose()?;
-                self.watch(principal, fixed.as_deref(), cursor.as_deref())
+                self.watch(principal, fixed.as_deref(), cursor.as_deref(), desktop)
             }
             Action::GroupCreate { .. }
             | Action::GroupAssign { .. }
@@ -280,16 +299,26 @@ impl State {
             | Action::StopTerminate
             | Action::StopRetry
             | Action::StopForce => self.stop(action),
-            Action::PaneDetach { .. }
+            Action::RepoStatus
+            | Action::FilesList { .. }
+            | Action::GitStatus { .. }
+            | Action::PanelCancel { .. } => self.probe_action(action),
+            Action::PaneAttach { .. }
+            | Action::TabAttach { .. }
+            | Action::PaneClose { .. }
+            | Action::PaneDetach { .. }
             | Action::TabDetach { .. }
             | Action::TabClose { .. }
             | Action::Split { .. }
             | Action::Layout => self.layout_action(action),
-            Action::New {
-                argv,
-                cwd,
-                background,
-            } => {
+            Action::New { argv, cwd, .. } | Action::PaneSplit { argv, cwd, .. } => {
+                let background = matches!(
+                    action,
+                    Action::New {
+                        background: true,
+                        ..
+                    }
+                );
                 if self.store.is_faulted() {
                     return Err(LoomError::new(ErrorCode::StorageFault, "storage_read_only"));
                 }
@@ -297,8 +326,10 @@ impl State {
                     return Err(LoomError::new(ErrorCode::Busy, "launch_limits"));
                 }
                 let id = self.ids.next(&self.hello.instance_id);
-                let mut next = self.store.workspace().clone();
-                if !background {
+                let mut next = self.workspace().clone();
+                if let Action::PaneSplit { target, axis, .. } = action {
+                    layout::insert(&mut next, target, *axis, &id)?;
+                } else if !background {
                     next.add_tab(Tab::terminal(id.clone(), format!("pane_{id}"), id.clone()))
                         .map_err(|code| LoomError::new(code, "layout_rejected"))?;
                 }
@@ -391,10 +422,14 @@ impl State {
             } else {
                 String::new()
             };
-            return Ok(
-                json!({"terminal_id":id,"instance_id":self.hello.instance_id,"running":true,"tail":tail,
-                "control":self.controls.get(id).map(|c|c.status()),"cursor":self.cursor()}),
-            );
+            let mut info = self.metadata(id);
+            info["instance_id"] = json!(self.hello.instance_id);
+            info["tail"] = json!(tail);
+            info["cursor"] = json!(self.cursor());
+            if *principal == Principal::Owner && matches!(action, Action::Inspect { .. }) {
+                info["workspace"] = json!(self.workspace());
+            }
+            return Ok(info);
         }
         let instance = &self.hello.instance_id;
         let missing = || LoomError::new(ErrorCode::NotFound, "unknown_target");

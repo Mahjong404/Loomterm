@@ -29,6 +29,7 @@ impl State {
             r.action,
             Status
                 | Policy
+                | PolicyUpdate { .. }
                 | StopIfIdle
                 | StopWait
                 | StopTerminate
@@ -53,7 +54,7 @@ impl State {
                 }))
             };
         }
-        if !policy.access.cli_workspace_api {
+        if !self.cli_enabled() {
             return Err(denied("workspace_disabled"));
         }
         let origin = match p {
@@ -83,6 +84,14 @@ impl State {
             | Close {
                 terminate: true, ..
             }
+            | PaneClose { .. }
+            | PaneSplit { .. }
+            | PaneAttach { .. }
+            | TabAttach { .. }
+            | FilesList { .. }
+            | GitStatus { .. }
+            | RepoStatus
+            | PanelCancel { .. }
             | TabClose { .. }
             | AgentEmit { .. }
             | AgentMarkRead { .. }
@@ -129,7 +138,7 @@ impl State {
                 | Kill { target } => *target = id.clone(),
                 _ => return Err(LoomError::new(ErrorCode::Ambiguous, "invalid_batch")),
             }
-            let result = self.execute(&child, principal);
+            let result = self.execute(&child, principal, false);
             items.push(match result {
                 Ok(value) => json!({"target":id,"result":value}),
                 Err(e) => json!({"target":id,"error":e}),

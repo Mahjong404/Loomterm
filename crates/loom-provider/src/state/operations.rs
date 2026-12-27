@@ -2,13 +2,38 @@ use super::*;
 use loom_protocol::Result;
 
 impl State {
-    pub(super) fn workspace(&self) -> &Workspace {
+    pub(super) fn metadata(&self, id: &str) -> serde_json::Value {
+        let Some(t) = self.live.get(id) else {
+            return json!({"terminal_id":id,"running":false});
+        };
+        let (title, cwd, remote) = t.pty.with_metadata(|m| {
+            let (cwd, remote) = m.effective_folder();
+            (
+                m.title.chars().take(128).collect::<String>(),
+                cwd.to_path_buf(),
+                remote.is_some(),
+            )
+        });
+        let cwd = cwd.to_str().filter(|path| path.len() <= 1024);
+        json!({"terminal_id":id,"running":true,"title":title,"cwd":cwd,"remote":remote,
+        "control": self.controls.get(id).map(|c| c.status())})
+    }
+
+    pub(super) fn metadata_map<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a String>,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        ids.map(|id| (id.clone(), self.metadata(id))).collect()
+    }
+
+    pub(crate) fn workspace(&self) -> &Workspace {
         self.unsaved
             .as_ref()
             .unwrap_or_else(|| self.store.workspace())
     }
 
     pub(super) fn persist(&mut self, next: Workspace) -> Result<()> {
+        self.journal.publish("layout", "", None);
         if let Err(e) = self.store.save_workspace(&next) {
             self.storage_error = Some(e.clone());
             self.unsaved = Some(next);
@@ -29,27 +54,72 @@ impl State {
                         }
                     }
                 }
-                return Ok(json!({"workspace":w,"pending":pending,"attached":self.attached}));
+                let metadata = self.metadata_map(self.live.keys());
+                return Ok(
+                    json!({"metadata":metadata,"workspace":w,"pending":pending,"attached":self.attached}),
+                );
             }
-            Action::GroupCreate { name } => {
+            Action::GroupCreate { name, .. } => {
                 let id = format!("g_{}", Uuid::now_v7());
                 w.create_group(id.clone(), name.clone())
                     .map_err(|code| LoomError::new(code, "group_create"))?;
                 self.store.save_workspace(&w)?;
+                self.journal.publish("layout", "", None);
                 return Ok(json!({"group_id":id,"layout_rev":w.layout_rev}));
             }
-            Action::GroupAssign { target, group } => w
-                .assign_group(target, group.as_deref())
-                .map_err(|code| LoomError::new(code, "group_assign"))?,
-            Action::GroupDelete { target } => w
+            Action::GroupAssign { target, group, .. } => {
+                w.assign_group(target, group.as_deref())
+                    .map_err(|code| LoomError::new(code, "group_assign"))?
+            }
+            Action::GroupDelete { target, .. } => w
                 .delete_group(target)
                 .map_err(|code| LoomError::new(code, "group_delete"))?,
-            Action::PaneDetach { target } => layout::remove(&mut w, |p| &p.id == target)?,
-            Action::TabDetach { target } => {
+            Action::PaneAttach {
+                target,
+                terminal_id,
+                axis,
+                ..
+            } => {
+                if !self.live.contains_key(terminal_id) {
+                    return Err(layout::missing());
+                }
+                layout::insert(&mut w, target, *axis, terminal_id)?;
+            }
+            Action::TabAttach { target, .. } => {
+                if !self.live.contains_key(target) {
+                    return Err(layout::missing());
+                }
+                let tab_id = if w.tabs.iter().any(|tab| tab.id == *target) {
+                    format!("tab_{}", Uuid::now_v7())
+                } else {
+                    target.clone()
+                };
+                w.add_tab(Tab::terminal(
+                    tab_id,
+                    format!("pane_{target}"),
+                    target.clone(),
+                ))
+                .map_err(|code| LoomError::new(code, "tab_attach"))?;
+            }
+            Action::PaneClose {
+                target, terminate, ..
+            } => {
+                let id = layout::terminal(layout::find_pane(&w, target)?);
+                if let Some(terminal) = self.live.get_mut(id) {
+                    if !terminate {
+                        return Err(LoomError::new(ErrorCode::Busy, "active_terminal"));
+                    }
+                    terminal.stop();
+                    return Ok(json!({"stopping":[id],"layout_rev":w.layout_rev}));
+                }
+                layout::remove(&mut w, |p| &p.id == target)?;
+            }
+            Action::PaneDetach { target, .. } => layout::remove(&mut w, |p| &p.id == target)?,
+            Action::TabDetach { target, .. } => {
                 w.remove_tab(target).map_err(|_| layout::missing())?;
             }
-            Action::Split { target, other } => layout::split(&mut w, target, other)?,
-            Action::TabClose { target } => {
+            Action::Split { target, other, .. } => layout::split(&mut w, target, other)?,
+            Action::TabClose { target, .. } => {
                 let ids = layout::work(&w, target)?;
                 let mut stopping = Vec::new();
                 let mut absent = Vec::new();
@@ -74,6 +144,7 @@ impl State {
             _ => return Err(layout::missing()),
         }
         self.store.save_workspace(&w)?;
+        self.journal.publish("layout", "", None);
         Ok(json!({"layout_rev":w.layout_rev}))
     }
 }
