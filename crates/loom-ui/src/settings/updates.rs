@@ -173,8 +173,6 @@ fn release() -> Option<Updates> {
 fn package_name(version: &str) -> String {
     #[cfg(windows)]
     let platform = format!("windows-{}", std::env::consts::ARCH);
-    #[cfg(target_os = "macos")]
-    let platform = "macos".to_owned();
     #[cfg(target_os = "linux")]
     let platform = format!("linux-{}", std::env::consts::ARCH);
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
