@@ -134,6 +134,7 @@ impl State {
         if v.desktop.as_ref().is_some_and(|l| !l.live()) {
             v.desktop = None;
             self.access.desktop_lost();
+            self.probes.reset_panel();
         }
         let desktop = v.desktop.as_ref().map(|gui| &gui.id);
         v.entries.retain(|id, sub| {
@@ -294,7 +295,11 @@ impl State {
                 return self.agent_focus(lease, view_id, &target, report, presented);
             }
             Unsubscribe { view_id } => {
-                let (id, s) = self.binding(lease, view_id)?;
+                // A child may finish between Layout and Unsubscribe. Its
+                // subscription was already pruned; the GUI lease is still live.
+                let Ok((id, s)) = self.binding(lease, view_id) else {
+                    return Ok(json!({"released":view_id}));
+                };
                 let id = id.clone();
                 if let Some(t) = self.live.get(&s.target) {
                     Views::new(&t.pty).remove(&id);

@@ -5,6 +5,9 @@ use loom_api::{
 use loom_core::{FocusReport, ReadKey};
 use loom_protocol::Action;
 impl LocalBackend {
+    pub fn watch_cursor(&self) -> String {
+        self.0.state.cursor()
+    }
     pub fn action(&mut self, action: Action) -> loom_protocol::Response {
         self.request(loom_protocol::Request {
             request_id: uuid::Uuid::now_v7().to_string(),

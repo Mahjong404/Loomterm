@@ -92,7 +92,7 @@ impl State {
             }
         }
     }
-    pub(super) fn cursor(&self) -> String {
+    pub(crate) fn cursor(&self) -> String {
         format!("{}:{}", self.hello.instance_id, self.journal.seq)
     }
 

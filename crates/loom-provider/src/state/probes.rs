@@ -12,8 +12,84 @@ use std::{
 
 mod disk;
 
+// Consult the mount table before traversing any component, including autofs.
+#[cfg(target_os = "linux")]
+fn local_mount(path: &Path, recursive: bool) -> Option<()> {
+    let mounts = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+    check_mounts(&mounts, path, recursive)
+}
+
+#[cfg(target_os = "linux")]
+fn check_mounts(mounts: &str, path: &Path, recursive: bool) -> Option<()> {
+    for line in mounts.lines() {
+        let (fields, rest) = line.split_once(" - ")?;
+        let base = fields
+            .split_ascii_whitespace()
+            .nth(4)?
+            .replace("\\040", " ")
+            .replace("\\011", "\t")
+            .replace("\\012", "\n")
+            .replace("\\134", "\\");
+        if (path.starts_with(&base) || recursive && Path::new(&base).starts_with(path))
+            && !matches!(
+                rest.split_ascii_whitespace().next()?,
+                "ext2"
+                    | "ext3"
+                    | "ext4"
+                    | "btrfs"
+                    | "xfs"
+                    | "overlay"
+                    | "tmpfs"
+                    | "zfs"
+                    | "f2fs"
+                    | "vfat"
+                    | "exfat"
+                    | "ntfs3"
+                    | "ramfs"
+                    | "squashfs"
+                    | "rootfs"
+            )
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+#[cfg(target_os = "macos")]
+fn local_mount(path: &Path, recursive: bool) -> Option<()> {
+    use std::{ffi::CStr, mem::MaybeUninit};
+    let mut mounts = vec![MaybeUninit::<libc::statfs>::uninit(); 512];
+    // SAFETY: getfsstat writes up to the supplied byte count. MNT_NOWAIT
+    // uses cached mount records without probing potentially remote servers.
+    let count = unsafe {
+        libc::getfsstat(
+            mounts.as_mut_ptr().cast(),
+            std::mem::size_of_val(&mounts[..]) as i32,
+            libc::MNT_NOWAIT,
+        )
+    };
+    if count <= 0 || count as usize >= mounts.len() {
+        return None;
+    }
+    for record in &mounts[..count as usize] {
+        // SAFETY: only initialized records, each with a NUL-terminated mount name.
+        let mount = unsafe { record.assume_init_ref() };
+        let base = unsafe { CStr::from_ptr(mount.f_mntonname.as_ptr()) }
+            .to_str()
+            .ok()?;
+        if (path.starts_with(base) || recursive && Path::new(base).starts_with(path))
+            && mount.f_flags & libc::MNT_LOCAL as u32 == 0
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
 const TTL: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(3);
+const DEBOUNCE: Duration = Duration::from_millis(85);
 const WORKERS: usize = 3;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -69,6 +145,12 @@ impl Drop for Probes {
 }
 
 impl Probes {
+    // Generations are local to one desktop. A new lease can reuse any number.
+    pub(super) fn reset_panel(&mut self) {
+        self.panel = None;
+        self.retain(|k| k.panel().is_none());
+    }
+
     fn enqueue(&mut self, key: Query) {
         if self
             .active
@@ -78,11 +160,28 @@ impl Probes {
         {
             return;
         }
-        let ready = Instant::now() + Duration::from_millis(85);
+        let started = Instant::now();
         if key.panel().is_some() {
-            self.queued.push_front((key, ready));
+            self.queued.push_front((key, started));
         } else {
-            self.queued.push_back((key, ready));
+            self.queued.push_back((key, started));
+        }
+    }
+
+    fn expire_queue(&mut self, now: Instant, journal: &mut watch::Journal) {
+        // A synchronous filesystem call can outlive its deadline. Keep that
+        // worker charged against WORKERS and still answer queued requests.
+        // An interactive panel can precede older repository jobs in the queue.
+        let mut expired = Vec::new();
+        self.queued.retain(|(key, started)| {
+            if now.saturating_duration_since(*started) < TIMEOUT {
+                return true;
+            }
+            expired.push(key.clone());
+            false
+        });
+        for key in expired {
+            self.complete(key, None, journal);
         }
     }
 
@@ -111,6 +210,7 @@ impl Probes {
 impl State {
     pub(super) fn poll_probes(&mut self) {
         let p = &mut self.probes;
+        p.expire_queue(Instant::now(), &mut self.journal);
         for i in (0..p.active.len()).rev() {
             let worker = &p.active[i];
             if worker.handle.is_finished() {
@@ -126,14 +226,15 @@ impl State {
             }
         }
         while p.active.len() < WORKERS
-            && p.queued.front().is_some_and(|(_, t)| *t <= Instant::now())
+            && p.queued
+                .front()
+                .is_some_and(|(_, t)| t.elapsed() >= DEBOUNCE)
         {
-            let (key, _) = p.queued.pop_front().unwrap();
+            let (key, started) = p.queued.pop_front().unwrap();
             let stop = Arc::new(AtomicBool::new(false));
             let cancel = stop.clone();
             let query = key.clone();
             let host = self.store.host_id().to_owned();
-            let started = Instant::now();
             let handle = thread::Builder::new()
                 .name("loom-probe".into())
                 .spawn(move || {
@@ -163,8 +264,7 @@ impl State {
                     .and_then(Query::panel)
                     .is_some_and(|(_, g)| g == *generation)
                 {
-                    p.panel = None;
-                    p.retain(|k| k.panel().is_none());
+                    p.reset_panel();
                 }
                 return Ok(json!({"generation":generation,"cancelled":true}));
             }
@@ -243,4 +343,53 @@ impl State {
         }
         Ok(json!({"layout_rev":w.layout_rev,"pending":pending,"groups":p.groups}))
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rejects_network_mounts_inside_status_tree() {
+    let table =
+        "1 0 0:1 / / rw - ext4 /dev/root rw\n2 1 0:2 / /repo/remote\\040folder rw - nfs server rw";
+    assert_eq!(check_mounts(table, Path::new("/repo"), false), Some(()));
+    assert_eq!(check_mounts(table, Path::new("/repo"), true), None);
+    assert_eq!(
+        check_mounts(table, Path::new("/repo/remote folder/x"), false),
+        None
+    );
+}
+
+#[test]
+fn desktop_reset_invalidates_reused_panel_generations_only() {
+    let mut journal = watch::Journal::default();
+    let panel = Query::Git(PathBuf::from("panel"), 1);
+    let repo = Query::Repo(PathBuf::from("repository"));
+    let mut probes = Probes::default();
+    assert!(probes.panel.replace(panel.clone()).is_none());
+    probes.complete(panel.clone(), None, &mut journal);
+    probes.complete(repo.clone(), None, &mut journal);
+    probes.enqueue(panel.clone());
+    probes.reset_panel();
+    assert!(probes.panel.is_none() && probes.queued.is_empty());
+    assert!(!probes.cache.contains_key(&panel));
+    assert!(probes.cache.contains_key(&repo));
+}
+
+#[test]
+fn queued_panel_deadline_includes_wait_for_busy_workers() {
+    let mut probes = Probes::default();
+    let mut journal = watch::Journal::default();
+    let now = Instant::now();
+    let repo = Query::Repo(PathBuf::from("repository"));
+    let panel = Query::Git(PathBuf::from("panel"), 42);
+    probes.queued.push_back((repo.clone(), now));
+    probes.queued.push_front((panel.clone(), now + DEBOUNCE));
+    probes.expire_queue(now + TIMEOUT, &mut journal);
+    assert!(probes.cache.contains_key(&repo));
+    assert!(!probes.cache.contains_key(&panel));
+    probes.expire_queue(now + DEBOUNCE + TIMEOUT, &mut journal);
+    assert!(probes.queued.is_empty());
+    let Output::Panel(result) = &probes.cache[&panel].1 else {
+        panic!("no panel response");
+    };
+    assert_eq!(result["error"], "timeout");
 }

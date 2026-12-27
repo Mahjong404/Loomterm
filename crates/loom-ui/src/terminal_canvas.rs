@@ -1,136 +1,260 @@
+//! Cell-aligned drawing and input on the native GPUI terminal surface.
+//! The provider has already projected history and image clips at the view's
+//! scroll offset. Skipping those rows a second time would lose visible lines.
+mod input;
+mod paint;
+mod pictures;
+
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
+
+use crate::{Command, Dispatch, Frame, ThemeTokens, WorkspaceView};
 use gpui::{
-    Bounds, Font, IntoElement, Styled, TextAlign, TextRun, canvas, fill, point, px, rgb, size,
+    App, Bounds, ContentMask, Context, ElementInputHandler, Font, FontFeatures, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Point, ScrollDelta, ScrollEvent, Size, Styled, Window,
+    canvas, div, fill, point, px, rgb, size,
 };
-use std::sync::mpsc;
 
-const CELL_WIDTH: f32 = 8.4;
-const CELL_HEIGHT: f32 = 18.0;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct GridExtent {
-    pub columns: u16,
-    pub rows: u16,
-}
-
-impl GridExtent {
-    pub const fn cell_count(self) -> usize {
-        self.columns as usize * self.rows as usize
-    }
-
-    pub const fn is_valid(self) -> bool {
-        self.columns > 0 && self.rows > 0
-    }
-}
-
-pub fn grid_extent(width: f32, height: f32) -> GridExtent {
-    GridExtent {
-        columns: (width.max(0.0) / CELL_WIDTH)
-            .floor()
-            .clamp(1.0, u16::MAX as f32) as u16,
-        rows: (height.max(0.0) / CELL_HEIGHT)
-            .floor()
-            .clamp(1.0, u16::MAX as f32) as u16,
-    }
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct TerminalGrid {
-    pub rows: Vec<String>,
-    pub cursor: Option<(usize, usize)>,
-    pub columns: usize,
-    pub lines: usize,
-}
-
-impl TerminalGrid {
-    pub fn visible_rows(
-        &self,
-        extent: GridExtent,
-        scroll_anchor: usize,
-    ) -> impl Iterator<Item = &str> {
-        self.rows
-            .iter()
-            .skip(scroll_anchor)
-            .take(extent.rows as usize)
-            .map(String::as_str)
-    }
-
-    pub fn cursor_visible(
-        &self,
-        extent: GridExtent,
-        scroll_anchor: usize,
-    ) -> Option<(usize, usize)> {
-        self.cursor.and_then(|(row, column)| {
-            (row >= scroll_anchor && row < scroll_anchor + extent.rows as usize)
-                .then_some((row - scroll_anchor, column))
-        })
-    }
-}
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TerminalInput {
     Key { key: String, modifiers: u8 },
-    Resize(GridExtent),
+    Resize { columns: u16, rows: u16 },
+    Paste { revision: u64, text: String },
+    Scroll(i32),
+}
+
+pub fn register_fonts(cx: &mut App) {
+    if let Err(e) = cx.text_system().add_fonts(vec![
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/JetBrainsMonoNerdFontMono-Regular.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/JetBrainsMono-Bold.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/JetBrainsMono-Italic.ttf"
+        )),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/JetBrainsMono-BoldItalic.ttf"
+        )),
+    ]) {
+        eprintln!("Cannot register Loomterm fonts: {e}");
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ImeState {
+    target: Option<String>,
+    marked: String,
+    selected: std::ops::Range<usize>,
+    caret: Option<Bounds<Pixels>>,
+    panes: BTreeMap<String, Surface>,
+}
+
+#[derive(Default)]
+struct Surface {
+    seen: bool,
+    wheel: f32,
+    resize: Option<(u16, u16)>,
+    pictures: pictures::Pictures,
+}
+
+impl ImeState {
+    pub(crate) fn begin_frame(&mut self, window: &mut Window) {
+        self.panes.retain(|_, pane| {
+            if std::mem::take(&mut pane.seen) {
+                return true;
+            }
+            pane.pictures.release(window);
+            false
+        });
+    }
+}
+
+struct Metrics {
+    font: Font,
+    text: Pixels,
+    baseline: Pixels,
+    cell: Size<Pixels>,
+}
+
+impl Metrics {
+    fn measure(window: &Window) -> Self {
+        let font = Font {
+            family: "JetBrainsMono Nerd Font Mono".into(),
+            features: FontFeatures::disable_ligatures(),
+            ..Font::default()
+        };
+        let text = px(14.);
+        let system = window.text_system();
+        let id = system.resolve_font(&font);
+        let advance = system.advance(id, text, 'M').map_or(text, |s| s.width);
+        let scale = window.scale_factor();
+        let snap = |v: Pixels| px((f32::from(v) * scale).round() / scale).max(px(1.));
+        let ascent = system.ascent(id, text);
+        let descent = system.descent(id, text).abs();
+        let cell = size(snap(advance), snap((text * 1.38).max(ascent + descent)));
+        Self {
+            font,
+            text,
+            baseline: (cell.height - ascent - descent) / 2. + ascent,
+            cell,
+        }
+    }
+}
+
+fn extent(bounds: Size<Pixels>, cell: Size<Pixels>) -> (u16, u16) {
+    let columns = ((bounds.width / cell.width).floor() as u16).max(2);
+    let max_rows = (256 * 1024 / usize::from(columns)).min(u16::MAX as usize) as u16;
+    (
+        columns,
+        ((bounds.height / cell.height).floor() as u16).clamp(1, max_rows),
+    )
+}
+
+fn position(
+    origin: Point<Pixels>,
+    cell: Size<Pixels>,
+    (column, row): (usize, usize),
+) -> Point<Pixels> {
+    origin + point(cell.width * column as f32, cell.height * row as f32)
+}
+
+impl Surface {
+    fn resize(
+        &mut self,
+        control: bool,
+        extent: (u16, u16),
+        current: (usize, usize),
+    ) -> Option<TerminalInput> {
+        if !control {
+            self.resize = None;
+            return None;
+        }
+        let (columns, rows) = extent;
+        if current == (usize::from(columns), usize::from(rows)) {
+            self.resize = None;
+            return None;
+        }
+        (self.resize.replace(extent) != Some(extent))
+            .then_some(TerminalInput::Resize { columns, rows })
+    }
 }
 
 pub fn terminal_canvas(
-    grid: TerminalGrid,
-    background: u32,
-    foreground: u32,
-    input: Option<mpsc::Sender<TerminalInput>>,
-) -> impl IntoElement {
-    canvas(
-        move |bounds, _, _| {
-            let extent = grid_extent(bounds.size.width.into(), bounds.size.height.into());
-            if let Some(input) = &input {
-                let _ = input.send(TerminalInput::Resize(extent));
-            }
-            extent
-        },
-        move |bounds, extent, window, cx| {
-            window.paint_quad(fill(bounds, rgb(background)));
-            let line_height = px(CELL_HEIGHT);
-            let cell_width = px(CELL_WIDTH);
-            let visible_rows = extent.rows as usize;
-            for (index, row) in grid.rows.iter().take(visible_rows).enumerate() {
-                if row.is_empty() {
-                    continue;
-                }
-                let run = TextRun {
-                    len: row.len(),
-                    font: Font::default(),
-                    color: rgb(foreground).into(),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
+    frame: Arc<Frame>,
+    theme: ThemeTokens,
+    active: bool,
+    send: Dispatch,
+    window: &mut Window,
+    cx: &mut Context<WorkspaceView>,
+) -> impl IntoElement + use<> {
+    let metrics = Metrics::measure(window);
+    let cell = metrics.cell;
+    let fit = cx.entity();
+    let input = fit.clone();
+    let projection = frame.clone();
+    let target = frame.target.clone();
+    let wheel = cx.listener(move |view, event: &ScrollEvent, _, cx| {
+        if view.blocked() {
+            return;
+        }
+        let lines = match event.delta {
+            ScrollDelta::Pixels(d) => d.y / cell.height,
+            ScrollDelta::Lines(d) => d.y * if cfg!(target_os = "macos") { 3. } else { 1. },
+        };
+        let Some(pane) = view.ime.panes.get_mut(&target) else {
+            return;
+        };
+        pane.wheel += lines;
+        let delta = pane.wheel.trunc() as i32;
+        pane.wheel -= delta as f32;
+        if delta != 0 {
+            view.send
+                .send(Command::Input(target.clone(), TerminalInput::Scroll(delta)));
+        }
+        cx.stop_propagation();
+    });
+    div().size_full().overflow_hidden().on_scroll(wheel).child(
+        canvas(
+            move |bounds, window, cx| {
+                fit.update(cx, |view, _| {
+                    let grid = &projection.grid;
+                    let blocked = view.blocked();
+                    let pane = view.ime.panes.entry(projection.target.clone()).or_default();
+                    pane.seen = true;
+                    if let Some(resize) = pane.resize(
+                        projection.control,
+                        extent(bounds.size, cell),
+                        (grid.columns, grid.lines),
+                    ) {
+                        send.send(Command::Input(projection.target.clone(), resize));
+                    }
+                    let images = pane.pictures.sync(&projection, window);
+                    if active {
+                        let ime = &mut view.ime;
+                        if blocked
+                            || !projection.control
+                            || ime.target.as_ref() != Some(&projection.target)
+                        {
+                            ime.marked.clear();
+                            ime.selected = 0..0;
+                            ime.target = Some(projection.target.clone());
+                        }
+                        ime.caret = Some(Bounds::new(
+                            position(bounds.origin, cell, grid.cursor.unwrap_or_default()),
+                            cell,
+                        ));
+                    }
+                    images
+                })
+            },
+            move |bounds, images, window, cx| {
+                let view = input.read(cx);
+                let accepts = active && frame.control && !view.blocked();
+                let marked = if accepts {
+                    view.ime.marked.as_str()
+                } else {
+                    ""
                 };
-                let shaped =
-                    window
-                        .text_system()
-                        .shape_line(row.clone().into(), px(13.0), &[run], None);
-                let origin = bounds.origin + point(px(0.0), line_height * index as f32);
-                let _ = shaped.paint(
-                    origin,
-                    line_height,
-                    TextAlign::Left,
-                    Some(bounds.size.width),
-                    window,
-                    cx,
-                );
-            }
-            if let Some((row, column)) = grid.cursor
-                && row < visible_rows
-                && column < extent.columns as usize
-            {
-                let origin =
-                    bounds.origin + point(cell_width * column as f32, line_height * row as f32);
-                window.paint_quad(fill(
-                    Bounds::new(origin, size(px(1.5), line_height)),
-                    rgb(foreground),
-                ));
-            }
-        },
+                let warning = if frame.grid.anchor_lost {
+                    Some(view.tr(crate::i18n::Key::HistoryExpiredFollowingOutput))
+                } else if frame.grid.text_truncated
+                    || frame.grid.styles_truncated
+                    || frame.grid.images_truncated
+                {
+                    Some(view.tr(crate::i18n::Key::PartialFrame))
+                } else {
+                    None
+                };
+                if accepts {
+                    window.handle_input(
+                        &view.focus,
+                        ElementInputHandler::new(bounds, input.clone()),
+                        cx,
+                    );
+                }
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    window.paint_quad(fill(bounds, rgb(theme.bg_terminal)));
+                    let mut painter = paint::Painter {
+                        metrics: &metrics,
+                        theme,
+                        bounds,
+                        window,
+                    };
+                    painter.draw(&frame.grid, &images);
+                    if accepts {
+                        painter.cursor(frame.grid.cursor, marked);
+                    }
+                    if let Some(warning) = warning {
+                        painter.warning(warning);
+                    } else if frame.grid.offset > 0 {
+                        painter.warning(&format!("↑ {}", frame.grid.offset));
+                    }
+                });
+            },
+        )
+        .size_full(),
     )
-    .size_full()
 }
 
 #[cfg(test)]
@@ -138,37 +262,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extent_uses_whole_cells_and_never_reports_zero() {
+    fn column_then_row_and_status_bar_recovery() {
+        let cell = size(px(8.), px(16.));
         assert_eq!(
-            grid_extent(CELL_WIDTH * 80.9, CELL_HEIGHT * 24.1),
-            GridExtent {
-                columns: 80,
-                rows: 24
-            }
+            position(point(px(0.), px(0.)), cell, (11, 3)),
+            point(px(88.), px(48.))
         );
-        assert_eq!(
-            grid_extent(0.0, 0.0),
-            GridExtent {
-                columns: 1,
-                rows: 1
-            }
-        );
+        assert_eq!(extent(size(px(640.), px(448.)), cell), (80, 28));
+        assert_eq!(extent(size(px(640.), px(480.)), cell), (80, 30));
+        assert_eq!(extent(size(px(1.), px(1.)), cell), (2, 1));
     }
 
     #[test]
-    fn cursor_and_rows_follow_an_independent_scroll_anchor() {
-        let grid = TerminalGrid {
-            rows: vec!["zero".into(), "one".into(), "two".into()],
-            cursor: Some((2, 4)),
-            ..Default::default()
-        };
-        let extent = GridExtent {
-            columns: 80,
-            rows: 1,
-        };
-        assert_eq!(grid.visible_rows(extent, 1).collect::<Vec<_>>(), ["one"]);
-        assert_eq!(grid.cursor_visible(extent, 1), None);
-        assert_eq!(grid.cursor_visible(extent, 2), Some((0, 4)));
-        assert_eq!(extent.cell_count(), 80);
+    fn only_controlling_view_resizes_and_coalesces_unchanged_extents() {
+        let mut pane = Surface::default();
+        assert!(pane.resize(false, (80, 24), (90, 30)).is_none());
+        assert!(pane.resize(true, (80, 24), (90, 30)).is_some());
+        assert!(pane.resize(true, (80, 24), (90, 30)).is_none());
+        assert!(pane.resize(true, (80, 24), (80, 24)).is_none());
     }
 }

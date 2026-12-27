@@ -2,6 +2,11 @@
 use loom_api::{Reply, ScrollAnchor, TerminalView, ViewKey, ViewportSnapshot};
 use loom_core::{FocusReport, ReadKey};
 
+/// The canvas cannot end a terminal, even when its backend owns the PTY.
+///
+/// ```compile_fail,E0599
+/// fn forbidden(view: &mut loom_ui::UiTerminalView<'_>) { view.kill("t"); }
+/// ```
 pub struct UiTerminalView<'a> {
     backend: &'a mut dyn TerminalView,
     key: &'a ViewKey,

@@ -218,12 +218,26 @@ impl Host {
             None
         };
         let mut shutting_down = false;
+        let local_deadline = (self.state.mode == ProviderMode::Local && self.state.terminating())
+            .then(|| Instant::now() + Duration::from_secs(12));
+        let mut outcome = Ok(());
         while !self.stopped() {
             if !shutting_down && self.signal.as_ref().is_some_and(|s| s.requested()) {
                 shutting_down = true;
                 self.terminate();
             }
-            self.step()?;
+            if local_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                // Keep the running marker. Recovery must distinguish this from a clean stop.
+                outcome = Err(LoomError::new(
+                    ErrorCode::ProviderStopping,
+                    "local_drain_timeout",
+                ));
+                break;
+            }
+            if let Err(error) = self.step() {
+                outcome = Err(error);
+                break;
+            }
         }
         self.state.revoke_all();
         self.server.take();
@@ -235,7 +249,7 @@ impl Host {
         for worker in self.clients.drain(..) {
             let _ = worker.join();
         }
-        Ok(())
+        outcome
     }
 }
 

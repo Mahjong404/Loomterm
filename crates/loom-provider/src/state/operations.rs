@@ -16,6 +16,7 @@ impl State {
         });
         let cwd = cwd.to_str().filter(|path| path.len() <= 1024);
         json!({"terminal_id":id,"running":true,"title":title,"cwd":cwd,"remote":remote,
+        "desktop_control": self.controls.get(id).is_some_and(|c| c.held_by_desktop(self)),
         "control": self.controls.get(id).map(|c| c.status())})
     }
 

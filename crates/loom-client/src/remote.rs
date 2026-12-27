@@ -63,8 +63,7 @@ impl Session {
                 ErrorCode::DeliveryUnknown
                     | ErrorCode::InstanceChanged
                     | ErrorCode::ProtocolMismatch
-                    | ErrorCode::ControlRevoked
-            )
+            ) || (e.code == ErrorCode::ControlRevoked && e.detail == "control_revoked")
         }) {
             self.close();
         }

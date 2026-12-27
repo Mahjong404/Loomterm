@@ -5,9 +5,28 @@ use gpui::{
     App, AppContext, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, bounds, px,
     size,
 };
-use loom_protocol::Action;
-use loom_ui::{TerminalGrid, TerminalInput, WorkspaceView};
-use std::{sync::mpsc, time::Duration};
+mod worker;
+use loom_ui::{Command, Dispatch, WorkspaceView};
+use std::sync::{Arc, Mutex, mpsc};
+
+struct WorkerStop {
+    commands: mpsc::Sender<Command>,
+    handle: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl WorkerStop {
+    fn finish(&self) {
+        // Serialize the normal close, OS quit and event-loop return paths.
+        // This thread only sends nonblocking updates and never waits for GPUI.
+        let mut handle = self.handle.lock().expect("worker shutdown lock");
+        if let Some(worker) = handle.take() {
+            let _ = self.commands.send(Command::Shutdown);
+            if worker.join().is_err() {
+                eprintln!("Desktop provider worker panicked");
+            }
+        }
+    }
+}
 
 #[cfg(target_os = "linux")]
 fn application() -> gpui::Application {
@@ -19,122 +38,97 @@ fn application() -> gpui::Application {
 }
 
 fn main() {
+    let explicit = std::env::args_os()
+        .skip_while(|a| a != "--data-root")
+        .nth(1)
+        .map(std::path::PathBuf::from);
+    let root = loom_platform::resolve_root(explicit.as_deref());
+    let prefs = root
+        .as_ref()
+        .ok()
+        .and_then(|r| std::fs::read(r.join("desktop.json")).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
     let (input, events) = mpsc::channel();
     let (publish, updates) = async_channel::bounded(1);
-    let worker = std::thread::spawn(move || {
-        let root = loom_platform::resolve_root(None)?;
-        let mut host = backend::Backend::open(&root)?;
-        let mode = if matches!(host, backend::Backend::Local(_)) {
-            "Local"
-        } else {
-            "Service"
-        };
-        let mut cursor = None;
-        let mut key = None;
-        let mut extent = None;
-        let mut dirty = true;
-        let mut changed = true;
-        while host.step()? && !publish.is_closed() {
-            if changed {
-                let layout = host.request(Action::Layout)?;
-                let target = layout["metadata"].as_object().and_then(|m| m.keys().next());
-                if target != key.as_ref().map(|k: &loom_api::ViewKey| &k.terminal_id) {
-                    key = target.map(|t| host.subscribe(t, true)).transpose()?;
-                    extent = None;
-                }
-                changed = false;
-                dirty = true;
-            }
-            if dirty {
-                let grid = if let Some(k) = &key {
-                    let f = host.view(k).snapshot()?;
-                    TerminalGrid {
-                        rows: f.rows,
-                        cursor: f.cursor,
-                        columns: f.columns,
-                        lines: f.lines,
-                    }
-                } else {
-                    TerminalGrid::default()
-                };
-                let _ = publish.force_send((mode, grid));
-                dirty = false;
-            }
-            match events.recv_timeout(Duration::from_millis(10)) {
-                Ok(event) => {
-                    if let Some(k) = &key {
-                        let mut view = host.view(k);
-                        match event {
-                            TerminalInput::Key { key, modifiers } => {
-                                view.key(key, modifiers)?;
-                                dirty = true;
-                            }
-                            TerminalInput::Resize(e) if extent != Some(e) => {
-                                view.resize(e.columns, e.rows)?;
-                                extent = Some(e);
-                                dirty = true;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
-            let page = host.request(Action::Watch {
-                target: None,
-                cursor,
-                timeout_ms: 0,
-            })?;
-            cursor = page["cursor"].as_str().map(str::to_owned);
-            for event in page["events"].as_array().into_iter().flatten() {
-                if event["kind"] == "frame" {
-                    dirty = true
-                } else {
-                    changed = true
-                }
-            }
-        }
-        Ok::<_, loom_core::LoomError>(())
+    let wake = input.clone();
+    let worker = std::thread::spawn(move || worker::run(root, events, wake, publish));
+    let stop = Arc::new(WorkerStop {
+        commands: input.clone(),
+        handle: Mutex::new(Some(worker)),
     });
-    application().run(move |cx: &mut App| {
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds(
-                gpui::point(px(80.), px(80.)),
-                size(px(1440.), px(900.)),
-            ))),
-            window_min_size: Some(size(px(420.), px(320.))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Loomterm".into()),
-                appears_transparent: true,
-                traffic_light_position: None,
-            }),
-            window_decorations: Some(WindowDecorations::Client),
-            ..Default::default()
-        };
-        let opening = cx.open_window(options, move |window, cx| {
-            window.set_app_id("io.loomterm.Loomterm");
-            cx.new(|cx| {
-                let mut view = WorkspaceView::new(window, cx);
-                view.set_terminal_input(input);
-                view
-            })
-        });
-        cx.spawn(async move |cx| {
-            let Ok(window) = opening.await else { return };
-            while let Ok((mode, grid)) = updates.recv().await {
-                if window
-                    .update(cx, |view, _, cx| view.set_terminal_snapshot(mode, grid, cx))
-                    .is_err()
+    let close = stop.clone();
+    application()
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .with_assets(loom_ui::Assets)
+        .run(move |cx: &mut App| {
+            loom_ui::init_components(cx).expect("initialize Ely components");
+            loom_ui::register_fonts(cx);
+            cx.on_system_notification_response(|response, cx| {
+                for handle in cx
+                    .windows()
+                    .into_iter()
+                    .filter_map(|w| w.downcast::<WorkspaceView>())
                 {
-                    break;
+                    let _ = handle.update(cx, |view, window, cx| {
+                        view.open_alert(&response.tag, window, cx)
+                    });
                 }
-            }
-        })
-        .detach();
-    });
-    if let Ok(Err(e)) = worker.join() {
-        eprintln!("Desktop: {}", e.detail);
-    }
+            });
+            // NSApplication termination may never unwind Application::run.
+            // Release the Local writer lock before asking the OS to quit.
+            let quitting = close.clone();
+            cx.on_app_quit(move |_| {
+                quitting.finish();
+                std::future::ready(())
+            })
+            .detach();
+            cx.on_window_closed(move |cx, _| {
+                if !cx.windows().is_empty() {
+                    return;
+                }
+                let close = close.clone();
+                let finished = cx
+                    .background_executor()
+                    .spawn(async move { close.finish() });
+                cx.spawn(async move |cx| {
+                    finished.await;
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            })
+            .detach();
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds(
+                    gpui::point(px(80.), px(80.)),
+                    size(px(1440.), px(900.)),
+                ))),
+                window_min_size: Some(size(px(420.), px(320.))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Loomterm".into()),
+                    appears_transparent: true,
+                    traffic_light_position: cfg!(target_os = "macos")
+                        .then(|| gpui::point(px(14.), px(16.))),
+                }),
+                window_decorations: Some(WindowDecorations::Client),
+                ..Default::default()
+            };
+            let opening = cx.open_window(options, move |window, cx| {
+                window.set_app_id("io.loomterm.Loomterm");
+                cx.new(|cx| WorkspaceView::new(Dispatch(input), prefs, window, cx))
+            });
+            cx.spawn(async move |cx| {
+                let window = opening.await.expect("open Loomterm Desktop");
+                while let Ok(state) = updates.recv().await {
+                    if window
+                        .update(cx, |view, _, cx| view.apply(state, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        });
+    stop.finish();
 }

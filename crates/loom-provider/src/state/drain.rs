@@ -24,6 +24,9 @@ impl State {
         self.journal.publish("drain", "", None);
     }
 
+    pub fn terminating(&self) -> bool {
+        matches!(self.phase, Phase::Terminate(_))
+    }
     pub fn closed(&self) -> bool {
         matches!(self.phase, Phase::Closed)
     }
@@ -67,7 +70,9 @@ impl State {
                 self.transition(Phase::Ready);
                 self.idle = Instant::now();
             }
-            Phase::Wait(_) if create => return Err(stopping()),
+            Phase::Wait(_) if create || matches!(action, Action::Run { .. }) => {
+                return Err(stopping());
+            }
             Phase::Failed if create => return Err(stopping()),
             Phase::Terminate(_)
                 if create

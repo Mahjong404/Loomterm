@@ -1,22 +1,28 @@
 //! Provider capabilities without transport framing or runtime handles.
 #![forbid(unsafe_code)]
 
-use loom_core::{AgentStateRecord, FocusReport, LoomError, Policy, ReadKey, TerminalId, Workspace};
+use loom_core::{
+    AgentStateRecord, Axis, FocusReport, LoomError, PaneId, Policy, ReadKey, RepositoryGroup,
+    TerminalId, Workspace,
+};
+use std::{collections::BTreeMap, path::PathBuf};
 
 pub type Reply<T> = Result<T, LoomError>;
 
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct TerminalSummary {
-    pub terminal_id: TerminalId,
-    pub title: String,
-    pub running: bool,
+#[derive(serde::Deserialize)]
+pub struct PolicySnapshot {
+    pub policy: Policy,
+    pub policy_rev: u64,
+    pub policy_error: Option<LoomError>,
 }
 
 pub trait WorkspaceRead {
-    fn list(&self) -> Reply<Vec<TerminalSummary>>;
-    fn layout(&self) -> Reply<Workspace>;
-    fn inspect(&self, terminal_id: &str) -> Reply<TerminalSummary>;
-    fn agents(&self, terminal_id: &str) -> Reply<Vec<AgentStateRecord>>;
+    /// Layout and its display metadata must come from one provider snapshot.
+    type Metadata;
+    fn layout(&mut self) -> Reply<(Workspace, Self::Metadata)>;
+    fn policy(&mut self) -> Reply<PolicySnapshot>;
+    fn agents(&mut self) -> Reply<Vec<AgentStateRecord>>;
+    fn repositories(&mut self, layout_rev: u64) -> Reply<BTreeMap<String, RepositoryGroup>>;
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -105,6 +111,10 @@ pub trait TerminalControl {
 /// ```
 /// ```compile_fail,E0599
 /// use loom_api::{TerminalView, WorkspaceAdmin};
+/// fn forbidden(view:&mut dyn TerminalView) { view.close("pane".into(), true, 1); }
+/// ```
+/// ```compile_fail,E0599
+/// use loom_api::TerminalView;
 /// fn forbidden(view:&mut dyn TerminalView) { view.kill("terminal"); }
 /// ```
 /// ```compile_fail,E0599
@@ -119,24 +129,36 @@ pub trait TerminalView: TerminalViewSurface + TerminalControl {}
 impl<T: TerminalViewSurface + TerminalControl + ?Sized> TerminalView for T {}
 
 #[derive(Debug, Clone, Eq, PartialEq)]
-pub struct CreateTerminal {
-    pub request_id: String,
-    pub argv: Vec<String>,
-    pub background: bool,
+pub enum Placement {
+    Tab { background: bool },
+    Split { target: PaneId, axis: Axis },
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
+pub struct CreateTerminal {
+    pub expected_layout_rev: u64,
+    pub argv: Vec<String>,
+    pub cwd: PathBuf,
+    pub placement: Placement,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, serde::Deserialize)]
 pub struct CreatedTerminal {
     pub terminal_id: TerminalId,
     pub layout_saved: bool,
     pub storage_err: Option<LoomError>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApprovalDecision {
+    Deny,
+    Once,
+    Session,
+}
+
 pub trait WorkspaceAdmin {
-    fn create(&self, request: CreateTerminal) -> Reply<CreatedTerminal>;
-    fn close(&self, terminal_id: &str) -> Reply<()>;
-    fn kill(&self, terminal_id: &str) -> Reply<()>;
-    fn decide(&self, approval_id: &str, approved: bool) -> Reply<()>;
-    fn policy(&self) -> Reply<(u64, Policy)>;
-    fn change_policy(&self, expected_rev: u64, policy: Policy) -> Reply<u64>;
+    fn create(&mut self, request: CreateTerminal) -> Reply<CreatedTerminal>;
+    fn close(&mut self, pane: PaneId, terminate: bool, expected_layout_rev: u64) -> Reply<()>;
+    fn decide(&mut self, approval_id: String, decision: ApprovalDecision) -> Reply<()>;
+    fn change_policy(&mut self, expected_rev: u64, policy: Policy) -> Reply<u64>;
 }

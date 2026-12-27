@@ -62,6 +62,8 @@ fn local(path: &Path) -> Option<PathBuf> {
     {
         return None;
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    local_mount(path, false)?;
     let mut here = PathBuf::new();
     for component in path.components() {
         here.push(component);
@@ -78,7 +80,15 @@ fn local(path: &Path) -> Option<PathBuf> {
                     }
                 }
                 #[cfg(unix)]
-                if meta.is_symlink() && !matches!(here.to_str()?, "/tmp" | "/var" | "/etc") {
+                if meta.is_symlink() {
+                    #[cfg(target_os = "macos")]
+                    if matches!(here.to_str()?, "/tmp" | "/var" | "/etc") {
+                        local_mount(
+                            &Path::new("/private").join(path.strip_prefix("/").ok()?),
+                            false,
+                        )?;
+                        continue;
+                    }
                     return None;
                 }
             }
@@ -187,32 +197,107 @@ fn git(path: &Path, args: &[&str], cancelled: &dyn Fn() -> bool) -> Option<(i32,
     (result.len() <= MAX_BYTES).then_some((code, result))
 }
 
+fn read_local(path: &Path) -> Option<String> {
+    let path = local(path)?;
+    if !path.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(MAX_BYTES as u64 + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() <= MAX_BYTES).then_some(text)
+}
+
+// Check the common directory before invoking even rev-parse. Linked
+// worktrees conventionally use "../.." relative to .git/worktrees/<name>.
+fn check_repository(dir: &Path) -> Option<()> {
+    let dir = local(dir)?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    local_mount(&dir, true)?;
+    local(&dir.join("HEAD"))?;
+    let pointer = dir.join("commondir");
+    let common = match fs::symlink_metadata(&pointer) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir,
+        Ok(_) => {
+            let text = read_local(&pointer)?;
+            let common = match text.trim_end() {
+                "../.." | "..\\.." => dir.parent()?.parent()?.to_owned(),
+                other => dir.join(other),
+            };
+            local(&common)?
+        }
+        _ => return None,
+    };
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    local_mount(&common, true)?;
+    local(&common.join("refs"))?;
+    local(&common.join("objects"))?;
+    let info = common.join("objects/info");
+    match fs::symlink_metadata(&info) {
+        Ok(_) => {
+            local(&info)?;
+            if !matches!(fs::symlink_metadata(info.join("alternates")), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+            {
+                return None;
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    let config = read_local(&common.join("config"))?.to_ascii_lowercase();
+    // These can select external paths, include further config or execute
+    // conversion drivers while git status compares the working tree.
+    for line in config
+        .trim_start_matches('\u{feff}')
+        .split(['\n', ']'])
+        .map(str::trim_start)
+    {
+        if [
+            "[include",
+            "[filter",
+            "worktree",
+            "attributesfile",
+            "excludesfile",
+            "alternaterefscommand",
+        ]
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
 fn has_repository(path: &Path) -> Option<bool> {
     local(path)?;
     for parent in path.ancestors() {
         let dot = parent.join(".git");
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        local_mount(&dot, true)?;
         match fs::symlink_metadata(&dot) {
             Ok(meta) => {
                 local(&dot)?;
                 if meta.is_file() {
-                    let mut text = String::new();
-                    fs::File::open(&dot)
-                        .ok()?
-                        .take(4097)
-                        .read_to_string(&mut text)
-                        .ok()?;
+                    let text = read_local(&dot)?;
                     let target = text.trim().strip_prefix("gitdir: ")?;
-                    local(&parent.join(target))?;
+                    check_repository(&parent.join(target))?;
                 } else if !meta.is_dir() {
                     return None;
                 } else {
                     // A directory named .git is not necessarily a repository.
                     // Match Git discovery without spawning it for ordinary folders.
                     let head = dot.join("HEAD");
-                    if !head.try_exists().ok()? {
-                        continue;
+                    match fs::symlink_metadata(&head) {
+                        Ok(meta) if meta.is_file() => {
+                            check_repository(&dot)?;
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        _ => return None,
                     }
-                    local(&head)?;
                 }
                 return Some(true);
             }
@@ -269,7 +354,12 @@ fn status(path: &Path, cancelled: &dyn Fn() -> bool) -> Option<Value> {
         return None;
     };
     let root = root.trim_end();
-    local(Path::new(root))?;
+    let checked = local(Path::new(root))?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    local_mount(&checked, true)?;
+    if !local(path)?.starts_with(checked) {
+        return None;
+    }
     let (0, rows) = git(
         path,
         &[
@@ -297,6 +387,16 @@ fn status(path: &Path, cancelled: &dyn Fn() -> bool) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn repository_discovery_rejects_dangling_head_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let dot = dir.path().join(".git");
+        fs::create_dir(&dot).unwrap();
+        std::os::unix::fs::symlink("missing", dot.join("HEAD")).unwrap();
+        assert_eq!(has_repository(dir.path()), None);
+    }
+
     #[test]
     fn folder_probe_rejects_traversal_and_cancels() {
         let dir = tempfile::tempdir().unwrap();
@@ -312,6 +412,27 @@ mod tests {
             repository(root, "host", &|| false),
             Some(RepositoryProbe::Unassociated)
         );
+    }
+
+    #[test]
+    fn repository_rejects_indirect_configuration_before_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let dot = dir.path().join(".git");
+        fs::create_dir_all(dot.join("objects")).unwrap();
+        fs::create_dir(dot.join("refs")).unwrap();
+        fs::write(dot.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        for config in [
+            "[InCludeIf \"gitdir:*\"]",
+            "[filter \"test\"]",
+            "[extensions]\nworktreeConfig=true",
+        ] {
+            fs::write(dot.join("config"), config).unwrap();
+            assert_eq!(has_repository(dir.path()), None);
+        }
+        fs::write(dot.join("config"), "[core]\nbare=false").unwrap();
+        assert_eq!(has_repository(dir.path()), Some(true));
+        fs::write(dot.join("commondir"), "//untrusted/path").unwrap();
+        assert_eq!(has_repository(dir.path()), None);
     }
 
     #[test]

@@ -428,3 +428,71 @@ fn revocation_closes_a_parked_watch_within_budget() {
 
 #[path = "workspace_test.rs"]
 mod workspace_test;
+
+#[test]
+fn exited_view_does_not_end_sibling_control_and_drain_blocks_run() {
+    let dir = enrolled();
+    let root = dir.path();
+    let mut service = ServiceHost::open(root).unwrap();
+    with_cleanup(service.host(), |host| {
+        let first = feed_image(host, root);
+        let second = feed_image(host, root);
+        drive(host, || {
+            let client = RemoteBackend::connect(root).unwrap();
+            client.subscribe(&first, "first", true).unwrap();
+            client.subscribe(&second, "second", true).unwrap();
+            let lease = client.gui_lease_id().unwrap();
+            client.snapshot("first").unwrap();
+            client
+                .request(Action::AccessHandback {
+                    target: first.clone(),
+                })
+                .unwrap();
+            let layout = client.request(Action::Layout).unwrap();
+            assert_eq!(layout["metadata"][&first]["control"]["handed_back"], true);
+            assert_eq!(
+                client
+                    .request(Action::Resize {
+                        target: first.clone(),
+                        view_id: "first".into(),
+                        columns: 84,
+                        rows: 31
+                    })
+                    .unwrap_err()
+                    .code,
+                ErrorCode::AccessDenied
+            );
+            client.request(Action::Kill { target: first }).unwrap();
+            let deadline = Instant::now() + TIMEOUT;
+            while client.request(Action::Status).unwrap()["active"] != 1 {
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(client.snapshot("first").is_err());
+            client.unsubscribe("first").unwrap();
+            assert_eq!(client.gui_lease_id().unwrap(), lease);
+            client.request(Action::StopWait).unwrap();
+            assert_eq!(
+                client
+                    .request(Action::Run {
+                        target: second.clone(),
+                        command: "echo NEVER".into()
+                    })
+                    .unwrap_err()
+                    .code,
+                ErrorCode::ProviderStopping
+            );
+            client
+                .request(Action::Resize {
+                    target: second,
+                    view_id: "second".into(),
+                    columns: 92,
+                    rows: 26,
+                })
+                .unwrap();
+            client.snapshot("second").unwrap();
+            client.request(Action::StopCancel).unwrap();
+            client.unsubscribe("second").unwrap();
+        });
+    });
+}

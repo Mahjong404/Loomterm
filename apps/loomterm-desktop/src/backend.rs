@@ -1,11 +1,18 @@
-use loom_api::{TerminalView, ViewKey};
+use loom_api::{
+    ApprovalDecision, CreateTerminal, CreatedTerminal, Placement, PolicySnapshot, TerminalView,
+    ViewKey, WorkspaceAdmin, WorkspaceRead,
+};
 use loom_client::RemoteBackend;
-use loom_core::{ErrorCode, LoomError, ProviderMode};
+use loom_core::{
+    AgentStateRecord, ErrorCode, LoomError, PaneId, Policy, ProviderMode, RepositoryGroup,
+    Workspace,
+};
 use loom_platform::{offline_policy, probe};
 use loom_protocol::{Action, Response, Result};
 use loom_provider::LocalBackend;
 use loom_ui::UiTerminalView;
-use std::path::Path;
+use serde_json::Value;
+use std::{collections::BTreeMap, path::Path};
 pub enum Backend {
     Local(Box<LocalBackend>),
     Remote(RemoteBackend),
@@ -35,6 +42,22 @@ impl Backend {
         match self {
             Self::Local(b) => b.action(action),
             Self::Remote(b) => b.request(action),
+        }
+    }
+    pub fn gui_lease_id(&self) -> Result<String> {
+        match self {
+            Self::Local(b) => Ok(b.gui_lease_id().into()),
+            Self::Remote(b) => b.gui_lease_id(),
+        }
+    }
+    pub fn unsubscribe(&mut self, view_id: &str) -> Result<()> {
+        match self {
+            Self::Local(b) => b
+                .action(Action::Unsubscribe {
+                    view_id: view_id.into(),
+                })
+                .map(drop),
+            Self::Remote(b) => b.unsubscribe(view_id),
         }
     }
     pub fn subscribe(&mut self, target: &str, control: bool) -> Result<ViewKey> {
@@ -84,5 +107,180 @@ impl Drop for Backend {
                 eprintln!("Local shutdown failed: {}", err.detail);
             }
         }
+    }
+}
+
+fn malformed(field: &'static str) -> LoomError {
+    LoomError::new(ErrorCode::ProtocolMismatch, field)
+}
+
+impl WorkspaceRead for Backend {
+    type Metadata = Value;
+
+    fn layout(&mut self) -> Result<(Workspace, Value)> {
+        let mut reply = self.request(Action::Layout)?;
+        let workspace = serde_json::from_value(reply["workspace"].take())
+            .map_err(|_| malformed("workspace"))?;
+        if !reply["metadata"].is_object() {
+            return Err(malformed("metadata"));
+        }
+        Ok((workspace, reply["metadata"].take()))
+    }
+
+    fn policy(&mut self) -> Result<PolicySnapshot> {
+        serde_json::from_value(self.request(Action::Policy)?).map_err(|_| malformed("policy"))
+    }
+
+    fn agents(&mut self) -> Result<Vec<AgentStateRecord>> {
+        let mut reply = self.request(Action::AgentList { target: None })?;
+        serde_json::from_value(reply["agents"].take()).map_err(|_| malformed("agents"))
+    }
+
+    fn repositories(&mut self, layout_rev: u64) -> Result<BTreeMap<String, RepositoryGroup>> {
+        let mut reply = self.request(Action::RepoStatus)?;
+        if reply["layout_rev"]
+            .as_u64()
+            .ok_or_else(|| malformed("layout_rev"))?
+            != layout_rev
+        {
+            // A concurrent layout edit invalidates the groups, never the desktop lease.
+            return Err(LoomError::new(ErrorCode::Busy, "layout_changed"));
+        }
+        serde_json::from_value(reply["groups"].take()).map_err(|_| malformed("groups"))
+    }
+}
+
+impl WorkspaceAdmin for Backend {
+    fn create(&mut self, request: CreateTerminal) -> Result<CreatedTerminal> {
+        let CreateTerminal {
+            expected_layout_rev,
+            argv,
+            cwd,
+            placement,
+        } = request;
+        let action = match placement {
+            Placement::Tab { background } => Action::New {
+                expected_layout_rev,
+                argv,
+                cwd,
+                background,
+            },
+            Placement::Split { target, axis } => Action::PaneSplit {
+                expected_layout_rev,
+                argv,
+                cwd,
+                target,
+                axis,
+            },
+        };
+        serde_json::from_value(self.request(action)?).map_err(|_| malformed("created_terminal"))
+    }
+
+    fn close(&mut self, target: PaneId, terminate: bool, expected_layout_rev: u64) -> Result<()> {
+        self.request(Action::PaneClose {
+            target,
+            terminate,
+            expected_layout_rev,
+        })
+        .map(drop)
+    }
+
+    fn decide(&mut self, target: String, decision: ApprovalDecision) -> Result<()> {
+        let mode = match decision {
+            ApprovalDecision::Deny => return self.request(Action::AccessDeny { target }).map(drop),
+            ApprovalDecision::Once => "once",
+            ApprovalDecision::Session => "session",
+        };
+        self.request(Action::AccessApprove {
+            target,
+            mode: mode.into(),
+        })
+        .map(drop)
+    }
+
+    fn change_policy(&mut self, expected_rev: u64, policy: Policy) -> Result<u64> {
+        self.request(Action::PolicyUpdate {
+            expected_rev,
+            policy,
+        })?["policy_rev"]
+            .as_u64()
+            .ok_or_else(|| malformed("policy_rev"))
+    }
+}
+
+impl Backend {
+    // Only commands emitted by workspace chrome may cross this boundary.
+    pub fn apply_action(&mut self, action: Action) -> Result<Option<CreatedTerminal>> {
+        match action {
+            Action::New {
+                expected_layout_rev,
+                argv,
+                cwd,
+                background,
+            } => {
+                return self
+                    .create(CreateTerminal {
+                        expected_layout_rev,
+                        argv,
+                        cwd,
+                        placement: Placement::Tab { background },
+                    })
+                    .map(Some);
+            }
+            Action::PaneSplit {
+                expected_layout_rev,
+                argv,
+                cwd,
+                target,
+                axis,
+            } => {
+                return self
+                    .create(CreateTerminal {
+                        expected_layout_rev,
+                        argv,
+                        cwd,
+                        placement: Placement::Split { target, axis },
+                    })
+                    .map(Some);
+            }
+            Action::PaneClose {
+                target,
+                terminate,
+                expected_layout_rev,
+            } => self.close(target, terminate, expected_layout_rev)?,
+            Action::AccessApprove { target, mode } => self.decide(
+                target,
+                match mode.as_str() {
+                    "once" => ApprovalDecision::Once,
+                    "session" => ApprovalDecision::Session,
+                    _ => return Err(malformed("approval_mode")),
+                },
+            )?,
+            Action::AccessDeny { target } => self.decide(target, ApprovalDecision::Deny)?,
+            Action::PolicyUpdate {
+                expected_rev,
+                policy,
+            } => {
+                self.change_policy(expected_rev, policy)?;
+            }
+            Action::AccessHandback { .. }
+            | Action::AccessRevoke { .. }
+            | Action::TabAttach { .. }
+            | Action::PaneAttach { .. }
+            | Action::PaneDetach { .. }
+            | Action::PanelCancel { .. }
+            | Action::StopWait
+            | Action::StopTerminate
+            | Action::StopCancel => {
+                self.request(action)?;
+            }
+            _ => {
+                return Err(LoomError::new(
+                    ErrorCode::AccessDenied,
+                    "unsupported_desktop_command",
+                ));
+            }
+        }
+        Ok(None)
     }
 }

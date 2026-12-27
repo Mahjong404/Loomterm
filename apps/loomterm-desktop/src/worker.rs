@@ -1,0 +1,500 @@
+use crate::backend::Backend;
+use loom_api::{ScrollAnchor, ViewKey, WorkspaceRead};
+use loom_core::{ErrorCode, LoomError};
+use loom_protocol::{Action, Result};
+use loom_ui::{Command, DesktopState, Frame, TerminalInput};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
+struct Binding {
+    key: ViewKey,
+    control: bool,
+    epoch: u64,
+    size: Option<(u16, u16)>,
+}
+struct Worker {
+    host: Backend,
+    root: PathBuf,
+    bindings: BTreeMap<String, Binding>,
+    visible: Vec<String>,
+    dirty: BTreeSet<String>,
+    state: DesktopState,
+    panel: Option<Action>,
+    serial: u64,
+    binding_epoch: u64,
+    refresh: bool,
+    changed: bool,
+    last: Instant,
+}
+fn invalid() -> LoomError {
+    LoomError::new(ErrorCode::ProtocolMismatch, "invalid_desktop_state")
+}
+
+impl Worker {
+    fn new(root: &Path) -> Result<Self> {
+        let host = Backend::open(root)?;
+        let gui_lease_id = host.gui_lease_id()?;
+        Ok(Self {
+            host,
+            root: root.into(),
+            bindings: Default::default(),
+            visible: vec![],
+            dirty: Default::default(),
+            state: DesktopState {
+                gui_lease_id,
+                ..Default::default()
+            },
+            panel: None,
+            binding_epoch: 0,
+            serial: 0,
+            refresh: true,
+            changed: true,
+            last: Instant::now(),
+        })
+    }
+    fn select(&mut self, target: &str) {
+        self.serial += 1;
+        self.state.selection = Some((self.serial, target.into()));
+    }
+    fn refresh(&mut self) -> Result<()> {
+        let status = self.host.request(Action::Status)?;
+        let (workspace, metadata) = self.host.layout()?;
+        let policy = self.host.policy()?;
+        let agents = self.host.agents()?;
+        let access = self.host.request(Action::AccessStatus)?;
+        let groups = self.host.repositories(workspace.layout_rev)?;
+        let s = &mut self.state;
+        s.policy = policy.policy;
+        s.policy_rev = policy.policy_rev;
+        s.policy_error = policy.policy_error.map(|e| e.detail);
+        s.agents = agents;
+        s.groups = groups;
+        s.status = status;
+        s.metadata = metadata;
+        s.access = access;
+        s.workspace = workspace;
+        // An Owner may have transferred control over a separate CLI
+        // connection. Only freshly loaded metadata may downgrade a binding.
+        for (id, b) in &mut self.bindings {
+            if b.control && s.metadata[id]["desktop_control"] != true {
+                b.control = false;
+                b.size = None;
+                s.frames.remove(id);
+                self.dirty.insert(id.clone());
+            }
+        }
+        self.last = Instant::now();
+        self.refresh = false;
+        self.changed = true;
+        self.reconcile();
+        Ok(())
+    }
+    fn reconcile(&mut self) {
+        let gone = self
+            .bindings
+            .keys()
+            .filter(|t| self.state.metadata[*t]["running"] != true || !self.visible.contains(t))
+            .cloned()
+            .collect::<Vec<_>>();
+        for t in gone {
+            if let Err(e) = self.host.unsubscribe(&self.bindings[&t].key.view_id) {
+                self.error(e);
+                continue;
+            }
+            self.state.frames.remove(&t);
+            self.dirty.remove(&t);
+            self.bindings.remove(&t);
+        }
+        for id in &self.visible {
+            if self.state.metadata[id]["running"] != true || self.bindings.contains_key(id) {
+                continue;
+            }
+            let meta = &self.state.metadata[id];
+            let control = meta["control"]["handed_back"] != true
+                && (meta["control"]["holder"].is_null() || meta["desktop_control"] == true);
+            let subscription = match self.host.subscribe(id, control) {
+                Err(e) if control && e.code == ErrorCode::Busy => {
+                    self.host.subscribe(id, false).map(|key| (key, false))
+                }
+                result => result.map(|key| (key, control)),
+            };
+            let (key, control) = match subscription {
+                Ok(pair) => pair,
+                Err(e) => {
+                    self.state.error = Some(format!("{id} · {}", e.detail));
+                    continue;
+                }
+            };
+            self.binding_epoch += 1;
+            self.bindings.insert(
+                id.clone(),
+                Binding {
+                    key,
+                    epoch: self.binding_epoch,
+                    control,
+                    size: None,
+                },
+            );
+            self.dirty.insert(id.clone());
+        }
+        self.changed = true;
+    }
+    fn paint(&mut self, target: String) -> Result<()> {
+        let Some(b) = self.bindings.get(&target) else {
+            return Ok(());
+        };
+        let mut view = self.host.view(&b.key);
+        let grid = view.snapshot()?;
+        let old = self.state.frames.get(&target);
+        let mut pixels = BTreeMap::new();
+        for image in &grid.images {
+            let v = image.version;
+            if pixels.contains_key(&v) {
+                continue;
+            }
+            let data = match old.and_then(|f| f.pixels.get(&v)) {
+                Some(data) => data.clone(),
+                None => Arc::new(view.image(grid.revision, v)?),
+            };
+            pixels.insert(v, data);
+        }
+        self.state.frames.insert(
+            target.clone(),
+            Arc::new(Frame {
+                target,
+                binding_epoch: b.epoch,
+                grid,
+                pixels,
+                control: b.control,
+            }),
+        );
+        self.changed = true;
+        Ok(())
+    }
+    fn panel(&mut self, action: Action) {
+        let (path, generation) = match &action {
+            Action::GitStatus { path, generation }
+            | Action::FilesList {
+                path, generation, ..
+            } => (path.clone(), *generation),
+            _ => return,
+        };
+        self.state.panel = self.host.request(action.clone()).unwrap_or_else(
+            |e| json!({"error":e.detail,"generation":generation,"path":path,"pending":false}),
+        );
+        self.panel = (self.state.panel["pending"] == true).then_some(action);
+        self.changed = true;
+    }
+    fn command(&mut self, cmd: Command) -> Result<()> {
+        match cmd {
+            Command::Preferences(prefs) => {
+                let file = self.root.join("desktop.json");
+                let tmp = file.with_extension("json.tmp");
+                std::fs::write(
+                    &tmp,
+                    serde_json::to_vec_pretty(&prefs).map_err(|_| invalid())?,
+                )
+                .and_then(|()| std::fs::rename(tmp, file))
+                .map_err(|_| LoomError::new(ErrorCode::StorageFault, "desktop_preferences"))?;
+            }
+            Command::Action(query @ (Action::FilesList { .. } | Action::GitStatus { .. })) => {
+                self.panel(query)
+            }
+            Command::Action(action) => {
+                if matches!(action, Action::PanelCancel { .. }) {
+                    self.panel = None;
+                }
+                let handback = if let Action::AccessHandback { target } = &action {
+                    Some(target.clone())
+                } else {
+                    None
+                };
+                let created = self.host.apply_action(action)?;
+                self.state.error = None;
+                if let Some(receipt) = created {
+                    self.select(&receipt.terminal_id);
+                    if let Some(e) = receipt.storage_err {
+                        self.error(e);
+                    }
+                }
+                if let Some(target) = handback
+                    && let Some(b) = self.bindings.get_mut(&target)
+                {
+                    b.control = false;
+                    b.size = None;
+                    self.state.frames.remove(&target);
+                    self.changed = true;
+                    self.dirty.insert(target);
+                }
+                self.refresh = true;
+            }
+            Command::Visible(ids) => {
+                self.visible = ids;
+                // Resolve ownership again before attaching a newly visible
+                // tab, including handbacks initiated by a different client.
+                self.refresh = true;
+            }
+            Command::Input(id, input) => {
+                let Some(b) = self.bindings.get_mut(&id) else {
+                    return Ok(());
+                };
+                if !self.visible.contains(&id)
+                    || (!b.control && !matches!(input, TerminalInput::Scroll(_)))
+                {
+                    return Ok(());
+                }
+                let mut view = self.host.view(&b.key);
+                match input {
+                    TerminalInput::Resize { columns, rows } => {
+                        if b.size == Some((columns, rows)) {
+                            return Ok(());
+                        }
+                        view.resize(columns, rows)?;
+                        b.size = Some((columns, rows));
+                    }
+                    TerminalInput::Scroll(d) => view.scroll(if d == 0 {
+                        ScrollAnchor::Tail
+                    } else {
+                        ScrollAnchor::Relative(d)
+                    })?,
+                    TerminalInput::Paste { revision, text } => view.paste(revision, text)?,
+                    TerminalInput::Key { key, modifiers } => view.key(key, modifiers)?,
+                }
+                self.dirty.insert(id);
+            }
+            Command::Focus(report, key) => {
+                if let Some(b) = self.bindings.get(&key.terminal_id) {
+                    self.host.view(&b.key).focus(&report, &key)?;
+                }
+            }
+            Command::TakeControl(id) => {
+                if self.visible.contains(&id)
+                    && let Some(b) = self.bindings.get_mut(&id)
+                    && !b.control
+                {
+                    b.key = self.host.subscribe(&id, true)?;
+                    self.state.error = None;
+                    self.binding_epoch += 1;
+                    b.epoch = self.binding_epoch;
+                    b.size = None;
+                    b.control = true;
+                    self.refresh = true;
+                    self.dirty.insert(id);
+                }
+            }
+            Command::Shutdown | Command::Wake => {}
+        }
+        Ok(())
+    }
+    fn event(&mut self, page: Value) {
+        for e in page["events"].as_array().into_iter().flatten() {
+            let target = e["terminal_id"].as_str().unwrap_or_default();
+            match e["kind"].as_str().unwrap_or_default() {
+                "snapshot" => {
+                    // The first page after cursor expiry replaces missing
+                    // invalidations, including pending directory completions.
+                    self.refresh = true;
+                    self.dirty.extend(self.bindings.keys().cloned());
+                    if let Some(action) = self.panel.take() {
+                        self.panel(action)
+                    }
+                }
+                "frame" | "output" => {
+                    if self.visible.iter().any(|t| t == target) {
+                        self.dirty.insert(target.into());
+                    }
+                }
+                "panel" => {
+                    if let Some(action) = self.panel.take() {
+                        self.panel(action)
+                    }
+                }
+                "created" => {
+                    self.select(target);
+                    self.refresh = true;
+                }
+                _ => self.refresh = true,
+            }
+        }
+    }
+    fn error(&mut self, e: LoomError) {
+        self.state.error = Some(format!("{:?} · {}", e.code, e.detail));
+        self.changed = true;
+    }
+}
+
+type Updates = async_channel::Sender<Arc<DesktopState>>;
+impl Worker {
+    fn drive(
+        &mut self,
+        rx: &mpsc::Receiver<Command>,
+        tx: mpsc::Sender<Command>,
+        out: &Updates,
+    ) -> Result<()> {
+        let remote = matches!(self.host, Backend::Remote(_));
+        let mut cursor = None;
+        let (pages, watch) = mpsc::sync_channel(1);
+        let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let live = running.clone();
+        let root = self.root.clone();
+        let listener = remote.then(|| {
+            std::thread::spawn(move || {
+                // A bounded long poll never holds the input connection.
+                let mut next: Option<String> = None;
+                while live.load(std::sync::atomic::Ordering::Acquire) {
+                    let result = loom_client::call(
+                        &root,
+                        Action::Watch {
+                            target: None,
+                            cursor: next.clone(),
+                            timeout_ms: 750,
+                        },
+                    );
+                    let mut done = false;
+                    match &result {
+                        Ok(page) => {
+                            next = page["cursor"].as_str().map(str::to_owned);
+                            if page["events"].as_array().is_some_and(Vec::is_empty) {
+                                continue;
+                            }
+                        }
+                        Err(e) if e.code == ErrorCode::CursorExpired => {
+                            next = None;
+                            continue;
+                        }
+                        // Watch is read-only, and is not the control channel.
+                        // Retain the cursor across capacity and transport errors.
+                        Err(e)
+                            if matches!(
+                                e.code,
+                                ErrorCode::Busy
+                                    | ErrorCode::WaitTimeout
+                                    | ErrorCode::ProviderUnavailable
+                                    | ErrorCode::StartUnknown
+                                    | ErrorCode::DeliveryUnknown
+                            ) =>
+                        {
+                            std::thread::sleep(Duration::from_millis(150));
+                            continue;
+                        }
+                        Err(_) => done = true,
+                    }
+                    if pages.send(result).is_err() || tx.send(Command::Wake).is_err() || done {
+                        break;
+                    }
+                }
+            })
+        });
+        let result = (|| -> Result<()> {
+            let mut pending = None;
+            while !out.is_closed() && self.host.step()? {
+                for cmd in pending.take().into_iter().chain(rx.try_iter()).take(64) {
+                    if matches!(cmd, Command::Shutdown) {
+                        return Ok(());
+                    }
+                    if let Err(e) = self.command(cmd) {
+                        self.refresh |= matches!(
+                            e.code,
+                            ErrorCode::Conflict
+                                | ErrorCode::ControlRevoked
+                                | ErrorCode::AccessDenied
+                        );
+                        self.error(e);
+                    }
+                }
+                for page in watch.try_iter() {
+                    self.event(page?)
+                }
+                if let Backend::Local(b) = &mut self.host
+                    && cursor.as_ref() != Some(&b.watch_cursor())
+                {
+                    match b.action(Action::Watch {
+                        target: None,
+                        cursor: cursor.take(),
+                        timeout_ms: 0,
+                    }) {
+                        Ok(page) => {
+                            cursor = page["cursor"].as_str().map(str::to_owned);
+                            self.event(page);
+                        }
+                        Err(e) if e.code == ErrorCode::CursorExpired => self.refresh = true,
+                        Err(e) => {
+                            cursor = Some(b.watch_cursor());
+                            self.error(e);
+                        }
+                    }
+                }
+                if (self.refresh || self.last.elapsed() >= Duration::from_secs(2))
+                    && let Err(e) = self.refresh()
+                {
+                    if remote
+                        && !matches!(
+                            e.code,
+                            ErrorCode::Busy | ErrorCode::NotFound | ErrorCode::WaitTimeout
+                        )
+                    {
+                        return Err(e);
+                    }
+                    self.last = Instant::now();
+                    self.refresh = false;
+                    self.error(e);
+                }
+                for id in std::mem::take(&mut self.dirty) {
+                    if let Err(e) = self.paint(id) {
+                        if e.code == ErrorCode::ControlRevoked || e.code == ErrorCode::NotFound {
+                            self.refresh = true;
+                        }
+                        self.error(e)
+                    }
+                }
+                if self.changed && out.force_send(Arc::new(self.state.clone())).is_err() {
+                    break;
+                }
+                self.changed = false;
+                if remote {
+                    pending = rx.recv_timeout(Duration::from_millis(750)).ok();
+                }
+            }
+            Ok(())
+        })();
+        running.store(false, std::sync::atomic::Ordering::Release);
+        drop(watch);
+        if let Some(handle) = listener {
+            let _ = handle.join();
+        }
+        result
+    }
+}
+pub fn run(
+    root: Result<PathBuf>,
+    rx: mpsc::Receiver<Command>,
+    tx: mpsc::Sender<Command>,
+    out: Updates,
+) {
+    let result = root.and_then(|root| {
+        if let Ok(probe) = loom_platform::probe(&root)
+            && !probe.as_ref().is_some_and(|p| p.active)
+        {
+            let state = DesktopState {
+                status: json!({"state":if probe.is_some(){"stopped"}else{"uninitialized"}}),
+                ..Default::default()
+            };
+            let _ = out.force_send(Arc::new(state));
+        }
+        let mut worker = Worker::new(&root)?;
+        worker.drive(&rx, tx, &out)
+    });
+    if let Err(e) = result {
+        let state = DesktopState {
+            status: json!({"state":"unavailable"}),
+            error: Some(format!("{:?} · {}", e.code, e.detail)),
+            ..Default::default()
+        };
+        let _ = out.force_send(Arc::new(state));
+    }
+}
