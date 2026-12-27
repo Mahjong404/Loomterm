@@ -70,21 +70,7 @@ def main():
     if parent:
         Path(parent).mkdir(parents=True, exist_ok=True)
     base = Path(tempfile.mkdtemp(prefix="loomterm-gui-", dir=parent))
-    shell = base / "smoke-shell.sh"
     proof = base / "shell-environment.txt"
-    shell.write_text(
-        '#!/bin/sh\nprintf "PACKAGING_GUI_OK\\nChinese fonts: 终端测试\\n"\n'
-        'printf "%s\\n" "${LD_LIBRARY_PATH-unset}" > ' + shlex.quote(str(proof))
-        + "\nsleep 25\n"
-    )
-    shell.chmod(0o755)
-    config = base / "config" / "Loomterm"
-    config.mkdir(parents=True)
-    (config / "settings.json").write_text(json.dumps({
-        "shell": str(shell), "check_updates": False, "ely": False,
-        "show_panel": False, "background_opacity": 1.0,
-        "background_blur": False, "font_size": 18,
-    }))
     runtime = base / "runtime"
     runtime.mkdir(mode=0o700)
     env = os.environ.copy()
@@ -130,6 +116,18 @@ def main():
                  window_id, str(xdotool_x), str(xdotool_y), "click", "1"],
                 check=True, timeout=5,
             )
+            # The current desktop starts the user's default shell through the
+            # Provider. Type a short POSIX command into that real PTY instead
+            # of relying on the removed v0.0.1 settings.json shell override.
+            command = (
+                f'printf \'%s\\n\' "${{LD_LIBRARY_PATH-unset}}" > '
+                f"{shlex.quote(str(proof))}"
+            )
+            subprocess.run(
+                ["xdotool", "type", "--clearmodifiers", "--delay", "1", command],
+                check=True, timeout=5,
+            )
+            subprocess.run(["xdotool", "key", "Return"], check=True, timeout=5)
             shell_deadline = time.monotonic() + 20
             while time.monotonic() < shell_deadline and not proof.exists() and process.poll() is None:
                 time.sleep(0.25)
