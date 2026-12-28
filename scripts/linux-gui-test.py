@@ -91,6 +91,10 @@ def main():
     )
     data_root = str(base / "data" / "Loomterm-v1")
     cli = env["LOOMTERM_TEST_CLI"]
+    Path(data_root).mkdir(parents=True)
+    service = str(Path(cli).with_name("loomterm-service"))
+    owner_identity = output([service, "--launcher-identity"], env=env)
+    Path(data_root, ".owner.json").write_text(owner_identity, encoding="utf-8")
     shell_command = (
         f'printf \'%s\\n\' "${{LD_LIBRARY_PATH-unset}}" > '
         f"{shlex.quote(str(proof))}; sleep 25"
