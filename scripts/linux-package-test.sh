@@ -40,7 +40,7 @@ gui_test() {
     runuser -u ci -- env LINUX_TEST_OUTPUT="${LINUX_TEST_OUTPUT:-/tmp}" \
         LOOMTERM_TEST_CLI="${LINUX_TEST_CLI:-/usr/bin/loomterm}" \
         LIBGL_ALWAYS_SOFTWARE=1 VK_ICD_FILENAMES=/dev/null \
-        xvfb-run -a -s '-screen 0 1280x900x24' \
+        xvfb-run -a -s '-screen 0 1600x1000x24' \
         python3 "$(dirname "$0")/linux-gui-test.py" "$@"
 }
 
