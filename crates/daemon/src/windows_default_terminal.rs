@@ -25,8 +25,8 @@ const STATE: &str = r"Software\Loomterm\DefaultTerminal";
 const CLASSES: &str = r"Software\Classes";
 const LEGACY_HOST: &str = "loomterm-legacy-handoff.exe";
 const PACKAGED_HOST: &str = "loomterm-handoff.exe";
-const DAEMON_EXE: &str = "loomterm-daemon.exe";
-const GUI_EXE: &str = "loomterm.exe";
+const SERVICE_EXE: &str = "loomterm-service.exe";
+const GUI_EXE: &str = "loomterm-desktop.exe";
 const CONSOLE_EXE: &str = "OpenConsole.exe";
 const PROXY_DLL: &str = "OpenConsoleProxy.dll";
 
@@ -53,13 +53,21 @@ pub(crate) fn production_root() -> anyhow::Result<PathBuf> {
 impl Application {
     pub fn installed() -> anyhow::Result<Self> {
         let program = std::env::current_exe()?;
-        let folder = program.parent().context("Loomterm has no directory")?;
-        // Only the legacy ZIP/installer renames this binary. In Cargo output
-        // the unqualified name may be the Service relay, even across builds.
-        let host = if folder.join(LEGACY_HOST).is_file()
-            || folder.join(".fingerprint").is_dir()
-            || folder.join("loomterm-service.exe").is_file()
+        let mut folder = program.parent().context("Loomterm has no directory")?;
+        if folder
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+            && folder
+                .parent()
+                .is_some_and(|root| root.join(SERVICE_EXE).is_file())
         {
+            folder = folder
+                .parent()
+                .context("Loomterm install root is missing")?;
+        }
+        // The v0.1.0 install root contains the service and desktop side by
+        // side. Legacy builds retain their historical filenames.
+        let host = if folder.join(LEGACY_HOST).is_file() || folder.join(".fingerprint").is_dir() {
             LEGACY_HOST
         } else {
             PACKAGED_HOST
@@ -81,8 +89,9 @@ impl Application {
     pub fn available(&self) -> bool {
         [
             self.host,
-            DAEMON_EXE,
+            SERVICE_EXE,
             GUI_EXE,
+            "loomterm-updater.exe",
             CONSOLE_EXE,
             PROXY_DLL,
             "conpty.dll",

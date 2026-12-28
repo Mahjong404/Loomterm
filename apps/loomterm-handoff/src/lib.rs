@@ -38,6 +38,9 @@ mod proxy;
 // Distinct from the legacy daemon. Registration in the user's registry is
 // solely the installer's responsibility, never the relay's.
 const CLASS: GUID = GUID::from_u128(0x96ed36ed_ccaf_4317_965c_ad34641676e4);
+// Windows Console delegates default-terminal activation through this stable
+// system CLSID. Keep CLASS as Loomterm's private single-activation contract.
+const DEFAULT_TERMINAL_CLASS: GUID = GUID::from_u128(0xc8601324_6eed_4078_81bd_8ec105a7cd3d);
 const IID_ICLASSFACTORY: GUID = GUID::from_u128(0x00000001_0000_0000_c000_000000000046);
 const IID_ITERMINALHANDOFF3: GUID = GUID::from_u128(0x6f23da90_15c5_4203_9db0_64e73f1b1b00);
 
@@ -50,8 +53,12 @@ static OFFER: OnceLock<[OwnedHandle; 6]> = OnceLock::new();
 
 pub fn run() -> anyhow::Result<()> {
     loom_platform::install::admit()?;
-    let class = activation_class()?;
-    registered(&class, || {
+    let classes = if std::env::var_os("LOOMTERM_ROOT").is_none() {
+        [Some(CLASS), Some(DEFAULT_TERMINAL_CLASS)]
+    } else {
+        [Some(activation_class()?), None]
+    };
+    registered(&classes.into_iter().flatten().collect::<Vec<_>>(), || {
         let start = Instant::now();
         while !ACTIVATED.load(Ordering::Acquire) {
             ensure!(
@@ -79,15 +86,17 @@ fn activation_class() -> anyhow::Result<GUID> {
     )?))
 }
 
-fn registered<T>(class: &GUID, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
-    struct Registration(u32);
+fn registered<T>(classes: &[GUID], f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    struct Registration(Vec<u32>);
     impl Drop for Registration {
         fn drop(&mut self) {
             // SAFETY: revoke on the registration thread. SINGLEUSE may
             // already have removed the registration at first activation.
             unsafe {
-                if self.0 != 0 {
-                    CoRevokeClassObject(self.0);
+                for cookie in self.0.drain(..) {
+                    if cookie != 0 {
+                        CoRevokeClassObject(cookie);
+                    }
                 }
                 CoUninitialize();
             }
@@ -96,7 +105,7 @@ fn registered<T>(class: &GUID, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow:
     // SAFETY: the registration and apartment are confined to this thread.
     let hr = unsafe { CoInitializeEx(ptr::null(), COINIT_MULTITHREADED as u32) };
     ensure!(hr >= 0, "initialize Handoff COM apartment: {hr:#x}");
-    let mut registration = Registration(0);
+    let mut registration = Registration(Vec::with_capacity(classes.len()));
     let _proxy = if std::env::var_os("LOOMTERM_ROOT").is_some() {
         Some(proxy::Proxy::install(
             &std::env::current_exe()?.with_file_name("OpenConsoleProxy.dll"),
@@ -104,17 +113,21 @@ fn registered<T>(class: &GUID, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow:
     } else {
         None
     };
-    // SAFETY: the factory is static and the cookie is writable.
-    let hr = unsafe {
-        CoRegisterClassObject(
-            class,
-            (&raw const FACTORY).cast_mut().cast(),
-            CLSCTX_LOCAL_SERVER,
-            REGCLS_SINGLEUSE as u32,
-            &mut registration.0,
-        )
-    };
-    ensure!(hr >= 0, "register Handoff: {hr:#x}");
+    for class in classes {
+        let mut cookie = 0;
+        // SAFETY: the factory is static and the cookie is writable.
+        let hr = unsafe {
+            CoRegisterClassObject(
+                class,
+                (&raw const FACTORY).cast_mut().cast(),
+                CLSCTX_LOCAL_SERVER,
+                REGCLS_SINGLEUSE as u32,
+                &mut cookie,
+            )
+        };
+        ensure!(hr >= 0, "register Handoff class failed: {hr:#x}");
+        registration.0.push(cookie);
+    }
     f()
 }
 

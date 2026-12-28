@@ -1,48 +1,41 @@
 .TH LOOMTERM 1
 .SH NAME
-loomterm \- terminal on GPUI and Ely
+loomterm \- Loomterm control CLI
 .SH SYNOPSIS
 .B loomterm
-.RI [ folder ]
-.br
-.B loomterm
-.BI --working-directory " folder"
-.br
-.B loomterm
-.BI -d " folder"
-.br
-.B loomterm
-.BI --startingDirectory " folder"
-.br
-.B loomterm
-.RB [ -d
-.IR folder ]
-.B -e
-.I program
-.RI [ argument ...]
+.RB [ --json ]
+.RB [ --data-root " path" ]
+.I command
+.RI [ arguments ...]
 .SH DESCRIPTION
-Loomterm is a graphical terminal for X11 and Wayland.
-Sessions sit on the left, the terminal in the middle, and Git or Files on the right.
-Open Settings with Ctrl-comma to change appearance, shell and terminal settings.
-Settings lists the keyboard shortcuts available on the current platform.
-Given a folder, the first session starts there.
-The directory options accept the forms used by Linux xdg-terminal-exec and
-Windows Terminal.
-With
-.BR -e ,
-the first session runs the program and its arguments as written, in the
-folder given or the current one, without shell integration, and closes
-when the program ends.
-.B -e
-comes last: every word after it belongs to the program.
+.B loomterm
+is the console control client for Loomterm. It can start or connect to the
+per-user Service without requiring the graphical Desktop. Run
+.B loomterm help
+or
+.B loomterm skill terminal
+for the command schema and terminal-operation details.
+.PP
+The graphical Desktop is launched from the desktop environment's Loomterm
+entry. The Service and updater are installed alongside the CLI under
+.IR /usr/bin .
 .SH FILES
+.I $XDG_DATA_HOME/Loomterm-v1
+.br
+The default Service data root. It is
+.I ~/.local/share/Loomterm-v1
+when XDG_DATA_HOME is unset. An explicit
+.B --data-root
+selects an isolated data root.
+.PP
 .I $XDG_CONFIG_HOME/Loomterm/settings.json
 .br
-Settings are saved here, or in
+Desktop settings are saved here, or in
 .I ~/.config/Loomterm/settings.json
-when XDG_CONFIG_HOME is unset.
-Installing, upgrading or removing a package does not remove this file.
+when XDG_CONFIG_HOME is unset. Installing, upgrading or removing a package does
+not remove user data.
 .SH SEE ALSO
+.BR loomterm-updater (1)
 .UR https://github.com/Mahjong404/Loomterm
 Loomterm documentation and releases
 .UE

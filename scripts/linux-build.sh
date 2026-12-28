@@ -18,8 +18,9 @@ linux_run \
     -e CARGO_HOME=/src/target/linux-cargo -e CARGO_TARGET_DIR=/src/target/linux-build \
     -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" \
     loomterm-release sh -eu -c '
-        cargo build --release --locked -p loomterm -p loomterm-daemon
-        install -m755 target/linux-build/release/loomterm target/linux-build/release/loomterm-daemon target/release/
+        cargo build --release --locked -p loomterm-desktop -p loomterm-service -p loomterm-cli -p loomterm-updater
+        install -m755 target/linux-build/release/loomterm-desktop target/linux-build/release/loomterm-service \
+            target/linux-build/release/loomterm-cli target/linux-build/release/loomterm-updater target/release/
         host=$(rustc -vV | sed -n "s/^host: //p")
         python3 scripts/release-licenses.py "$host" target/release/THIRD-PARTY-LICENSES.txt
     '

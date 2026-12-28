@@ -142,7 +142,7 @@ impl Manifest {
 
 /// Guidance for channels that do not perform in-place replacements.
 /// The caller obtains the release URL and hash from trusted release metadata.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Download {
     pub version: Version,
     pub url: String,

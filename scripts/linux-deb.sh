@@ -7,7 +7,8 @@ linux_init x86_64
 linux_require dpkg-deb dpkg-shlibdeps desktop-file-validate strip
 package=$work/debian/loomterm
 linux_stage "$package"
-strip --strip-unneeded "$package/usr/bin/loomterm" "$package/usr/bin/loomterm-daemon"
+strip --strip-unneeded "$package/usr/bin/loomterm-desktop" "$package/usr/bin/loomterm-service" \
+    "$package/usr/bin/loomterm" "$package/usr/bin/loomterm-updater"
 desktop-file-validate "$package/usr/share/applications/$id.desktop"
 install -Dm644 packaging/linux/loomterm.lintian-overrides \
     "$package/usr/share/lintian/overrides/loomterm"
@@ -23,7 +24,9 @@ Package: loomterm
 Architecture: amd64
 Description: Terminal on GPUI and Ely
 EOF
-depends=$(cd "$work" && dpkg-shlibdeps -O -edebian/loomterm/usr/bin/loomterm -edebian/loomterm/usr/bin/loomterm-daemon)
+depends=$(cd "$work" && dpkg-shlibdeps -O -edebian/loomterm/usr/bin/loomterm-desktop \
+    -edebian/loomterm/usr/bin/loomterm-service -edebian/loomterm/usr/bin/loomterm \
+    -edebian/loomterm/usr/bin/loomterm-updater)
 depends=${depends#shlibs:Depends=}
 [ -n "$depends" ] || { echo "linux-deb: dpkg-shlibdeps returned no dependencies" >&2; exit 1; }
 cat > "$work/changelog" <<EOF
@@ -55,7 +58,7 @@ cat > "$package/DEBIAN/postinst" <<'SCRIPT'
 set -e
 case "$1" in
 configure|abort-upgrade|abort-deconfigure|abort-remove)
-    update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/loomterm 20
+    update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/loomterm-desktop 20
     ;;
 esac
 SCRIPT
@@ -63,10 +66,10 @@ cat > "$package/DEBIAN/prerm" <<SCRIPT
 #!/bin/sh
 set -e
 case "\$1" in
-remove) update-alternatives --remove x-terminal-emulator /usr/bin/loomterm ;;
+remove) update-alternatives --remove x-terminal-emulator /usr/bin/loomterm-desktop ;;
 upgrade)
     if dpkg --compare-versions "\$2" lt "$version"; then
-        update-alternatives --remove x-terminal-emulator /usr/bin/loomterm
+        update-alternatives --remove x-terminal-emulator /usr/bin/loomterm-desktop
     fi
     ;;
 esac

@@ -6,6 +6,8 @@ The feature and dependency baseline is [ELYTerminal 0.2.8](https://github.com/EL
 
 The Cargo workspace defines the Loomterm product version. Windows executable metadata and release scripts use that version.
 
+The workspace has 15 members. R6 has not changed Rust or the pinned ELY, GPUI, Alacritty, or VTE baselines. The headless `loom-updater` provides signed-manifest verification, fixed inventory, SHA-256 checks, and the Windows update state machine. `loomterm-updater` is the standalone replacement program. Desktop can use release discovery, but neither updater member depends on GPUI. See the [architecture member and dependency boundaries](architecture.md#21-workspace-and-headless-dependency-closure).
+
 | Dependency | Pin or source |
 | --- | --- |
 | Ely-GPUI-Components | 0.2.0, [0cc3a837e1759833d2e7f5a12fba0c20a087bfba](https://github.com/ELY-Open-Source/Ely-GPUI-Components/commit/0cc3a837e1759833d2e7f5a12fba0c20a087bfba) |
@@ -31,7 +33,9 @@ The vendored Alacritty source retains the pinned ELY fork. Loomterm maintains Wo
 
 [rust-toolchain.toml](../../rust-toolchain.toml) pins Rust 1.100.1. The root package requires Rust 1.100. Runtime and Daemon still declare 1.98. Windows uses MSVC by default, with GNU and MinGW available as a fallback. See [Development](develop.md) for build, packaging, and native validation entry points.
 
-Loomterm implements default Terminal selection through its own COM activation and Daemon adoption path. Settings no longer exposes the upstream update action. The product flag keeps the inherited background updater disabled. Loomterm publishes its releases on its own GitHub repository.
+Loomterm implements default Terminal selection through its own COM activation and Provider adoption path. Desktop Settings parses the platform release asset URL and GitHub SHA-256, displays the hash, and opens the direct download. Windows users download and verify the ZIP, then extract it manually. An explicit Apply action selects the package directory and starts the whole-package updater. The installed package pins an Ed25519 public key. Before requesting drain, the updater verifies the signature over the raw UTF-8 bytes of the new `loom-install.json` manifest, the version, and the file inventory. macOS and Linux provide manual download and SHA-256 guidance and do not replace applications.
+
+When no production key is configured, the Windows MSVC packaging script generates a disposable Ed25519 key and includes its public key and matching signature in the package. Such ZIP and NSIS inputs are development candidates and cannot be used as trusted production auto-update packages. The macOS/Linux update entry point does not replace applications. Download files and their SHA-256 values must come from verified release metadata.
 
 ## Licenses
 

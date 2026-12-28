@@ -1,6 +1,7 @@
 //! Each UI key has both translations. Missing either string fails compilation.
 macro_rules! catalog {
     ($($key:ident => ($en:literal,$zh:literal)),+ $(,)?) => {
+        #[cfg_attr(not(windows), allow(dead_code))]
         #[derive(Clone,Copy,Debug,PartialEq,Eq)]
         pub(crate) enum Key { $($key,)+ }
         impl crate::WorkspaceView {
@@ -42,6 +43,13 @@ catalog! {
     CheckAtStartupAndOnce => ("Check at startup and once a day. Notify me when a release is available.","启动时和运行期间每天检查，发现新版本时提示。"),
     CheckFailedVerifyNetworkAccess => ("Check failed. Verify network access and system curl.","检查失败，请检查网络和系统 curl。"),
     CheckForUpdates => ("Check for updates","检查更新"),
+    OpenDownload => ("Open download","打开下载链接"),
+    InstallUpdate => ("Apply package and restart","应用软件包并重启"),
+    UpdateHash => ("SHA-256","SHA-256"),
+    UpdatePackagePrompt => ("Choose the extracted Windows package folder after downloading and verifying its ZIP hash","下载并核对 ZIP 哈希后，选择已解压的 Windows 软件包目录"),
+    UpdateDrainNotice => ("Installing will close Loomterm after its terminals drain. Choose this only when you are ready to restart.","安装会在终端有序结束后关闭 Loomterm。请准备好重启后再继续。"),
+    UpdateApplying => ("Update is draining active work and will restart Loomterm.","更新正在等待终端有序结束，随后将重启 Loomterm。"),
+    VerifyDownloadHash => ("Verify the downloaded file against this SHA-256 before opening it.","打开前请将下载文件的 SHA-256 与此值核对。"),
     Checking => ("Checking…","正在检查…"),
     CliWorkspaceAccess => ("CLI workspace access","CLI 工作区访问"),
     Close => ("Close","关闭"),

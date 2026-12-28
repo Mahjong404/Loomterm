@@ -2,10 +2,12 @@ use std::{
     collections::HashMap,
     ffi::OsString,
     io::{self, Read, Write},
-    os::{fd::OwnedFd, unix::net::UnixStream},
+    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+
+use std::os::fd::OwnedFd;
 
 use anyhow::Context as _;
 
@@ -69,8 +71,15 @@ pub(super) fn exchange(socket: &Path) -> io::Result<String> {
     use socket2::{Domain, SockAddr, Socket, Type};
     let deadline = Instant::now() + WAIT;
     let stream = Socket::new(Domain::UNIX, Type::STREAM, None)?;
-    stream.connect_timeout(&SockAddr::unix(socket)?, WAIT)?;
-    let mut stream = UnixStream::from(OwnedFd::from(stream));
+    let address = SockAddr::unix(socket)?;
+    let mut stream = match stream.connect_timeout(&address, WAIT) {
+        Ok(()) => UnixStream::from(OwnedFd::from(stream)),
+        #[cfg(target_os = "macos")]
+        // macOS can reject a nonblocking AF_UNIX connect with EINVAL. The standard blocking
+        // connect is a local syscall and preserves the same behavior for a ready herdr server.
+        Err(error) if error.raw_os_error() == Some(libc::EINVAL) => UnixStream::connect(socket)?,
+        Err(error) => return Err(error),
+    };
     let remaining = || -> io::Result<Duration> {
         let left = deadline.saturating_duration_since(Instant::now());
         if left == Duration::ZERO {

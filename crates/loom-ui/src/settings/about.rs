@@ -68,14 +68,19 @@ impl WorkspaceView {
             Updates::Idle => self.tr(crate::i18n::Key::NotChecked).to_owned(),
             Updates::Checking => self.tr(crate::i18n::Key::Checking).to_owned(),
             Updates::Current => self.tr(crate::i18n::Key::UpToDate).to_owned(),
-            Updates::Available(version) => {
-                format!("{} {version}", self.tr(crate::i18n::Key::Available))
+            Updates::Available(download) => {
+                format!(
+                    "{} {}",
+                    self.tr(crate::i18n::Key::Available),
+                    download.version
+                )
             }
+            Updates::Applying => self.tr(crate::i18n::Key::UpdateApplying).to_owned(),
             Updates::Failed => self
                 .tr(crate::i18n::Key::CheckFailedVerifyNetworkAccess)
                 .to_owned(),
         };
-        let update = self
+        let mut update = self
             .sheet_card()
             .child(div().text_lg().child(self.tr(crate::i18n::Key::Updates)))
             .child(self.setting_row(
@@ -103,6 +108,45 @@ impl WorkspaceView {
                         |this, cx| this.check_updates(false, cx),
                     )),
             );
+        if let Updates::Available(download) = &self.updates {
+            let url = download.url.clone();
+            update = update
+                .child(
+                    div()
+                        .text_color(rgb(self.theme.text_secondary))
+                        .child(format!(
+                            "{} {}",
+                            self.tr(crate::i18n::Key::UpdateHash),
+                            download.sha256
+                        )),
+                )
+                .child(div().flex().items_center().gap_2().child(self.sheet_button(
+                    "open-update-package",
+                    self.tr(crate::i18n::Key::OpenDownload),
+                    cx,
+                    move |_, cx| cx.open_url(&url),
+                )))
+                .child(
+                    div()
+                        .text_color(rgb(self.theme.text_secondary))
+                        .child(self.tr(crate::i18n::Key::VerifyDownloadHash)),
+                );
+            #[cfg(windows)]
+            {
+                update = update
+                    .child(
+                        div()
+                            .text_color(rgb(self.theme.text_secondary))
+                            .child(self.tr(crate::i18n::Key::UpdateDrainNotice)),
+                    )
+                    .child(self.sheet_button(
+                        "install-update-package",
+                        self.tr(crate::i18n::Key::InstallUpdate),
+                        cx,
+                        |this, cx| this.apply_update(cx),
+                    ));
+            }
+        }
         let links = SettingsSection::new(self.tr(crate::i18n::Key::Links))
             .row(
                 SettingsRow::new(self.tr(crate::i18n::Key::Maintainer)).control(link(

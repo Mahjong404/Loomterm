@@ -17,8 +17,16 @@ import time
 from PIL import Image, ImageStat
 
 
-def output(args):
-    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=5)
+def output(args, *, env=None):
+    try:
+        return subprocess.check_output(
+            args, text=True, stderr=subprocess.DEVNULL, timeout=5, env=env
+        )
+    except subprocess.CalledProcessError as error:
+        detail = (error.output or "").strip()
+        raise RuntimeError(
+            f"linux-gui-test: command failed ({error.returncode}): {args}; {detail}"
+        ) from error
 
 
 def app_window(process_id):
@@ -70,21 +78,7 @@ def main():
     if parent:
         Path(parent).mkdir(parents=True, exist_ok=True)
     base = Path(tempfile.mkdtemp(prefix="loomterm-gui-", dir=parent))
-    shell = base / "smoke-shell.sh"
     proof = base / "shell-environment.txt"
-    shell.write_text(
-        '#!/bin/sh\nprintf "PACKAGING_GUI_OK\\nChinese fonts: 终端测试\\n"\n'
-        'printf "%s\\n" "${LD_LIBRARY_PATH-unset}" > ' + shlex.quote(str(proof))
-        + "\nsleep 25\n"
-    )
-    shell.chmod(0o755)
-    config = base / "config" / "Loomterm"
-    config.mkdir(parents=True)
-    (config / "settings.json").write_text(json.dumps({
-        "shell": str(shell), "check_updates": False, "ely": False,
-        "show_panel": False, "background_opacity": 1.0,
-        "background_blur": False, "font_size": 18,
-    }))
     runtime = base / "runtime"
     runtime.mkdir(mode=0o700)
     env = os.environ.copy()
@@ -95,8 +89,28 @@ def main():
         XDG_CACHE_HOME=str(base / "cache"), XDG_RUNTIME_DIR=str(runtime),
         RUST_LOG=env.get("RUST_LOG", "loomterm=debug,gpui_wgpu=info"),
     )
-    daemon = [env["LOOMTERM_TEST_DAEMON"], "--state-dir",
-              str(base / "data" / "Loomterm" / "daemon")]
+    data_root = str(base / "data" / "Loomterm-v1")
+    settings_root = base / "config" / "Loomterm"
+    cli = env["LOOMTERM_TEST_CLI"]
+    Path(data_root).mkdir(parents=True)
+    settings_root.mkdir(parents=True)
+    Path(settings_root, "settings.json").write_text(
+        json.dumps({"confirm_quit": False}), encoding="utf-8"
+    )
+    service = str(Path(cli).with_name("loomterm-service"))
+    owner_identity = output([service, "--launcher-identity"], env=env)
+    Path(data_root, ".owner.json").write_text(owner_identity, encoding="utf-8")
+    shell_command = (
+        f'printf \'%s\\n\' "${{LD_LIBRARY_PATH-unset}}" > '
+        f"{shlex.quote(str(proof))}; sleep 25"
+    )
+    created = json.loads(output(
+        [cli, "--json", "--data-root", data_root, "new", "--", "/bin/sh", "-c",
+         shell_command], env=env
+    ))
+    terminal_id = created.get("terminal_id")
+    if not terminal_id:
+        raise RuntimeError("linux-gui-test: CLI did not create its enrolled PTY")
     log_path = base / "app.log"
     with log_path.open("w") as log:
         process = subprocess.Popen(sys.argv[1:], env=env, stdout=log,
@@ -105,31 +119,55 @@ def main():
             deadline = time.monotonic() + 20
             window_id = None
             while time.monotonic() < deadline and process.poll() is None:
-                if proof.exists():
-                    window_id = app_window(process.pid)
-                    if window_id and painted(window_id, base):
-                        break
+                window_id = app_window(process.pid)
+                if window_id and painted(window_id, base):
+                    break
                 time.sleep(0.25)
             else:
-                raise RuntimeError("linux-gui-test: no painted window with a running PTY")
+                result = process.poll()
+                if result is None:
+                    raise RuntimeError(
+                        "linux-gui-test: application stayed alive without a painted window"
+                    )
+                raise RuntimeError(
+                    f"linux-gui-test: application exited {result} before a painted window"
+                )
+            shell_deadline = time.monotonic() + 20
+            while time.monotonic() < shell_deadline and not proof.exists() and process.poll() is None:
+                time.sleep(0.25)
+            if not proof.exists():
+                raise RuntimeError(
+                    f"linux-gui-test: first-terminal button did not start the configured shell, "
+                    f"application exit status {process.poll()}"
+                )
+            if not painted(window_id, base):
+                raise RuntimeError("linux-gui-test: terminal window did not paint its frame")
             if proof.read_text().strip() != env.get("LD_LIBRARY_PATH", "unset"):
                 raise RuntimeError("linux-gui-test: library path leaked into the shell")
             print(output(["xprop", "-id", window_id, "WM_CLASS", "_NET_WM_NAME"]).strip())
-            before = json.loads(output([*daemon, "list"]))
-            terminals = before["terminals"]
-            if len(terminals) != 1 or terminals[0]["pid"] <= 0:
-                raise RuntimeError("linux-gui-test: expected one daemon-owned PTY")
-            subprocess.run(["xdotool", "windowfocus", window_id, "key", "ctrl+shift+q"],
-                           check=True, timeout=5)
+            before = json.loads(output(
+                [cli, "--json", "--data-root", data_root, "list"], env=env
+            ))
+            if before.get("terminals") != [terminal_id]:
+                raise RuntimeError("linux-gui-test: expected the enrolled service-owned PTY")
+            geometry = output(["xwininfo", "-id", window_id])
+            width = int(re.search(r"Width:\s+(\d+)", geometry).group(1))
+            height = int(re.search(r"Height:\s+(\d+)", geometry).group(1))
+            # The app uses client-side decorations, so _NET_CLOSE_WINDOW does not
+            # reach its close control. Click the close button in its 40 px titlebar.
+            subprocess.run(
+                ["xdotool", "mousemove", "--window", window_id,
+                 str(width - 20), str(min(20, height - 1)), "click", "1"],
+                check=True, timeout=5,
+            )
             result = process.wait(timeout=10)
             if result:
                 raise RuntimeError(f"linux-gui-test: application exited {result}")
-            after = json.loads(output([*daemon, "list"]))
-            identities = [(t["terminal"], t["pid"]) for t in after["terminals"]]
-            if (before["instance"] != after["instance"]
-                    or identities != [(terminals[0]["terminal"], terminals[0]["pid"])]
-                    or not Path("/proc", str(terminals[0]["pid"])).is_dir()):
-                raise RuntimeError("linux-gui-test: Terminal changed on GUI detach")
+            after = json.loads(output(
+                [cli, "--json", "--data-root", data_root, "list"], env=env
+            ))
+            if len(after.get("terminals", [])) != 1 or after["terminals"][0] != terminal_id:
+                raise RuntimeError("linux-gui-test: terminal changed on GUI detach")
             print(f"PASSED: X11 window, painted frame, PTY, child environment and detach; {base}")
         except BaseException:
             print(log_path.read_text(), file=sys.stderr)
@@ -138,7 +176,8 @@ def main():
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
                 process.wait(timeout=10)
-            subprocess.run([*daemon, "stop"], capture_output=True, timeout=5, check=False)
+            subprocess.run([cli, "--json", "--data-root", data_root, "service", "stop", "--terminate"],
+                           capture_output=True, timeout=15, check=False, env=env)
 
 
 if __name__ == "__main__":

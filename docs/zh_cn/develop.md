@@ -26,6 +26,23 @@ sudo apt-get install pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11
 
 日志可用 `RUST_LOG=loomterm=debug,ely_gpui_component=info` 过滤。Windows Release GUI 可用 stderr 重定向留存日志。
 
+R6 阶段收口前在固定 MSVC 工具链下依次核对格式、15 个成员的实际无头依赖闭包和完整工作区：
+
+```powershell
+cargo fmt --all -- --check
+python scripts/ci_scope.py full
+./scripts/loomterm-msvc.ps1 -Action All
+```
+
+阶段远端复核使用现有 CI workflow。手动打包验证额外触发 Linux Packages workflow：
+
+```powershell
+gh workflow run ci.yml -R Mahjong404/Loomterm --ref stage/r6 -f scope=full
+gh workflow run linux-packages.yml -R Mahjong404/Loomterm --ref stage/r6
+```
+
+按 run ID 等待完成，并记录四个平台、CI gate 和 Linux packages 的终态。当前仓库没有单独的通用 Release workflow。提交 Windows 包候选时，可在已构建产物上运行 `scripts/windows-zip.ps1 -Target x86_64-pc-windows-msvc -SkipBuild`，随后运行 `scripts/windows-installer.ps1 -Target x86_64-pc-windows-msvc`。这只产生打包输入和安装器，不证明真实安装或签名发布通过。
+
 ## 原生验收
 
 为测试实例设置绝对路径 `LOOMTERM_ROOT`，以分离配置、数据、缓存和 Daemon 端点。`loomterm-smoke.py` 验证进程内对照入口。使用以下命令验收默认 Client–Daemon 路径，将 `RELEASE_BIN_DIR` 替换为解压后的发行目录。
@@ -41,5 +58,9 @@ python scripts/remote-windows-smoke.py RELEASE_BIN_DIR --production --default
 - Windows 使用 `scripts/windows-zip.ps1` 构建完整 ZIP，再按需要运行 `scripts/windows-installer.ps1` 生成 NSIS 安装器。两者使用匹配的目标架构和运行文件。
 - Linux x64 使用 [Linux 打包脚本](../../packaging/linux/README.md)，从同一构建生成 DEB、RPM、AppImage 和 tarball。
 - macOS 使用 `scripts/mac-app.sh` 打包应用与 DMG，默认采用 ad hoc 签名。
+
+Windows 安装器测试须使用隔离的每用户安装根。`scripts/windows-install-check.ps1 -Root <隔离安装根>` 可检查目录写入、文件占用和 Loomterm 进程归属。不要把这一检查当作安装/卸载、默认终端注册、全局 PATH 或签名密钥的权限。`scripts/r5-update.py <Debug 构建目录>` 只在 Windows x64 Debug 构建上运行隔离整包事务实验，所有模拟安装数据留在 `target/runs/r5-validation/`。Settings 显示平台 ZIP 的 SHA-256 并打开下载链接；用户需手动下载、核对哈希并解压。Windows Apply 由用户选择解压目录后启动带 `--drain` 的整包 updater。macOS/Linux 只提供下载和 SHA-256 引导，不执行静默整包替换。
+
+`scripts/test_windows_package.ps1` 检查打包脚本语法、清单库存、文件共享错误分类及隔离测试键下的 PATH 往返。它不执行真实安装，也不验证 Windows 默认 Terminal 的系统选择和跨进程 COM 激活。后两项需要在隔离 Windows 账户进行专门验收。
 
 功能分支通过 PR 和 Squash and Merge 交付。构建相关的 Ready PR 接受四平台 CI，文档 PR 使用轻量检查。提交、发布和版本记录规则见[文档入口](../README.md#项目记录)与 [AGENTS.md](../../AGENTS.md)。

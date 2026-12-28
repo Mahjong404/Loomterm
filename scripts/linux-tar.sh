@@ -7,7 +7,8 @@ linux_init ''
 name=Loomterm-$version-linux-${LINUX_HOST_ARCH:-$arch}
 linux_stage "$work/stage"
 mkdir "$work/$name"
-cp "$work/stage/usr/bin/loomterm" "$work/stage/usr/bin/loomterm-daemon" "$work/$name/"
+cp "$work/stage/usr/bin/loomterm-desktop" "$work/stage/usr/bin/loomterm-service" \
+    "$work/stage/usr/bin/loomterm" "$work/stage/usr/bin/loomterm-updater" "$work/$name/"
 cp "$work/stage/usr/share/applications/$id.desktop" "$work/$name/"
 cp "$work/stage/usr/share/icons/hicolor/scalable/apps/$id.svg" "$work/$name/"
 cp "$work/stage/usr/share/man/man1/loomterm.1.gz" "$work/$name/"

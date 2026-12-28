@@ -8,6 +8,16 @@ case $package in /*) ;; *) fail "package path must be absolute" ;; esac
 [ -f "$package" ] || fail "no package $package"
 [ -e /.dockerenv ] || [ -e /run/.containerenv ] || fail "use a disposable container"
 [ "$(id -u)" -eq 0 ] || fail "container package tests need root"
+case $package in
+    *.AppImage)
+        version=${package##*/}
+        version=${version#Loomterm-}
+        version=${version%-linux-*.AppImage}
+        ;;
+    *.deb) version=$(dpkg-deb -f "$package" Version) ;;
+    *.rpm) version=$(rpm -qp --qf '%{VERSION}' "$package") ;;
+esac
+case $version in ''|*[!0-9.]*) fail "unsupported package version $version" ;; esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 app_id=io.loomterm.Loomterm
@@ -28,29 +38,64 @@ gui_test() {
     [ "${LINUX_GUI_TEST:-0}" = 1 ] || return 0
     echo "linux-package-test: GUI uses Mesa software OpenGL under Xvfb"
     runuser -u ci -- env LINUX_TEST_OUTPUT="${LINUX_TEST_OUTPUT:-/tmp}" \
-        LOOMTERM_TEST_DAEMON="$daemon" \
+        LOOMTERM_TEST_CLI="${LINUX_TEST_CLI:-/usr/bin/loomterm}" \
         LIBGL_ALWAYS_SOFTWARE=1 VK_ICD_FILENAMES=/dev/null \
-        xvfb-run -a -s '-screen 0 1280x900x24' \
+        xvfb-run -a -s '-screen 0 1600x1000x24' \
         python3 "$(dirname "$0")/linux-gui-test.py" "$@"
 }
 
-daemon_test() (
-    state=$(runuser -u ci -- mktemp -d)
-    daemon=$1
-    run_daemon() {
-        runuser -u ci -- timeout 20s "$daemon" --state-dir "$state" "$@"
-    }
-    trap 'run_daemon stop >/dev/null 2>&1 || :; rm -rf "$state"' EXIT
-    run_daemon start > "$work/daemon-ready.json"
-    run_daemon new --cwd "$state" -- /bin/sh -i > "$work/daemon-terminal.json"
-    run_daemon list > "$work/daemon-list.json"
-    run_daemon stop > "$work/daemon-stop.json"
-    echo "PASSED: packaged Daemon starts, owns a shell, serves IPC and stops"
+service_test() (
+    root=$(runuser -u ci -- mktemp -d)
+    cli=$1
+    updater=$2
+    service=$3
+    package_version=$4
+    trap 'rm -rf "$root"' EXIT
+    # Keep one enrolled shell as the direct parent of the packaged CLI. A
+    # timeout wrapper around each CLI would correctly fail parent validation.
+    if ! runuser -u ci -- timeout 90s /bin/sh -s -- "$root" "$cli" "$updater" "$service" "$package_version" <<'SERVICE_TEST'
+set -eu
+root=$1
+cli=$2
+updater=$3
+service=$4
+package_version=$5
+"$service" --launcher-identity > "$root/.owner.json"
+run_cli() { "$cli" --json --data-root "$root" "$@"; }
+trap 'run_cli service stop --terminate >/dev/null 2>&1 || :' EXIT
+if ! run_cli new --wait --timeout 20s -- /bin/sh -c 'printf SERVICE_TEST_OK' > "$root/cli-new.json" 2>&1; then
+    cat "$root/cli-new.json" >&2
+    echo "linux-package-test: packaged CLI failed to start the Service at $cli" >&2
+    exit 1
+fi
+if ! run_cli service status > "$root/service-status.json" 2>&1; then
+    cat "$root/service-status.json" >&2
+    echo "linux-package-test: packaged CLI could not query the Service at $cli" >&2
+    exit 1
+fi
+attempt=0
+while ! run_cli service stop --if-idle > "$root/service-stop.json" 2>&1; do
+    if ! grep -q '"code":"Busy"' "$root/service-stop.json" || [ "$attempt" -ge 50 ]; then
+        cat "$root/service-stop.json" >&2
+        echo 'linux-package-test: packaged Service did not become idle' >&2
+        exit 1
+    fi
+    attempt=$((attempt + 1))
+    sleep 0.1
+done
+grep -q 'SERVICE_TEST_OK' "$root/cli-new.json" || { echo 'linux-package-test: packaged CLI did not receive shell output' >&2; exit 1; }
+update=$("$updater" check "$package_version" "https://example.invalid/Loomterm-$package_version.tar.gz" 0000000000000000000000000000000000000000000000000000000000000000)
+printf '%s\n' "$update" | grep -q '"status":"checked"' || { echo 'linux-package-test: packaged updater rejected the release guide' >&2; exit 1; }
+echo 'PASSED: packaged Service started by enrolled CLI, answered status and stopped'
+SERVICE_TEST
+    then
+        fail "packaged Service smoke test failed at $cli"
+    fi
 )
 
 payload() {
     root=$1
-    for command in loomterm loomterm-daemon; do
+    for command in loomterm-desktop loomterm-service loomterm loomterm-updater; do
         executable="$root/usr/bin/$command"
         [ -x "$executable" ] || fail "missing executable: $executable"
         ldd "$executable" > "$work/ldd"
@@ -59,7 +104,9 @@ payload() {
     done
     desktop="$root/usr/share/applications/$app_id.desktop"
     [ -f "$desktop" ] || fail "missing desktop entry"
-    desktop-file-validate "$desktop"
+    if ! desktop-file-validate "$desktop"; then
+        fail "invalid desktop entry: $desktop"
+    fi
     [ -s "$root/usr/share/icons/hicolor/scalable/apps/$app_id.svg" ] || fail "missing icon"
     [ -s "$root/usr/share/doc/loomterm/copyright" ] || fail "missing license"
     [ -s "$root/usr/share/doc/loomterm/THIRD-PARTY-LICENSES.txt" ] || fail "missing dependency license notices"
@@ -85,11 +132,10 @@ case $package in
         payload "$work/squashfs-root"
         chmod 755 "$work"
         test_user
-        daemon="$work/squashfs-root/usr/bin/loomterm-daemon"
-        daemon_test "$daemon"
+        service_test "$work/squashfs-root/usr/bin/loomterm" "$work/squashfs-root/usr/bin/loomterm-updater" "$work/squashfs-root/usr/bin/loomterm-service" "$version"
         seed_config
         install -m755 "$package" "$work/portable.AppImage"
-        gui_test "$work/portable.AppImage" --appimage-extract-and-run
+        LINUX_TEST_CLI="$work/squashfs-root/usr/bin/loomterm" gui_test "$work/portable.AppImage" --appimage-extract-and-run
         sha256sum -c "$work/settings.sha256"
         rm "$work/portable.AppImage"
         [ ! -e "$work/portable.AppImage" ] || fail "portable copy remains after removal"
@@ -145,15 +191,14 @@ case $package in
         sha256sum -c "$work/settings.sha256"
         apt-get install -y --no-install-recommends "$package"
         [ "$(dpkg-query -W -f='${Version}' loomterm)" = "$version" ] || fail "target version was not installed"
-        update-alternatives --list x-terminal-emulator | grep -Fx /usr/bin/loomterm >/dev/null || fail "missing terminal alternative"
+        update-alternatives --list x-terminal-emulator | grep -Fx /usr/bin/loomterm-desktop >/dev/null || fail "missing terminal alternative"
         echo "PASSED: DEB metadata-only upgrade fixture, $older_version to $version"
         ;;
     *.rpm) dnf install -y --setopt=install_weak_deps=False --setopt=tsflags='' "$package" ;;
 esac
 payload ""
-daemon=/usr/bin/loomterm-daemon
-daemon_test "$daemon"
-gui_test /usr/bin/loomterm
+service_test /usr/bin/loomterm /usr/bin/loomterm-updater /usr/bin/loomterm-service "$version"
+gui_test /usr/bin/loomterm-desktop
 case $package in
     *.deb)
         [ -s /var/lib/dpkg/info/loomterm.md5sums ] || fail "missing DEB file checksums"
@@ -173,14 +218,16 @@ sha256sum -c "$work/settings.sha256"
 case $package in
     *.deb)
         apt-get remove -y loomterm
-        if update-alternatives --list x-terminal-emulator 2>/dev/null | grep -Fxq /usr/bin/loomterm; then
+        if update-alternatives --list x-terminal-emulator 2>/dev/null | grep -Fxq /usr/bin/loomterm-desktop; then
             fail "terminal alternative remains after removal"
         fi
         ;;
     *.rpm) dnf remove -y loomterm ;;
 esac
 [ ! -e /usr/bin/loomterm ] || fail "executable remains after removal"
-[ ! -e /usr/bin/loomterm-daemon ] || fail "daemon executable remains after removal"
+for executable in loomterm-desktop loomterm-service loomterm-updater; do
+    [ ! -e "/usr/bin/$executable" ] || fail "executable remains after removal: $executable"
+done
 [ ! -e "/usr/share/applications/$app_id.desktop" ] || fail "desktop entry remains after removal"
 [ ! -e "/usr/share/icons/hicolor/scalable/apps/$app_id.svg" ] || fail "icon remains after removal"
 sha256sum -c "$work/settings.sha256"

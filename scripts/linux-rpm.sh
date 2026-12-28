@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 linux_init x86_64
 linux_require rpmbuild rpm desktop-file-validate strip
 linux_stage "$work/payload"
-strip --strip-unneeded "$work/payload/usr/bin/loomterm" "$work/payload/usr/bin/loomterm-daemon"
+strip --strip-unneeded "$work/payload/usr/bin/loomterm-desktop" "$work/payload/usr/bin/loomterm-service" \
+    "$work/payload/usr/bin/loomterm" "$work/payload/usr/bin/loomterm-updater"
 desktop-file-validate "$work/payload/usr/share/applications/$id.desktop"
 mkdir -p "$work/rpmbuild/SPECS" "$work/rpmbuild/SOURCES"
 mkdir "$work/rpmdb"
@@ -40,7 +41,9 @@ tar -xzf %{SOURCE0} -C %{buildroot}
 
 %files
 /usr/bin/loomterm
-/usr/bin/loomterm-daemon
+/usr/bin/loomterm-desktop
+/usr/bin/loomterm-service
+/usr/bin/loomterm-updater
 /usr/share/applications/$id.desktop
 /usr/share/icons/hicolor/scalable/apps/$id.svg
 /usr/share/man/man1/loomterm.1.gz
