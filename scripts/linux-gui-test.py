@@ -91,6 +91,17 @@ def main():
     )
     data_root = str(base / "data" / "Loomterm-v1")
     cli = env["LOOMTERM_TEST_CLI"]
+    shell_command = (
+        f'printf \'%s\\n\' "${{LD_LIBRARY_PATH-unset}}" > '
+        f"{shlex.quote(str(proof))}; sleep 25"
+    )
+    created = json.loads(output(
+        [cli, "--json", "--data-root", data_root, "new", "--", "/bin/sh", "-c",
+         shell_command], env=env
+    ))
+    terminal_id = created.get("terminal_id")
+    if not terminal_id:
+        raise RuntimeError("linux-gui-test: CLI did not create its enrolled PTY")
     log_path = base / "app.log"
     with log_path.open("w") as log:
         process = subprocess.Popen(sys.argv[1:], env=env, stdout=log,
@@ -112,30 +123,6 @@ def main():
                 raise RuntimeError(
                     f"linux-gui-test: application exited {result} before a painted window"
                 )
-            geometry = output(["xwininfo", "-id", window_id])
-            width = int(re.search(r"Width: (\d+)", geometry).group(1))
-            height = int(re.search(r"Height: (\d+)", geometry).group(1))
-            # The initial Workspace is empty in a fresh profile. Click its centered
-            # New terminal button before waiting for the configured shell's proof.
-            xdotool_x = min(width - 10, width // 2 + 130)
-            xdotool_y = max(80, height // 2)
-            subprocess.run(
-                ["xdotool", "windowfocus", window_id, "mousemove", "--sync", "--window",
-                 window_id, str(xdotool_x), str(xdotool_y), "click", "1"],
-                check=True, timeout=5,
-            )
-            # The current desktop starts the user's default shell through the
-            # Provider. Type a short POSIX command into that real PTY instead
-            # of relying on the removed v0.0.1 settings.json shell override.
-            command = (
-                f'printf \'%s\\n\' "${{LD_LIBRARY_PATH-unset}}" > '
-                f"{shlex.quote(str(proof))}"
-            )
-            subprocess.run(
-                ["xdotool", "type", "--clearmodifiers", "--delay", "1", command],
-                check=True, timeout=5,
-            )
-            subprocess.run(["xdotool", "key", "Return"], check=True, timeout=5)
             shell_deadline = time.monotonic() + 20
             while time.monotonic() < shell_deadline and not proof.exists() and process.poll() is None:
                 time.sleep(0.25)
@@ -152,9 +139,8 @@ def main():
             before = json.loads(output(
                 [cli, "--json", "--data-root", data_root, "list"], env=env
             ))
-            if len(before.get("terminals", [])) != 1:
-                raise RuntimeError("linux-gui-test: expected one service-owned PTY")
-            terminal_id = before["terminals"][0]
+            if before.get("terminals") != [terminal_id]:
+                raise RuntimeError("linux-gui-test: expected the enrolled service-owned PTY")
             subprocess.run(["xdotool", "windowfocus", window_id, "key", "ctrl+shift+q"],
                            check=True, timeout=5)
             result = process.wait(timeout=10)
