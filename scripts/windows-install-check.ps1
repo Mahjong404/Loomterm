@@ -35,7 +35,7 @@ try {
         }
     }
     foreach ($directory in $targets) {
-        foreach ($name in $programs) {
+        foreach ($name in $programs + @('conpty.dll','OpenConsoleProxy.dll')) {
             $path = Join-Path $directory $name
             if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
             $info = Get-Item -LiteralPath $path -Force

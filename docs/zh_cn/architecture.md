@@ -24,6 +24,12 @@ Loomterm 继承 ELYTerminal 的 Emulator、GUI 和平台基础设施。Herdr 状
 | Client–Daemon | Loomterm 自有进程边界、生命周期、IPC 和数据契约 |
 | Control CLI | Loomterm 程序化入口，不依赖 GUI 是否存在 |
 
+### 2.1 固定基线
+
+采用 ELYTerminal 0.2.8 的功能与依赖。Terminal Engine 固定 Alacritty Terminal 0.26.0，VTE 固定 0.15.0，Windows 使用 Microsoft ConPTY 1.24.261001001。完整 SHA、Features、平台 Patch 和许可见 [上游来源](upstream.md)。
+
+复用现有 ELYTerminal 界面及交互。新增 UI 使用 Ely-GPUI-Components，与应用共用 GPUI 0.3.0。沿用上游设计与许可证，保留可追踪的源码变更。
+
 ### 2.2 Workspace 与无头依赖闭包
 
 根 Workspace 的 15 个成员分为桌面外壳、UI、共享协议与无头能力层。
@@ -38,12 +44,6 @@ Loomterm 继承 ELYTerminal 的 Emulator、GUI 和平台基础设施。Herdr 状
 CI 依据实际依赖树检查无头闭包。独立 updater crate 和程序不依赖 GPUI；产品根包、Desktop 与 `loom-ui` 属于图形应用边界。成员归属和传递依赖以 Cargo 清单与 `scripts/ci_scope.py` 检查结果为准。
 
 Client 和 Daemon 使用产品名称 `Loomterm` 和各平台独立的配置、数据及缓存目录。工具链、平台 Fork 和许可证见[上游来源](upstream.md)。
-
-### 2.1 固定基线
-
-采用 ELYTerminal 0.2.8 的功能与依赖。Terminal Engine 固定 Alacritty Terminal 0.26.0，VTE 固定 0.15.0，Windows 使用 Microsoft ConPTY 1.24.261001001。完整 SHA、Features、平台 Patch 和许可见 [上游来源](upstream.md)。
-
-复用现有 ELYTerminal 界面及交互。新增 UI 使用 Ely-GPUI-Components，与应用共用 GPUI 0.3.0。沿用上游设计与许可证，保留可追踪的源码变更。
 
 ## 3. 总体架构
 

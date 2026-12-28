@@ -10,12 +10,65 @@ foreach ($script in $scripts[0..3]) {
     if ($parseErrors.Count) { throw "PowerShell syntax error in ${script}: $($parseErrors -join '; ')" }
 }
 
+function Test-LoomPackageSigning([string]$Fixture) {
+    . (Join-Path $PSScriptRoot 'windows-zip.ps1')
+    $expected = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+    $raw = Join-Path $Fixture 'test key.seed'
+    $probe = @{ path = $null; fail = $false }
+    # Intercept only the helper invocation, inside this test's scope.
+    function cargo {
+        $probe.path = $args[-2]
+        if ($args[5] -ne 'seal-package' -or
+            ![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($probe.path), $expected)) {
+            throw 'signer received unexpected seed bytes'
+        }
+        if ($probe.fail) { throw 'simulated signing failure' }
+    }
+    $LASTEXITCODE = 0
+    try {
+        [IO.File]::WriteAllBytes($raw, $expected)
+        Invoke-LoomPackageSeal $Fixture $raw | Out-Null
+        if ($probe.path -ne $raw -or ![IO.File]::Exists($raw)) { throw 'raw seed must remain caller-owned' }
+        $hex = [Convert]::ToHexString($expected).ToLowerInvariant()
+        $base64 = [Convert]::ToBase64String($expected)
+        foreach ($text in @(" $hex ", "`n$base64`r`n")) {
+            $probe.path = $null
+            Invoke-LoomPackageSeal $Fixture $text | Out-Null
+            if (!$probe.path -or [IO.File]::Exists($probe.path)) { throw 'temporary seed cleanup failed' }
+        }
+        $probe.fail = $true
+        $probe.path = $null
+        try {
+            Invoke-LoomPackageSeal $Fixture $hex | Out-Null
+            throw 'signer failure ignored'
+        } catch { if ($_.Exception.Message -ne 'simulated signing failure') { throw } }
+        if (!$probe.path -or [IO.File]::Exists($probe.path)) { throw 'failed signer left a temporary seed' }
+        [IO.File]::WriteAllBytes($raw, [byte[]]::new(31))
+        foreach ($bad in @($raw, ' ', 'not-a-key!', $hex.Substring(1), [Convert]::ToBase64String([byte[]]::new(33)))) {
+            $probe.path = $null
+            try {
+                Invoke-LoomPackageSeal $Fixture $bad | Out-Null
+                throw 'invalid signing key accepted'
+            } catch {
+                if ($probe.path -or $_.Exception.Message -notlike 'windows-zip: LOOM_RELEASE_PRIVATE_KEY must be*') {
+                    throw 'invalid signing key did not fail closed'
+                }
+            }
+        }
+    } finally {
+        [Array]::Clear($expected, 0, $expected.Length)
+        if ([IO.File]::Exists($raw)) { Remove-Item -LiteralPath $raw -Force }
+    }
+    Write-Output 'Raw, hex, Base64, invalid input and temporary seed cleanup tests passed.'
+}
+
 $run = if ($env:LOOMTERM_TEST_RUN) { (Resolve-Path -LiteralPath $env:LOOMTERM_TEST_RUN).Path } else { Join-Path $root 'target/runs/windows-package-test' }
 if (!$run.StartsWith((Join-Path $root 'target/runs'),[StringComparison]::OrdinalIgnoreCase)) { throw 'Test fixture must be under target/runs' }
 New-Item -ItemType Directory -Path $run -Force | Out-Null
 $fixture = Join-Path $run ('fixture-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path (Join-Path $fixture 'bin') -Force | Out-Null
 try {
+    Test-LoomPackageSigning $fixture
     foreach ($name in @('loomterm-desktop.exe','loomterm-service.exe','loomterm-handoff.exe','loomterm-updater.exe','OpenConsole.exe','OpenConsoleProxy.dll','conpty.dll','bin/loomterm.exe')) {
         $path = Join-Path $fixture $name
         [IO.File]::WriteAllText($path,'isolated package fixture')
@@ -47,12 +100,14 @@ try {
         throw 'legacy conflict check changed pre-existing files'
     }
 
-    $held = Join-Path $fixture 'loomterm-service.exe'
-    $stream = [IO.File]::Open($held,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-    try {
-        $result = Start-Process -FilePath $shell -ArgumentList "-NoProfile -NonInteractive -File `"$checkScript`" -Root `"$fixture`"" -PassThru -Wait -WindowStyle Hidden
-        if ($result.ExitCode -ne 12) { throw "sharing violation was not classified separately: $($result.ExitCode)" }
-    } finally { $stream.Dispose() }
+    foreach ($name in @('loomterm-service.exe','conpty.dll','OpenConsoleProxy.dll')) {
+        $held = Join-Path $fixture $name
+        $stream = [IO.File]::Open($held,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        try {
+            $result = Start-Process -FilePath $shell -ArgumentList "-NoProfile -NonInteractive -File `"$checkScript`" -Root `"$fixture`"" -PassThru -Wait -WindowStyle Hidden
+            if ($result.ExitCode -ne 12) { throw "sharing violation on $name returned $($result.ExitCode)" }
+        } finally { $stream.Dispose() }
+    }
 
     $original = '%SystemRoot%\System32;C:\Existing Tools;'
     $stateFile = Join-Path $fixture 'path-state.json'

@@ -66,7 +66,7 @@ jobs:
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
           - platform: macOS ARM64
-            runner: macos-15
+            runner: macos-26
             target: aarch64-apple-darwin
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -147,12 +147,17 @@ jobs:
         if: needs.changes.outputs.package == 'true' && runner.os == 'Windows'
         shell: pwsh
         env:
-          LOOM_RELEASE_PRIVATE_KEY: ${{ secrets.LOOM_RELEASE_PRIVATE_KEY }}
+          LOOM_RELEASE_PRIVATE_KEY: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.LOOM_RELEASE_PRIVATE_KEY || '' }}
         run: ./scripts/windows-zip.ps1 -Target $env:RUST_TARGET
       - name: Build Windows NSIS installer
         if: needs.changes.outputs.package == 'true' && runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/windows-installer.ps1 -Target $env:RUST_TARGET
+        run: |
+          ./scripts/windows-installer.ps1 -Target $env:RUST_TARGET
+          $setup = Get-Item "target/$env:RUST_TARGET/release/Loomterm-*-windows-*-setup.exe"
+          if ($setup.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant() |
+            Set-Content -LiteralPath "$($setup.FullName).sha256" -Encoding ascii
       - name: Build macOS disk image
         if: needs.changes.outputs.package == 'true' && runner.os == 'macOS'
         run: sh scripts/mac-app.sh
@@ -170,6 +175,7 @@ jobs:
             target/${{ matrix.target }}/release/Loomterm-*-windows-*.zip
             target/${{ matrix.target }}/release/Loomterm-*-windows-*.zip.sha256
             target/${{ matrix.target }}/release/Loomterm-*-windows-*-setup.exe
+            target/${{ matrix.target }}/release/Loomterm-*-windows-*-setup.exe.sha256
       - name: Keep the macOS disk image
         if: needs.changes.outputs.package == 'true' && runner.os == 'macOS'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
