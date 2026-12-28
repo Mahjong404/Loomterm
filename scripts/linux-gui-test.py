@@ -145,8 +145,7 @@ def main():
             ))
             if before.get("terminals") != [terminal_id]:
                 raise RuntimeError("linux-gui-test: expected the enrolled service-owned PTY")
-            subprocess.run(["xdotool", "windowfocus", window_id, "key", "ctrl+shift+q"],
-                           check=True, timeout=5)
+            subprocess.run(["xdotool", "windowclose", window_id], check=True, timeout=5)
             result = process.wait(timeout=10)
             if result:
                 raise RuntimeError(f"linux-gui-test: application exited {result}")
