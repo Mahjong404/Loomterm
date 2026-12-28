@@ -90,8 +90,13 @@ def main():
         RUST_LOG=env.get("RUST_LOG", "loomterm=debug,gpui_wgpu=info"),
     )
     data_root = str(base / "data" / "Loomterm-v1")
+    settings_root = base / "config" / "Loomterm"
     cli = env["LOOMTERM_TEST_CLI"]
     Path(data_root).mkdir(parents=True)
+    settings_root.mkdir(parents=True)
+    Path(settings_root, "settings.json").write_text(
+        json.dumps({"confirm_quit": False}), encoding="utf-8"
+    )
     service = str(Path(cli).with_name("loomterm-service"))
     owner_identity = output([service, "--launcher-identity"], env=env)
     Path(data_root, ".owner.json").write_text(owner_identity, encoding="utf-8")
@@ -145,7 +150,16 @@ def main():
             ))
             if before.get("terminals") != [terminal_id]:
                 raise RuntimeError("linux-gui-test: expected the enrolled service-owned PTY")
-            subprocess.run(["xdotool", "windowclose", window_id], check=True, timeout=5)
+            geometry = output(["xwininfo", "-id", window_id])
+            width = int(re.search(r"Width:\s+(\d+)", geometry).group(1))
+            height = int(re.search(r"Height:\s+(\d+)", geometry).group(1))
+            # The app uses client-side decorations, so _NET_CLOSE_WINDOW does not
+            # reach its close control. Click the close button in its 40 px titlebar.
+            subprocess.run(
+                ["xdotool", "mousemove", "--window", window_id,
+                 str(width - 20), str(min(20, height - 1)), "click", "1"],
+                check=True, timeout=5,
+            )
             result = process.wait(timeout=10)
             if result:
                 raise RuntimeError(f"linux-gui-test: application exited {result}")
