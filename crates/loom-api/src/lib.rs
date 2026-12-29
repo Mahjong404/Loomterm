@@ -36,12 +36,37 @@ pub struct ViewKey {
 pub enum ScrollAnchor {
     Tail,
     Relative(i32),
+    Absolute(usize),
+}
+
+pub const STYLE_BOLD: u8 = 1 << 0;
+pub const STYLE_ITALIC: u8 = 1 << 1;
+pub const STYLE_UNDERLINE: u8 = 1 << 2;
+pub const STYLE_DIM: u8 = 1 << 3;
+pub const STYLE_STRIKEOUT: u8 = 1 << 4;
+
+#[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct SearchSpan {
+    pub row: usize,
+    pub start_col: usize,
+    pub end_col: usize,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct SearchResult {
+    pub total: usize,
+    pub current: Option<usize>,
+    pub match_offset: Option<usize>,
+    pub highlights: Vec<SearchSpan>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct ViewportSnapshot {
     pub revision: u64,
     pub offset: usize,
+    #[serde(default)]
+    pub history_size: usize,
     /// True until the client explicitly navigates again. Rows follow the tail.
     pub anchor_lost: bool,
     pub rows: Vec<String>,
@@ -54,6 +79,8 @@ pub struct ViewportSnapshot {
     pub modes: ModeSnapshot,
     /// Column and row relative to the view, both zero-based.
     pub cursor: Option<(usize, usize)>,
+    #[serde(default)]
+    pub cursor_shape: u8,
     pub text_truncated: bool,
     pub images_truncated: bool,
 }
@@ -66,6 +93,8 @@ pub struct Style {
     pub fg: Option<u32>,
     pub bg: Option<u32>,
     pub inverse: bool,
+    #[serde(default)]
+    pub flags: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
@@ -92,6 +121,13 @@ pub trait TerminalViewSurface {
     fn snapshot(&mut self, view: &ViewKey) -> Reply<ViewportSnapshot>;
     fn image(&mut self, view: &ViewKey, revision: u64, version: u64) -> Reply<Vec<u8>>;
     fn scroll(&mut self, view: &ViewKey, anchor: ScrollAnchor) -> Reply<()>;
+    fn search(
+        &mut self,
+        view: &ViewKey,
+        query: String,
+        case_sensitive: bool,
+        index: Option<usize>,
+    ) -> Reply<SearchResult>;
     fn focus(&mut self, view: &ViewKey, report: &FocusReport, presented: &ReadKey) -> Reply<()>;
 }
 

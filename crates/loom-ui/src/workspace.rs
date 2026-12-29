@@ -1,10 +1,16 @@
 use crate::{
-    Command, DesktopState, Dispatch, Frame, Preferences, ThemeTokens, readonly_panel::Panel,
-    settings::Updates, shell::Shell, terminal_canvas::ImeState,
+    Command, DesktopEnv, DesktopState, Dispatch, Frame, Preferences, ThemeTokens,
+    readonly_panel::Panel,
+    settings::Updates,
+    shell::Shell,
+    terminal_canvas::ImeState,
+    theme::{
+        LayeredGlass, StartDirMode, resolve_tokens, resolve_window_background, sync_ely_theme,
+    },
 };
-use gpui::{Context, FocusHandle, Window};
+use gpui::{Context, FocusHandle, Window, WindowAppearance, WindowBackgroundAppearance};
 use loom_core::{AgentFilter, ContentRef, FocusReport, Pane, ReadKey, Tab};
-use std::{collections::BTreeMap, sync::Arc, time::Instant};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Instant};
 
 pub(crate) fn terminal(p: &Pane) -> &String {
     let ContentRef::Terminal(t) = &p.content;
@@ -27,7 +33,6 @@ fn next_approval(current: &mut Option<String>, seen: &mut Vec<String>, pending: 
             .find(|id| !seen.iter().any(|s| s == **id))
             .map(|id| id.to_string());
     }
-    // Other queued requests must still open when this modal is dismissed.
     if let Some(id) = current
         && !seen.contains(id)
     {
@@ -35,12 +40,43 @@ fn next_approval(current: &mut Option<String>, seen: &mut Vec<String>, pending: 
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FindState {
+    pub open: bool,
+    pub target: Option<String>,
+    pub query: String,
+    pub case_sensitive: bool,
+    pub index: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TabMenu {
+    pub tab_id: String,
+    pub pane_id: String,
+    pub running: bool,
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TermMenu {
+    pub target: String,
+    pub x: f32,
+    pub y: f32,
+}
+
 pub struct WorkspaceView {
     pub(crate) data: Arc<DesktopState>,
     pub(crate) send: Dispatch,
+    pub(crate) env: DesktopEnv,
     pub(crate) theme: ThemeTokens,
-    pub(crate) settings_open: bool,
+    pub(crate) system_dark: bool,
+    pub(crate) last_backdrop: Option<WindowBackgroundAppearance>,
     pub(crate) security_open: bool,
+    pub(crate) shell_menu_open: bool,
+    pub(crate) filter_menu_open: bool,
+    pub(crate) tab_menu: Option<TabMenu>,
+    pub(crate) term_menu: Option<TermMenu>,
     pub(crate) approval: Option<String>,
     pub(crate) panel: Panel,
     pub(crate) prefs: Preferences,
@@ -52,6 +88,7 @@ pub struct WorkspaceView {
     pub(crate) focus: FocusHandle,
     pub(crate) ime: ImeState,
     pub(crate) shell: Shell,
+    pub(crate) find: FindState,
     pub(crate) tab: String,
     pub(crate) pane: String,
     pub(crate) filter: AgentFilter,
@@ -59,6 +96,7 @@ pub struct WorkspaceView {
     pub(crate) last_focus: BTreeMap<String, ReadKey>,
     pub(crate) started: Instant,
     pub(crate) animating: bool,
+    pub(crate) resize_pill: Option<(String, Instant)>,
     seen: Vec<String>,
     previous: Option<(FocusReport, ReadKey)>,
     pub(crate) publication: Option<ReadKey>,
@@ -67,40 +105,61 @@ pub struct WorkspaceView {
     visible: Vec<String>,
     selected: u64,
 }
+
 impl WorkspaceView {
     pub fn new(
         send: Dispatch,
         prefs: Preferences,
+        env: DesktopEnv,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
         window.focus(&focus, cx);
+        let system_dark = matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
+        let theme = resolve_tokens(
+            prefs.theme_mode,
+            &prefs.light_theme,
+            &prefs.dark_theme,
+            system_dark,
+        );
+        let show_status = prefs.show_status_bar;
         let mut v = Self {
             seen: vec![],
             animating: false,
             send,
+            env,
             prefs: prefs.clone(),
             saved: prefs,
             data: Default::default(),
-            theme: ThemeTokens::light(),
-            settings_open: false,
+            theme,
+            system_dark,
+            last_backdrop: None,
             security_open: false,
+            shell_menu_open: false,
+            filter_menu_open: false,
+            tab_menu: None,
+            term_menu: None,
             approval: None,
             panel: Default::default(),
             updates: Default::default(),
             show_sidebar: true,
-            show_status: true,
+            show_status,
             show_right: false,
             focus,
             ime: Default::default(),
             shell: Default::default(),
+            find: Default::default(),
             tab: String::new(),
             pane: String::new(),
             filter: AgentFilter::All,
             representatives: Default::default(),
             last_focus: Default::default(),
             started: Instant::now(),
+            resize_pill: None,
             previous: None,
             publication: None,
             binding: None,
@@ -111,6 +170,71 @@ impl WorkspaceView {
         v.init_shell(window, cx);
         Self::schedule_updates(cx);
         v
+    }
+
+    pub(crate) fn glass(&self) -> LayeredGlass {
+        LayeredGlass::from_opacity(self.prefs.background_opacity)
+    }
+
+    pub(crate) fn refresh_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme = resolve_tokens(
+            self.prefs.theme_mode,
+            &self.prefs.light_theme,
+            &self.prefs.dark_theme,
+            self.system_dark,
+        );
+        let glass = self.glass();
+        sync_ely_theme(self.theme, glass, cx);
+        let desired = resolve_window_background(
+            self.prefs.background_opacity,
+            self.prefs.background_blur,
+            self.prefs.backdrop,
+            self.env.supports_mica,
+        );
+        if self.last_backdrop != Some(desired) {
+            self.last_backdrop = Some(desired);
+            window.set_background_appearance(desired);
+        }
+        self.show_status = self.prefs.show_status_bar;
+        cx.notify();
+    }
+
+    pub(crate) fn resolve_start_dir(&self, for_split: bool) -> PathBuf {
+        let active_cwd = self.active_target().and_then(|id| {
+            let meta = &self.data.metadata[id.as_str()];
+            if meta["remote"] == true {
+                return None;
+            }
+            meta["cwd"]
+                .as_str()
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute() && p.is_dir())
+        });
+        if for_split {
+            return active_cwd.unwrap_or_else(|| self.env.home_dir.clone());
+        }
+        match self.prefs.start_dir_mode {
+            StartDirMode::Home => self.env.home_dir.clone(),
+            StartDirMode::ActiveCwd => active_cwd.unwrap_or_else(|| self.env.home_dir.clone()),
+            StartDirMode::Custom => {
+                let p = PathBuf::from(self.prefs.custom_start_dir.trim());
+                if p.is_absolute() && p.is_dir() {
+                    p
+                } else {
+                    self.env.home_dir.clone()
+                }
+            }
+        }
+    }
+
+    pub(crate) fn resolve_shell_argv(&self, shell_id: Option<&str>) -> Vec<String> {
+        let target_id = shell_id.unwrap_or(self.prefs.default_shell_id.as_str());
+        if !target_id.is_empty()
+            && let Some(shell) = self.env.shells.iter().find(|s| s.id == target_id)
+        {
+            return shell.argv.clone();
+        }
+        Vec::new()
     }
 
     pub fn apply(&mut self, data: Arc<DesktopState>, cx: &mut Context<Self>) {
@@ -175,14 +299,51 @@ impl WorkspaceView {
     pub(crate) fn active_frame(&self) -> Option<Arc<Frame>> {
         self.data.frames.get(&self.active_target()?).cloned()
     }
+    pub(crate) fn dismiss_popups(&mut self) {
+        self.shell_menu_open = false;
+        self.filter_menu_open = false;
+        self.tab_menu = None;
+        self.term_menu = None;
+    }
     pub(crate) fn select(&mut self, tab: String, pane: String, cx: &mut Context<Self>) {
         self.publication = None;
         self.tab = tab;
         self.pane = pane;
+        self.dismiss_popups();
         if self.shell.narrow() {
             self.show_sidebar = false;
         }
         cx.notify();
+    }
+
+    pub(crate) fn close_tab(&mut self, tab_id: String, cx: &mut Context<Self>) {
+        let Some(tab) = self.data.workspace.tabs.iter().find(|t| t.id == tab_id) else {
+            return;
+        };
+        let list = panes(tab);
+        if list.len() == 1 {
+            let p = list[0];
+            let target = terminal(p);
+            let running = self.data.metadata[target.as_str()]["running"] == true;
+            let revision = self.data.workspace.layout_rev;
+            if running {
+                self.shell.confirm_pane(p.id.clone(), revision);
+                cx.notify();
+            } else {
+                self.send
+                    .send(Command::Action(loom_protocol::Action::PaneClose {
+                        target: p.id.clone(),
+                        terminate: false,
+                        expected_layout_rev: revision,
+                    }));
+            }
+        } else {
+            self.send
+                .send(Command::Action(loom_protocol::Action::TabDetach {
+                    target: tab_id,
+                    expected_layout_rev: self.data.workspace.layout_rev,
+                }));
+        }
     }
 
     pub(crate) fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -192,6 +353,7 @@ impl WorkspaceView {
         if self.saved != self.prefs {
             self.saved = self.prefs.clone();
             self.send.send(Command::Preferences(self.saved.clone()));
+            self.refresh_theme(window, cx);
         }
         let target = self.active_target();
         let binding = self.active_frame().map(|f| f.binding_epoch);
@@ -264,10 +426,7 @@ impl WorkspaceView {
                 self.send.send(Command::Focus(report, key));
                 return;
             }
-            // Remember the per-tab identity even while the sidebar is hidden.
             self.last_focus.insert(self.tab.clone(), key.clone());
-            // A render pass may still be superseded before presentation.
-            // Only acknowledge the publication after presenting this binding.
             let view = cx.weak_entity();
             window.on_next_frame(move |window, cx| {
                 let _ = view.update(cx, |v, _| {

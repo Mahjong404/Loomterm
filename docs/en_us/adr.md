@@ -186,3 +186,25 @@ Installed Windows Handoff and isolated data-root activation use different CLSIDs
 The Windows update transaction is limited to a candidate installed layout. The installation directory is the boundary for shared executables and ConPTY. Installed providers expose only authenticated status and explicit drain requests. The updater cannot force-terminate user work. A release installer must configure a trusted public key, register the actual installed inventory, and validate upgrade and rollback before claiming production automatic update support.
 
 The macOS and Linux product boundary is a version check and download guidance with SHA-256 verification. It does not silently replace a running application. Source code and four-platform CI do not establish notarization, production package signatures, or release repository configuration. Installation, upgrade, rollback, and removal require separate platform release acceptance evidence.
+
+## v0.2.0 · UI/UX and everyday terminal experience decisions
+
+### Adopt a Winc-inspired card frame with linked layered glass (supersedes R4 blue-purple shell tokens)
+
+The `v0.1.0` R4 native UI used text-only geometry specs, flat `#363B58` blue-purple fills, an always-visible divider handle, and a zero-padding terminal canvas. For `v0.2.0`, design is verified first via an interactive HTML prototype and implemented with restrained `Loom Neutral Dark / Light` defaults paired with `Acrylic` / `Mica` / `Mica Alt` backdrops and a user-adjustable opacity slider. Progressive surface alpha flows from `bg_window` (most translucent) → `bg_rail` (medium) → `bg_terminal` (slightly denser with `1px` subtle borders), degrading to opaque Winc cards at `100%`. All 14 bundled terminal presets sync with `ely_gpui_component::theme::Theme`.
+
+### Move Settings to an independent auxiliary window (supersedes R4 in-window popover)
+
+Adding material, opacity, theme, typography, shell/start-directory, mouse/clipboard, and Winc-style About/Updates controls outgrew a `610px` centered popover that occluded the terminal during adjustments. `v0.2.0` promotes Settings to a single-instance auxiliary `SettingsWindow` (six-section left nav + right cards), aligning with the single-main-window plus auxiliary-windows boundary while simplifying the main window's Esc stack to include the terminal find bar.
+
+### Isolate backdrop and shell-detection FFI inside `loom-platform`
+
+To keep `#![forbid(unsafe_code)]` on `crates/loom-ui` and `apps/loomterm-desktop` and preserve the GPUI-free headless closure (`INV-01`), Windows 11 Mica detection, the Windows 10 Acrylic drag-smoothing hook (accepting a raw `isize` window handle), cross-platform shell detection, and home directory resolution live in `crates/loom-platform::{backdrop, shells}` behind safe APIs.
+
+### Limit protocol and snapshot changes to backward-compatible minimal extensions
+
+Everyday terminal UX reuses the existing dual-host, three-state origin auth, and single-writer commit barrier architecture without rework. Supporting scrollbars, rich text flags, cursor shapes, and full-history search requires only `#[serde(default)]` additions to `ViewportSnapshot` (`history_size`, `cursor_shape`) and `Style` (`flags`), new `Action::ScrollAbsolute` and `Action::Search` operations, and raising `loom-provider`'s default scrollback `HISTORY` to `10_000` lines while keeping single-frame projection and media budgets unchanged.
+
+### v0.2.1 · Unified frosted tokens, spring-damped motion, and five compact Agent status styles
+
+Hands-on review of `v0.2.0` identified opaque popovers over glass, scattered radii/font sizes, minimal UI motion, and bulky `28×28` sidebar monogram badges. `v0.2.1` standardizes on `12/8/6px` radii, `11/12/13px` type sizes, `88%` frosted overlays, and floating-capsule active states; adds `180–240ms` interruptible spring-damped motion (zero animation on terminal grid output); recalibrates light-mode status colors to separate red and amber; and replaces the bulky badge with five pill-free, animated Agent status styles selectable in Settings (defaulting to `18px` geometric glyphs).

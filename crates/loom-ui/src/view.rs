@@ -25,6 +25,14 @@ impl<'a> UiTerminalView<'a> {
     pub fn scroll(&mut self, anchor: ScrollAnchor) -> Reply<()> {
         self.backend.scroll(self.key, anchor)
     }
+    pub fn search(
+        &mut self,
+        query: String,
+        case_sensitive: bool,
+        index: Option<usize>,
+    ) -> Reply<loom_api::SearchResult> {
+        self.backend.search(self.key, query, case_sensitive, index)
+    }
     pub fn focus(&mut self, report: &FocusReport, presented: &ReadKey) -> Reply<()> {
         self.backend.focus(self.key, report, presented)
     }

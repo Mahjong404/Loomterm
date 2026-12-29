@@ -1,24 +1,24 @@
-//! Window-level input and layout. Only the pane tree changes split axis.
+//! Window-level input, layered glass surfaces, and responsive layout.
 mod panes;
 mod title;
 
 use crate::{
-    Command, ThemeTokens, WorkspaceView,
+    Command, WorkspaceView,
     layout::{Breakpoints, ColumnMetrics, Side},
+    shortcuts::match_shortcut,
+    ui_tokens::{
+        AnimatedToggle, RADIUS_CARD, RADIUS_CTRL, RAIL_MS, TEXT_BASE, TEXT_SM, popover_surface,
+    },
 };
-use ely_gpui_component::{
-    shell::ResizeBorder,
-    theme::{Mode, Theme},
-};
+use ely_gpui_component::shell::ResizeBorder;
 use gpui::{
     AnyElement, Context, CursorStyle, Div, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Render, StatefulInteractiveElement,
     Styled, Window, WindowAppearance, div, prelude::FluentBuilder, px, rgb, rgba,
 };
 use loom_protocol::Action;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-#[derive(Default)]
 pub(crate) struct Shell {
     requested: ColumnMetrics,
     fitted: ColumnMetrics,
@@ -30,6 +30,27 @@ pub(crate) struct Shell {
     flash: Option<Instant>,
     confirm: Option<Confirm>,
     was_blocked: bool,
+    sidebar_anim: AnimatedToggle,
+    right_anim: AnimatedToggle,
+}
+
+impl Default for Shell {
+    fn default() -> Self {
+        Self {
+            requested: Default::default(),
+            fitted: Default::default(),
+            breaks: Default::default(),
+            drag: None,
+            zoom: None,
+            hover: None,
+            selected: String::new(),
+            flash: None,
+            confirm: None,
+            was_blocked: false,
+            sidebar_anim: AnimatedToggle::new(true, RAIL_MS),
+            right_anim: AnimatedToggle::new(false, RAIL_MS),
+        }
+    }
 }
 
 enum Confirm {
@@ -48,11 +69,8 @@ impl Shell {
     pub(crate) fn narrow(&self) -> bool {
         self.breaks.sidebar_overlay
     }
-    pub(crate) fn sidebar_width(&self) -> f32 {
-        self.fitted.sidebar
-    }
-    pub(crate) fn show_state(&self, single_line: bool) -> bool {
-        self.fitted.show_state(single_line)
+    pub(crate) fn confirm_pane(&mut self, target: String, revision: u64) {
+        self.confirm = Some(Confirm::Pane { target, revision });
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent) {
@@ -98,17 +116,11 @@ impl WorkspaceView {
     }
 
     fn update_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dark = matches!(
+        self.system_dark = matches!(
             window.appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         );
-        Theme::set_mode_now(if dark { Mode::Dark } else { Mode::Light }, cx);
-        self.theme = if dark {
-            ThemeTokens::dark()
-        } else {
-            ThemeTokens::light()
-        };
-        cx.notify();
+        self.refresh_theme(window, cx);
     }
 
     fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
@@ -126,14 +138,13 @@ impl WorkspaceView {
 
     pub(crate) fn blocked(&self) -> bool {
         self.approval.is_some()
-            || self.settings_open
             || self.security_open
             || self.shell.confirm.is_some()
             || (self.show_right && self.shell.breaks.files_overlay)
             || (self.show_sidebar && self.shell.breaks.sidebar_overlay)
     }
 
-    fn escape(&mut self) -> bool {
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(target) = self.approval.take() {
             self.send
                 .send(Command::Action(Action::AccessDeny { target }));
@@ -141,8 +152,14 @@ impl WorkspaceView {
             self.shell.confirm = None;
         } else if self.security_open {
             self.security_open = false;
-        } else if self.settings_open {
-            self.settings_open = false;
+        } else if self.shell_menu_open
+            || self.filter_menu_open
+            || self.tab_menu.is_some()
+            || self.term_menu.is_some()
+        {
+            self.dismiss_popups();
+        } else if self.find.open {
+            self.close_find_bar(window, cx);
         } else if self.shell.zoom.is_some() {
             self.shell.zoom = None;
         } else if self.show_right {
@@ -156,10 +173,28 @@ impl WorkspaceView {
     }
 
     fn shell_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if (event.keystroke.key == "escape" && self.escape()) || self.blocked() {
+        if event.keystroke.key == "escape" && self.escape(window, cx) {
             cx.stop_propagation();
             window.prevent_default();
             cx.notify();
+            return;
+        }
+        if self.blocked() {
+            cx.stop_propagation();
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
+        if self.find.open {
+            self.handle_find_key(event, window, cx);
+            return;
+        }
+        if let Some(cmd) =
+            match_shortcut(event, self.has_active_selection(), self.prefs.smart_ctrl_c)
+        {
+            self.run_shortcut(cmd, window, cx);
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         self.handle_key(event, window, cx);
@@ -173,6 +208,7 @@ impl WorkspaceView {
             self.shell.fitted.files
         };
         let theme = self.theme;
+        let active_drag = self.shell.drag.is_some_and(|(s, _, _)| s == side);
         div()
             .id(if left {
                 "resize-sidebar"
@@ -186,7 +222,7 @@ impl WorkspaceView {
             .items_center()
             .justify_center()
             .cursor(CursorStyle::ResizeLeftRight)
-            .hover(move |s| s.bg(rgb(theme.accent_selected)))
+            .group("divider-handle")
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
@@ -199,24 +235,32 @@ impl WorkspaceView {
             .child(
                 div()
                     .rounded(px(2.))
-                    .bg(rgb(theme.border_active))
                     .w(px(3.))
-                    .h(px(34.)),
+                    .h(px(36.))
+                    .bg(rgb(theme.accent_primary))
+                    .opacity(if active_drag { 0.85 } else { 0.0 })
+                    .group_hover("divider-handle", |s| s.opacity(0.65)),
             )
     }
 
-    fn rail(&mut self, side: Side, cx: &mut Context<Self>) -> AnyElement {
+    fn rail(&mut self, side: Side, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let left = side == Side::Sidebar;
         let overlay = if left {
             self.shell.breaks.sidebar_overlay
         } else {
             self.shell.breaks.files_overlay
         };
-        let width = if left {
+        let target_width = if left {
             self.shell.fitted.sidebar
         } else {
             self.shell.fitted.files
         };
+        let width = if overlay {
+            target_width
+        } else {
+            (target_width * scale).max(0.0)
+        };
+        let glass = self.glass();
         let inner = if left {
             self.sidebar(cx)
         } else {
@@ -226,10 +270,17 @@ impl WorkspaceView {
             .w(px(width))
             .h_full()
             .flex_none()
-            .rounded(px(11.))
+            .rounded(px(RADIUS_CARD))
+            .border_1()
+            .border_color(glass.border_subtle(self.theme))
             .overflow_hidden()
-            .bg(rgb(self.theme.bg_surface))
-            .child(inner);
+            .opacity(scale.clamp(0.0, 1.0))
+            .bg(if overlay {
+                glass.bg_popover(self.theme)
+            } else {
+                glass.bg_rail(self.theme)
+            })
+            .child(div().w(px(target_width)).h_full().child(inner));
         div()
             .id(if left { "sidebar-rail" } else { "files-rail" })
             .h_full()
@@ -243,14 +294,23 @@ impl WorkspaceView {
                     .when(!left, |e| e.right_0())
                     .shadow_lg()
             })
-            .when(!left, |e| e.child(self.divider(side, cx)))
+            .when(!left && scale > 0.85, |e| e.child(self.divider(side, cx)))
             .child(surface)
-            .when(left, |e| e.child(self.divider(side, cx)))
+            .when(left && scale > 0.85, |e| e.child(self.divider(side, cx)))
             .into_any_element()
     }
 
     fn surfaces(&mut self, center: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let bp = self.shell.breaks;
+        let animate =
+            !self.prefs.reduced_motion && !cx.reduce_motion() && window.is_window_active();
+        self.shell.sidebar_anim.set(self.show_sidebar, animate);
+        self.shell.right_anim.set(self.show_right, animate);
+        let (left_p, left_anim) = self.shell.sidebar_anim.sample(animate);
+        let (right_p, right_anim) = self.shell.right_anim.sample(animate);
+        if left_anim || right_anim {
+            window.request_animation_frame();
+        }
         let mut row = div()
             .relative()
             .flex()
@@ -259,12 +319,12 @@ impl WorkspaceView {
             .min_h_0()
             .w_full()
             .overflow_hidden();
-        if self.show_sidebar && !bp.sidebar_overlay {
-            row = row.child(self.rail(Side::Sidebar, cx));
+        if !bp.sidebar_overlay && left_p > 0.01 {
+            row = row.child(self.rail(Side::Sidebar, left_p, cx));
         }
         row = row.child(self.work_area(Breakpoints::for_width(center).vertical_split, window, cx));
-        if self.show_right && !bp.files_overlay {
-            row = row.child(self.rail(Side::Files, cx));
+        if !bp.files_overlay && right_p > 0.01 {
+            row = row.child(self.rail(Side::Files, right_p, cx));
         }
         let left = self.show_sidebar && bp.sidebar_overlay;
         let right = self.show_right && bp.files_overlay;
@@ -274,7 +334,7 @@ impl WorkspaceView {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(rgba(0x10122a35))
+                .bg(rgba(0x10122a40))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if left {
                         view.show_sidebar = false;
@@ -283,11 +343,44 @@ impl WorkspaceView {
                     }
                     cx.notify();
                 }));
-            row = row
-                .child(veil)
-                .child(self.rail(if left { Side::Sidebar } else { Side::Files }, cx));
+            row = row.child(veil).child(self.rail(
+                if left { Side::Sidebar } else { Side::Files },
+                1.0,
+                cx,
+            ));
         }
         row
+    }
+
+    fn resize_pill_view(&self, window: &mut Window) -> Option<AnyElement> {
+        if self.show_status {
+            return None;
+        }
+        let (label, started) = self.resize_pill.as_ref()?;
+        let elapsed = started.elapsed();
+        if elapsed > Duration::from_millis(1200) {
+            return None;
+        }
+        let alpha = if elapsed > Duration::from_millis(900) {
+            1.0 - (elapsed.as_secs_f32() - 0.9) / 0.3
+        } else {
+            1.0
+        };
+        window.request_animation_frame();
+        let glass = self.glass();
+        Some(
+            popover_surface(self.theme, glass)
+                .absolute()
+                .right(px(16.))
+                .bottom(px(14.))
+                .px_2p5()
+                .py_1()
+                .rounded(px(RADIUS_CTRL))
+                .text_size(px(TEXT_SM))
+                .opacity(alpha.clamp(0.0, 1.0))
+                .child(label.clone())
+                .into_any_element(),
+        )
     }
 }
 
@@ -295,7 +388,7 @@ impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = f32::from(window.viewport_size().width);
         let area =
-            (width - 12. - 2. * f32::from(window.client_inset().unwrap_or_default())).max(0.);
+            (width - 16. - 2. * f32::from(window.client_inset().unwrap_or_default())).max(0.);
         let bp = Breakpoints::for_width(width);
         self.shell.breaks = bp;
         if bp.hide_sidebar(self.show_right) {
@@ -315,12 +408,17 @@ impl Render for WorkspaceView {
         self.shell.fitted = metrics;
         let center = metrics.center(area, self.show_sidebar, self.show_right, bp);
         let blocked = self.blocked();
-        if self.shell.was_blocked && !blocked {
+        if self.shell.was_blocked && !blocked && !self.find.open {
             window.focus(&self.focus, cx);
         }
         self.shell.was_blocked = blocked;
         self.sync_panel();
         self.sync_focus(window, cx);
+        let glass = self.glass();
+        let any_menu = self.shell_menu_open
+            || self.filter_menu_open
+            || self.tab_menu.is_some()
+            || self.term_menu.is_some();
         let mut body = div()
             .id("desktop")
             .track_focus(&self.focus)
@@ -332,9 +430,11 @@ impl Render for WorkspaceView {
             .px(px(6.))
             .pb(px(6.))
             .rounded(px(if window.is_maximized() { 4. } else { 16. }))
-            .text_size(px(13.))
+            .border_1()
+            .border_color(glass.border_strong(self.theme))
+            .text_size(px(TEXT_BASE))
             .text_color(rgb(self.theme.text_primary))
-            .bg(rgb(self.theme.bg_window))
+            .bg(glass.bg_window(self.theme))
             .on_key_down(cx.listener(Self::shell_key))
             .child(self.title_bar(window, cx))
             .children(self.banner(cx))
@@ -342,8 +442,44 @@ impl Render for WorkspaceView {
         if self.show_status {
             body = body.child(self.status_bar());
         }
+        if let Some(pill) = self.resize_pill_view(window) {
+            body = body.child(pill);
+        }
+        if any_menu {
+            body = body.child(
+                div()
+                    .id("popup-dismiss")
+                    .absolute()
+                    .inset_0()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, _, _, cx| {
+                            view.dismiss_popups();
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|view, _, _, cx| {
+                            view.dismiss_popups();
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+        if self.shell_menu_open {
+            body = body.child(self.shell_picker_dropdown(cx));
+        }
+        if self.filter_menu_open {
+            body = body.child(self.filter_dropdown(cx));
+        }
+        if let Some(menu) = self.tab_menu.clone() {
+            body = body.child(self.tab_context_menu(menu, cx));
+        }
+        if let Some(menu) = self.term_menu.clone() {
+            body = body.child(self.terminal_context_menu(menu, window, cx));
+        }
         if self.shell.drag.is_some() {
-            // Preserve pointer capture over a panel's own occluding hitboxes.
             body = body.child(
                 div()
                     .id("rail-drag")
@@ -371,9 +507,6 @@ impl Render for WorkspaceView {
                     ),
             );
         }
-        if self.settings_open {
-            body = body.child(self.settings_panel(cx));
-        }
         if self.security_open {
             body = body.child(self.security_panel(cx));
         }
@@ -383,6 +516,8 @@ impl Render for WorkspaceView {
         if self.approval.is_some() {
             body = body.child(self.approval_modal(cx));
         }
-        ResizeBorder::new().child(body)
+        ResizeBorder::new()
+            .when(!glass.opaque, ResizeBorder::glass)
+            .child(body)
     }
 }

@@ -280,6 +280,7 @@ impl Backend {
             Action::AccessHandback { .. }
             | Action::AccessRevoke { .. }
             | Action::TabAttach { .. }
+            | Action::TabDetach { .. }
             | Action::PaneAttach { .. }
             | Action::PaneDetach { .. }
             | Action::PanelCancel { .. }

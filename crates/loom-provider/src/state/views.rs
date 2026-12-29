@@ -324,6 +324,12 @@ impl State {
             | Scroll {
                 target, view_id, ..
             }
+            | ScrollAbsolute {
+                target, view_id, ..
+            }
+            | Search {
+                target, view_id, ..
+            }
             | Key {
                 target, view_id, ..
             }
@@ -331,16 +337,42 @@ impl State {
                 target, view_id, ..
             } => {
                 let (id, s) = self.binding(lease, view_id)?;
-                if s.target != *target || (!s.control && !matches!(action, Scroll { .. })) {
+                let read_view = matches!(
+                    action,
+                    Scroll { .. } | ScrollAbsolute { .. } | Search { .. }
+                );
+                if s.target != *target || (!s.control && !read_view) {
                     return Err(denied());
                 }
                 let id = id.clone();
-                if let Scroll { offset, .. } = action {
-                    let pty = &self.live.get(target).ok_or_else(layout::missing)?.pty;
-                    Views::new(pty)
-                        .scroll(pty, &id, *offset)
-                        .map_err(view_error)?;
-                    return Ok(json!({"accepted":true}));
+                match action {
+                    Scroll { offset, .. } => {
+                        let pty = &self.live.get(target).ok_or_else(layout::missing)?.pty;
+                        Views::new(pty)
+                            .scroll(pty, &id, *offset)
+                            .map_err(view_error)?;
+                        return Ok(json!({"accepted":true}));
+                    }
+                    ScrollAbsolute { offset, .. } => {
+                        let pty = &self.live.get(target).ok_or_else(layout::missing)?.pty;
+                        Views::new(pty)
+                            .scroll_absolute(pty, &id, *offset)
+                            .map_err(view_error)?;
+                        return Ok(json!({"accepted":true}));
+                    }
+                    Search {
+                        query,
+                        case_sensitive,
+                        index,
+                        ..
+                    } => {
+                        let pty = &self.live.get(target).ok_or_else(layout::missing)?.pty;
+                        let result = Views::new(pty)
+                            .search(pty, &id, query, *case_sensitive, *index)
+                            .map_err(view_error)?;
+                        return Ok(serde_json::to_value(result).unwrap_or_else(|_| json!({})));
+                    }
+                    _ => {}
                 }
                 let check = self.check_input(
                     target,

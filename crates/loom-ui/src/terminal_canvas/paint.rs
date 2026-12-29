@@ -1,18 +1,20 @@
 //! Terminal style runs use UTF-8 byte offsets. Resolve display columns before
 //! shaping so fallback fonts cannot move subsequent cells.
-use super::{Metrics, ThemeTokens, pictures, position};
-use gpui::{Bounds, Pixels, Point, TextRun, Window, fill, point, px, rgb, size};
-use loom_api::{Style, ViewportSnapshot};
+use super::{Metrics, ThemeTokens, pictures, position, selection::Selection};
+use crate::theme::{CursorKind, with_alpha};
+use gpui::{
+    Bounds, FontStyle, FontWeight, Pixels, Point, TextRun, Window, fill, point, px, rgb, size,
+};
+use loom_api::{
+    STYLE_BOLD, STYLE_DIM, STYLE_ITALIC, STYLE_STRIKEOUT, STYLE_UNDERLINE, SearchResult, Style,
+    ViewportSnapshot,
+};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-fn palette(index: u32) -> u32 {
-    const BASIC: [u32; 16] = [
-        0x17171d, 0xc54451, 0x28a16b, 0xcd9c35, 0x4575c3, 0x9a5dbc, 0x2b95a7, 0xc5c8d2, 0x6b707e,
-        0xf16d75, 0x75ca93, 0xf0c874, 0x87b2f0, 0xc497ea, 0x77d6dd, 0xf7f8fe,
-    ];
+fn palette(index: u32, theme: ThemeTokens) -> u32 {
     match index {
-        0..=15 => BASIC[index as usize],
+        0..=15 => theme.ansi[index as usize],
         16..=231 => {
             let n = index - 16;
             let part = |v| if v == 0 { 0 } else { 55 + 40 * v };
@@ -24,13 +26,25 @@ fn palette(index: u32) -> u32 {
 }
 
 fn colors(style: Style, theme: ThemeTokens) -> (u32, Option<u32>) {
-    let foreground = style.fg.map_or(theme.text_primary, palette);
-    let background = style.bg.map(palette);
+    let mut foreground = style.fg.map_or(theme.text_primary, |c| palette(c, theme));
+    if style.flags & STYLE_DIM != 0 {
+        foreground = blend(foreground, theme.bg_terminal, 0.45);
+    }
+    let background = style.bg.map(|c| palette(c, theme));
     if style.inverse {
         (background.unwrap_or(theme.bg_terminal), Some(foreground))
     } else {
         (foreground, background)
     }
+}
+
+fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let ch = |shift: u32| {
+        let ca = ((a >> shift) & 0xff) as f32;
+        let cb = ((b >> shift) & 0xff) as f32;
+        (ca + (cb - ca) * t).round().clamp(0.0, 255.0) as u32
+    };
+    (ch(16) << 16) | (ch(8) << 8) | ch(0)
 }
 
 struct Span<'a> {
@@ -39,6 +53,7 @@ struct Span<'a> {
     width: Pixels,
     fg: u32,
     bg: Option<u32>,
+    flags: u8,
 }
 
 pub(super) struct Painter<'a> {
@@ -69,6 +84,7 @@ impl Painter<'_> {
                     width: cell.width * columns as f32,
                     fg,
                     bg,
+                    flags: style.flags,
                 });
             };
             let mut byte = 0;
@@ -88,7 +104,14 @@ impl Painter<'_> {
         spans
     }
 
-    pub(super) fn draw(&mut self, grid: &ViewportSnapshot, images: &[pictures::Shown]) {
+    pub(super) fn draw(
+        &mut self,
+        grid: &ViewportSnapshot,
+        images: &[pictures::Shown],
+        selection: Option<&Selection>,
+        search: Option<&SearchResult>,
+        hover_url: Option<(usize, usize, usize)>,
+    ) {
         let cell = self.metrics.cell;
         pictures::draw(images, 0, self.bounds, cell, self.window);
         let spans = self.spans(grid);
@@ -100,22 +123,80 @@ impl Painter<'_> {
                 ));
             }
         }
+        if let Some(res) = search {
+            for h in &res.highlights {
+                let at = position(self.bounds.origin, cell, (h.start_col, h.row));
+                let w = cell.width * h.end_col.saturating_sub(h.start_col) as f32;
+                let color = if h.active {
+                    with_alpha(self.theme.state_blocked, 0.45)
+                } else {
+                    with_alpha(self.theme.state_blocked, 0.22)
+                };
+                self.window
+                    .paint_quad(fill(Bounds::new(at, size(w, cell.height)), color));
+            }
+        }
+        if let Some(sel) = selection {
+            for row in 0..grid.lines {
+                if let Some((s, e)) = sel.col_range_for_row(row, grid.columns) {
+                    let at = position(self.bounds.origin, cell, (s, row));
+                    let w = cell.width * (e - s) as f32;
+                    self.window.paint_quad(fill(
+                        Bounds::new(at, size(w, cell.height)),
+                        with_alpha(self.theme.selection_bg, 0.65),
+                    ));
+                }
+            }
+        }
         pictures::draw(images, 1, self.bounds, cell, self.window);
         for span in spans {
-            self.text(span.text, span.at, span.fg);
+            self.text(span.text, span.at, span.fg, span.flags);
+            if span.flags & STYLE_UNDERLINE != 0 {
+                self.window.paint_quad(fill(
+                    Bounds::new(
+                        span.at + point(px(0.), cell.height - px(2.)),
+                        size(span.width, px(1.)),
+                    ),
+                    rgb(span.fg),
+                ));
+            }
+            if span.flags & STYLE_STRIKEOUT != 0 {
+                self.window.paint_quad(fill(
+                    Bounds::new(
+                        span.at + point(px(0.), cell.height * 0.52),
+                        size(span.width, px(1.)),
+                    ),
+                    rgb(span.fg),
+                ));
+            }
+        }
+        if let Some((row, s, e)) = hover_url {
+            let at = position(self.bounds.origin, cell, (s, row));
+            let w = cell.width * e.saturating_sub(s) as f32;
+            self.window.paint_quad(fill(
+                Bounds::new(at + point(px(0.), cell.height - px(2.)), size(w, px(1.5))),
+                rgb(self.theme.accent_primary),
+            ));
         }
         pictures::draw(images, 2, self.bounds, cell, self.window);
     }
 
-    fn text(&mut self, text: &str, at: Point<Pixels>, fg: u32) {
+    fn text(&mut self, text: &str, at: Point<Pixels>, fg: u32, flags: u8) {
         let text = text.trim_end_matches(' ');
         if text.is_empty() {
             return;
         }
         let metrics = self.metrics;
+        let mut font = metrics.font.clone();
+        if flags & STYLE_BOLD != 0 {
+            font.weight = FontWeight::BOLD;
+        }
+        if flags & STYLE_ITALIC != 0 {
+            font.style = FontStyle::Italic;
+        }
         let run = TextRun {
             len: text.len(),
-            font: metrics.font.clone(),
+            font,
             color: gpui::black(),
             background_color: None,
             underline: None,
@@ -167,15 +248,33 @@ impl Painter<'_> {
         }
     }
 
-    pub(super) fn cursor(&mut self, cursor: Option<(usize, usize)>, marked: &str) {
+    pub(super) fn cursor(
+        &mut self,
+        cursor: Option<(usize, usize)>,
+        marked: &str,
+        kind: CursorKind,
+    ) {
         let Some(cursor) = cursor else { return };
         let cell = self.metrics.cell;
         let at = position(self.bounds.origin, cell, cursor);
         if marked.is_empty() {
-            self.window.paint_quad(fill(
-                Bounds::new(at, size(px(1.5), cell.height)),
-                rgb(self.theme.text_primary),
-            ));
+            match kind {
+                CursorKind::Bar => self.window.paint_quad(fill(
+                    Bounds::new(at, size(px(2.0), cell.height)),
+                    rgb(self.theme.cursor),
+                )),
+                CursorKind::Block => self.window.paint_quad(fill(
+                    Bounds::new(at, size(cell.width, cell.height)),
+                    with_alpha(self.theme.cursor, 0.72),
+                )),
+                CursorKind::Underline => self.window.paint_quad(fill(
+                    Bounds::new(
+                        at + point(px(0.), cell.height - px(2.5)),
+                        size(cell.width, px(2.5)),
+                    ),
+                    rgb(self.theme.cursor),
+                )),
+            }
         } else {
             let text = marked.replace(['\r', '\n'], " ");
             let width = cell.width * text.width().max(1) as f32;
@@ -183,7 +282,7 @@ impl Painter<'_> {
                 Bounds::new(at, size(width, cell.height)),
                 rgb(self.theme.bg_terminal),
             ));
-            self.text(&text, at, self.theme.text_primary);
+            self.text(&text, at, self.theme.text_primary, 0);
             self.window.paint_quad(fill(
                 Bounds::new(
                     at + point(px(0.), cell.height - px(1.)),
@@ -205,7 +304,7 @@ impl Painter<'_> {
             Bounds::new(at, size(width, cell.height)),
             rgb(self.theme.bg_surface),
         ));
-        self.text(text, at, self.theme.state_blocked);
+        self.text(text, at, self.theme.state_blocked, 0);
     }
 }
 
@@ -242,6 +341,6 @@ mod tests {
             colors(style, ThemeTokens::dark()),
             (0x123456, Some(0xff0000))
         );
-        assert_eq!(palette(232), 0x080808);
+        assert_eq!(palette(232, ThemeTokens::dark()), 0x080808);
     }
 }

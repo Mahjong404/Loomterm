@@ -10,7 +10,7 @@ use loomterm_runtime::term::{Pty, RuntimeConfig, ShutdownOutcome, TerminalPalett
 
 const GRID: (usize, usize) = (100, 28);
 const CELL: (u16, u16) = (8, 16);
-const HISTORY: usize = 384;
+const HISTORY: usize = 10_000;
 const TAIL_BYTES: usize = 32 * 1024;
 #[cfg(test)]
 const INPUT_BYTES: usize = 64 * 1024;

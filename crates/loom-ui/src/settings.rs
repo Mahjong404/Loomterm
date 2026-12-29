@@ -1,27 +1,98 @@
 //! Desktop display preferences are independent of Provider policy. Every
 //! policy click carries the exact revision whose value the user saw.
-use crate::{Command, WorkspaceView};
-use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px, relative, rgb, rgba,
+use crate::{
+    WorkspaceView,
+    theme::{AgentStatusStyle, Backdrop, CursorKind, PaneHeaderMode, StartDirMode, ThemeMode},
+    ui_tokens::{
+        POPOVER_MS, RADIUS_CARD, RADIUS_CTRL, TEXT_BASE, TEXT_MD, modal_scrim, popover_surface,
+        spring_soft, unified_card,
+    },
 };
-use loom_core::ProviderMode;
-use loom_protocol::Action;
+use gpui::{
+    Animation, AnimationExt, AnyElement, Context, Div, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px, relative, rgb,
+};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
-mod about;
 mod updates;
 pub(crate) use updates::Updates;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+fn default_light_theme() -> String {
+    "loom-light".into()
+}
+fn default_dark_theme() -> String {
+    "loom-dark".into()
+}
+fn default_opacity() -> f32 {
+    0.84
+}
+fn default_font_family() -> String {
+    "JetBrainsMono Nerd Font Mono".into()
+}
+fn default_font_size() -> f32 {
+    13.5
+}
+fn default_line_height() -> f32 {
+    1.42
+}
+fn default_fields() -> [bool; 5] {
+    [true; 5]
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     pub chinese: bool,
     pub reduced_motion: bool,
     pub single_line: bool,
+    #[serde(default = "default_fields")]
     pub fields: [bool; 5],
     pub pinned: bool,
     pub automatic_updates: bool,
+    #[serde(default)]
+    pub theme_mode: ThemeMode,
+    #[serde(default = "default_light_theme")]
+    pub light_theme: String,
+    #[serde(default = "default_dark_theme")]
+    pub dark_theme: String,
+    #[serde(default)]
+    pub backdrop: Backdrop,
+    #[serde(default = "default_true")]
+    pub background_blur: bool,
+    #[serde(default = "default_opacity")]
+    pub background_opacity: f32,
+    #[serde(default = "default_font_family")]
+    pub font_family: String,
+    #[serde(default = "default_font_size")]
+    pub font_size: f32,
+    #[serde(default = "default_line_height")]
+    pub line_height: f32,
+    #[serde(default)]
+    pub cursor_kind: CursorKind,
+    #[serde(default)]
+    pub pane_header_mode: PaneHeaderMode,
+    #[serde(default)]
+    pub show_status_bar: bool,
+    #[serde(default = "default_true")]
+    pub smart_ctrl_c: bool,
+    #[serde(default)]
+    pub copy_on_select: bool,
+    #[serde(default)]
+    pub right_click_quick_action: bool,
+    #[serde(default)]
+    pub start_dir_mode: StartDirMode,
+    #[serde(default)]
+    pub custom_start_dir: String,
+    #[serde(default)]
+    pub default_shell_id: String,
+    #[serde(default)]
+    pub agent_status_style: AgentStatusStyle,
+    #[serde(default = "default_true")]
+    pub show_branch_tag: bool,
 }
 
 impl Default for Preferences {
@@ -33,22 +104,38 @@ impl Default for Preferences {
             fields: [true; 5],
             pinned: false,
             automatic_updates: false,
+            theme_mode: ThemeMode::System,
+            light_theme: default_light_theme(),
+            dark_theme: default_dark_theme(),
+            backdrop: Backdrop::Acrylic,
+            background_blur: true,
+            background_opacity: default_opacity(),
+            font_family: default_font_family(),
+            font_size: default_font_size(),
+            line_height: default_line_height(),
+            cursor_kind: CursorKind::Bar,
+            pane_header_mode: PaneHeaderMode::Auto,
+            show_status_bar: false,
+            smart_ctrl_c: true,
+            copy_on_select: false,
+            right_click_quick_action: false,
+            start_dir_mode: StartDirMode::Home,
+            custom_start_dir: String::new(),
+            default_shell_id: String::new(),
+            agent_status_style: AgentStatusStyle::Glyphs,
+            show_branch_tag: true,
         }
     }
 }
 
-#[derive(Clone, Copy)]
-enum Setting {
-    Language,
-    Reduce,
-    Single,
-    Pin,
-    Field(usize),
-    Updates,
-    Mode,
-    Cli,
-    Restore,
-    Tray,
+impl Preferences {
+    pub fn effective_pane_header_mode(&self) -> PaneHeaderMode {
+        if self.pinned && self.pane_header_mode == PaneHeaderMode::Auto {
+            PaneHeaderMode::Always
+        } else {
+            self.pane_header_mode
+        }
+    }
 }
 
 impl WorkspaceView {
@@ -60,15 +147,19 @@ impl WorkspaceView {
         click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> AnyElement {
         let colors = self.theme;
+        let glass = self.glass();
         div()
             .id(id.into())
             .cursor_pointer()
-            .rounded(px(7.))
-            .px_2()
+            .rounded(px(RADIUS_CTRL))
+            .border_1()
+            .border_color(glass.border_subtle(colors))
+            .px_2p5()
             .py_1()
+            .text_size(px(TEXT_MD))
             .text_color(rgb(colors.accent_primary))
-            .bg(rgb(colors.accent_selected))
-            .hover(move |d| d.bg(rgb(colors.border_subtle)))
+            .bg(glass.selected_fill(colors))
+            .hover(move |d| d.bg(glass.hover_overlay(colors)))
             .child(label.into())
             .on_click(cx.listener(move |this, _, _, cx| {
                 click(this, cx);
@@ -85,6 +176,45 @@ impl WorkspaceView {
         close: AnyElement,
         body: Div,
     ) -> AnyElement {
+        let glass = self.glass();
+        let card = popover_surface(self.theme, glass)
+            .flex()
+            .flex_col()
+            .w(relative(0.95))
+            .max_w(px(610.))
+            .max_h(relative(0.94))
+            .rounded(px(RADIUS_CARD))
+            .p_4()
+            .gap_3()
+            .text_size(px(TEXT_BASE))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .text_size(px(TEXT_BASE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(close),
+            )
+            .child(div().id(id).min_h_0().overflow_y_scroll().child(body));
+        let card = if self.animating {
+            card.with_animation(
+                format!("sheet-enter-{id}"),
+                Animation::new(Duration::from_millis(POPOVER_MS)),
+                |d, t| {
+                    let s = spring_soft(t);
+                    d.opacity(t.clamp(0.0, 1.0)).mt(px(8. * (1. - s)))
+                },
+            )
+            .into_any_element()
+        } else {
+            card.into_any_element()
+        };
         div()
             .absolute()
             .inset_0()
@@ -92,226 +222,18 @@ impl WorkspaceView {
             .flex()
             .justify_center()
             .items_center()
-            .bg(rgba(0x080a124f))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .w(relative(0.95))
-                    .max_w(px(610.))
-                    .max_h(relative(0.94))
-                    .rounded(px(15.))
-                    .p_3()
-                    .gap_2()
-                    .bg(rgb(self.theme.bg_window))
-                    .text_color(rgb(self.theme.text_primary))
-                    .text_size(px(13.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .flex_shrink_0()
-                            .child(div().text_lg().child(title))
-                            .child(close),
-                    )
-                    .child(div().id(id).min_h_0().overflow_y_scroll().child(body)),
-            )
+            .bg(modal_scrim(0.42))
+            .child(card)
             .into_any_element()
     }
 
     pub(crate) fn sheet_card(&self) -> Div {
-        div()
-            .rounded(px(11.))
-            .bg(rgb(self.theme.bg_surface))
+        unified_card(self.theme, self.glass())
             .flex()
             .flex_col()
             .gap_2()
             .p_3()
             .flex_shrink_0()
-    }
-
-    fn setting_row(
-        &self,
-        key: Setting,
-        label: &'static str,
-        state: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let policy_setting = matches!(
-            key,
-            Setting::Mode | Setting::Cli | Setting::Restore | Setting::Tray
-        );
-        let value = match key {
-            Setting::Language => self.tr(crate::i18n::Key::English),
-            Setting::Mode if state => self.tr(crate::i18n::Key::Service),
-            Setting::Mode => self.tr(crate::i18n::Key::Local),
-            _ if state => self.tr(crate::i18n::Key::On),
-            _ => self.tr(crate::i18n::Key::Off),
-        };
-        let row = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(label);
-        if policy_setting && self.data.policy_error.is_some() {
-            return row.child(
-                div()
-                    .text_color(rgb(self.theme.text_secondary))
-                    .child(value),
-            );
-        }
-        let rev = self.data.policy_rev;
-        row.child(self.sheet_button(label, value, cx, move |this, cx| {
-            let prefs = &mut this.prefs;
-            match key {
-                Setting::Language => prefs.chinese = !prefs.chinese,
-                Setting::Reduce => prefs.reduced_motion = !prefs.reduced_motion,
-                Setting::Single => prefs.single_line = !prefs.single_line,
-                Setting::Pin => prefs.pinned = !prefs.pinned,
-                Setting::Field(index) => prefs.fields[index] = !prefs.fields[index],
-                Setting::Updates => {
-                    prefs.automatic_updates = !prefs.automatic_updates;
-                    if prefs.automatic_updates {
-                        this.check_updates(false, cx)
-                    }
-                }
-                setting => {
-                    if this.data.policy_rev != rev || this.data.policy_error.is_some() {
-                        return;
-                    }
-                    let mut policy = this.data.policy.clone();
-                    match setting {
-                        Setting::Mode => {
-                            policy.provider.mode = if state {
-                                ProviderMode::Local
-                            } else {
-                                ProviderMode::Service
-                            };
-                            this.confirm_mode(rev, policy);
-                            return;
-                        }
-                        Setting::Cli => policy.access.cli_workspace_api = !state,
-                        Setting::Restore => policy.recovery.restore_workspace_layout = !state,
-                        Setting::Tray => policy.service_ui.show_tray_icon = !state,
-                        _ => unreachable!(),
-                    }
-                    this.send.send(Command::Action(Action::PolicyUpdate {
-                        expected_rev: rev,
-                        policy,
-                    }));
-                }
-            }
-        }))
-    }
-
-    pub(crate) fn settings_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let data = &self.data;
-        let p = &data.policy;
-        let mut policy = self.sheet_card().child(self.tr(crate::i18n::Key::Provider));
-        if let Some(err) = &data.policy_error {
-            policy = policy.child(div().text_color(rgb(self.theme.state_error)).child(format!(
-                "{} · {err}",
-                self.tr(crate::i18n::Key::InvalidPolicyTomlSettingsAre)
-            )));
-        }
-        policy = policy.child(self.setting_row(
-            Setting::Mode,
-            self.tr(crate::i18n::Key::StartupMode),
-            p.provider.mode == ProviderMode::Service,
-            cx,
-        ));
-        if !data.status["pending_mode"].is_null() {
-            policy = policy.child(
-                div()
-                    .text_color(rgb(self.theme.state_blocked))
-                    .child(self.tr(crate::i18n::Key::ModeChangePendingUntilThis)),
-            );
-        }
-        policy = policy
-            .child(self.setting_row(
-                Setting::Cli,
-                self.tr(crate::i18n::Key::CliWorkspaceAccess),
-                p.access.cli_workspace_api && data.policy_error.is_none(),
-                cx,
-            ))
-            .child(self.setting_row(
-                Setting::Restore,
-                self.tr(crate::i18n::Key::RestoreWorkspaceLayout),
-                p.recovery.restore_workspace_layout,
-                cx,
-            ));
-        if cfg!(windows) {
-            policy = policy.child(self.setting_row(
-                Setting::Tray,
-                self.tr(crate::i18n::Key::ServiceTrayIcon),
-                p.service_ui.show_tray_icon,
-                cx,
-            ));
-        }
-        let mut display = self
-            .sheet_card()
-            .child(self.tr(crate::i18n::Key::Appearance))
-            .child(self.setting_row(
-                Setting::Language,
-                self.tr(crate::i18n::Key::Language),
-                self.prefs.chinese,
-                cx,
-            ))
-            .child(self.setting_row(
-                Setting::Reduce,
-                self.tr(crate::i18n::Key::ReduceMotion),
-                self.prefs.reduced_motion,
-                cx,
-            ))
-            .child(self.setting_row(
-                Setting::Pin,
-                self.tr(crate::i18n::Key::AlwaysShowPaneTitles),
-                self.prefs.pinned,
-                cx,
-            ))
-            .child(self.setting_row(
-                Setting::Single,
-                self.tr(crate::i18n::Key::SingleLineSidebar),
-                self.prefs.single_line,
-                cx,
-            ));
-        for (index, label) in [
-            self.tr(crate::i18n::Key::AgentIcons),
-            self.tr(crate::i18n::Key::TabTitles),
-            self.tr(crate::i18n::Key::WorkingDirectories),
-            self.tr(crate::i18n::Key::AgentStatus),
-            self.tr(crate::i18n::Key::UnreadIndicators),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            display = display.child(self.setting_row(
-                Setting::Field(index),
-                label,
-                self.prefs.fields[index],
-                cx,
-            ));
-        }
-        let close = self.sheet_button(
-            "settings-close",
-            self.tr(crate::i18n::Key::Close),
-            cx,
-            |this, _| this.settings_open = false,
-        );
-        self.sheet(
-            "settings-scroll",
-            self.tr(crate::i18n::Key::Settings),
-            close,
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(policy)
-                .child(display)
-                .child(self.about_page(cx)),
-        )
     }
 }
 
@@ -320,10 +242,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn old_preferences_keep_automatic_release_checks_opt_in() {
+    fn old_preferences_keep_automatic_release_checks_opt_in_and_default_new_fields() {
         let old: Preferences = serde_json::from_str(r#"{"chinese":true}"#).unwrap();
         assert!(old.chinese);
         assert!(!old.automatic_updates);
         assert_eq!(old.fields, [true; 5]);
+        assert_eq!(old.theme_mode, ThemeMode::System);
+        assert_eq!(old.light_theme, "loom-light");
+        assert_eq!(old.dark_theme, "loom-dark");
+        assert_eq!(old.backdrop, Backdrop::Acrylic);
+        assert!(old.background_blur);
+        assert!((old.background_opacity - 0.84).abs() < 0.001);
+        assert!(!old.show_status_bar);
+        assert!(old.smart_ctrl_c);
+        assert_eq!(old.pane_header_mode, PaneHeaderMode::Auto);
+        assert_eq!(old.start_dir_mode, StartDirMode::Home);
+        assert_eq!(old.agent_status_style, AgentStatusStyle::Glyphs);
+        assert!(old.show_branch_tag);
     }
 }

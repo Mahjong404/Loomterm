@@ -1,13 +1,16 @@
 //! Each UI key has both translations. Missing either string fails compilation.
 macro_rules! catalog {
     ($($key:ident => ($en:literal,$zh:literal)),+ $(,)?) => {
-        #[cfg_attr(not(windows), allow(dead_code))]
-        #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-        pub(crate) enum Key { $($key,)+ }
+    #[allow(dead_code)]
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub(crate) enum Key { $($key,)+ }
         impl crate::WorkspaceView {
             pub(crate) fn tr(&self,key:Key)->&'static str {
-                match key { $(Key::$key=>if self.prefs.chinese {$zh}else{$en},)+ }
+                translate(self.prefs.chinese, key)
             }
+        }
+        pub(crate) fn translate(chinese: bool, key: Key) -> &'static str {
+            match key { $(Key::$key=>if chinese {$zh}else{$en},)+ }
         }
         #[test]
         fn languages_cover_the_same_keys(){
@@ -170,4 +173,75 @@ catalog! {
     Working => ("Working","工作中"),
     WorkingDirectories => ("Working directories","工作目录"),
     ZoomOrRestorePane => ("Zoom or restore pane","放大或还原分屏"),
+    AppearanceAndMaterial => ("Appearance & material","外观与材质"),
+    TerminalAndShell => ("Terminal & shell","终端与 Shell"),
+    LayoutAndInteraction => ("Layout & interaction","布局与交互"),
+    Shortcuts => ("Shortcuts","快捷键"),
+    ProviderAndSecurity => ("Provider & security","运行与安全"),
+    AboutAndUpdates => ("About & updates","关于与更新"),
+    WindowMaterial => ("Window material","窗口材质"),
+    WindowMaterialDesc => ("Acrylic blurs apps behind the window; Mica tints your wallpaper.","Acrylic 实时毛玻璃透出背后窗口，Mica 柔和采样桌面壁纸。"),
+    BackgroundBlur => ("Background blur","背景模糊"),
+    BackgroundBlurDesc => ("Enable system blur while opacity is below 100%.","不透明度低于 100% 时启用系统模糊。"),
+    BackgroundOpacity => ("Background opacity","背景不透明度"),
+    BackgroundOpacityDesc => ("At 100% all surfaces become solid Winc cards.","拉至 100% 时自动切为实色 Winc 卡片。"),
+    ThemeModeLabel => ("Theme mode","外观模式"),
+    FollowSystem => ("System","跟随系统"),
+    LightMode => ("Light","浅色"),
+    DarkMode => ("Dark","深色"),
+    Themes => ("Color themes","配色主题"),
+    LightTheme => ("Light theme","浅色主题"),
+    DarkTheme => ("Dark theme","深色主题"),
+    DefaultShell => ("Default shell","默认 Shell"),
+    DefaultShellDesc => ("Automatically detected interactive shells on this system.","自动探测当前系统已安装的交互式 Shell。"),
+    StartDirectory => ("New tab directory","新建标签默认目录"),
+    StartDirectoryDesc => ("Split panes always inherit the active pane's local folder.","分屏始终默认继承当前窗格的有效本地目录。"),
+    HomeFolder => ("Home","用户家目录"),
+    ActiveFolder => ("Active CWD","继承当前目录"),
+    CustomFolder => ("Custom","固定目录"),
+    CustomFolderPlaceholder => ("Absolute folder path","输入绝对目录路径"),
+    TypographyAndCursor => ("Typography & cursor","排版与光标"),
+    FontFamily => ("Font family","终端字体"),
+    FontSize => ("Font size","终端字号"),
+    LineHeight => ("Line height","行高倍数"),
+    CursorStyle => ("Cursor style","光标形态"),
+    CursorBar => ("Bar","竖线"),
+    CursorBlock => ("Block","实心块"),
+    CursorUnderline => ("Underline","下划线"),
+    MouseAndClipboard => ("Mouse & clipboard","鼠标与剪贴板"),
+    SmartCtrlC => ("Smart Ctrl+C","智能 Ctrl+C"),
+    SmartCtrlCDesc => ("Copy when text is selected; send interrupt otherwise.","有选区时复制，无选区时发送中断信号。"),
+    CopyOnSelect => ("Copy on select","选中即自动复制"),
+    CopyOnSelectDesc => ("Write selected text directly to the clipboard on release.","鼠标拖选松开后直接写入系统剪贴板。"),
+    RightClickQuick => ("Right-click copy/paste","右键直接复制/粘贴"),
+    RightClickQuickDesc => ("Skip the context menu (Shift+Right-click still opens it).","开启后跳过右键菜单（Shift+右键仍呼出菜单）。"),
+    PaneHeaderModeLabel => ("Pane header","窗格标题栏"),
+    PaneHeaderModeDesc => ("Auto hides headers on single panes and shows 28px bars when split.","默认单窗格零遮挡，多分屏自动显示 28px 极简顶条。"),
+    Auto => ("Auto","自动"),
+    Always => ("Always","始终"),
+    FloatingPill => ("Pill","悬浮胶囊"),
+    ShowStatusBar => ("Bottom status bar","底部状态栏"),
+    ShowStatusBarDesc => ("Hidden by default to maximize terminal height. Resize shows a pill.","默认隐藏留出最大终端高度，缩放时浮显行列数。"),
+    StateMenu => ("State","状态"),
+    SelectShell => ("Choose shell","选择 Shell"),
+    NewTabInHome => ("New tab","新建终端"),
+    Find => ("Find","查找"),
+    FindPlaceholder => ("Find in history…","搜索历史输出…"),
+    SelectAll => ("Select all","全选"),
+    Paste => ("Paste","粘贴"),
+    ClearScreen => ("Clear","清屏"),
+    DetachTab => ("Detach to background","分离到后台"),
+    CloseTab => ("Close tab","关闭标签页"),
+    ReadOnlyCheatsheet => ("Built-in shortcuts (custom rebinding arrives in v0.2.x).","内置快捷键速查（可视化改键编辑器计划于 v0.2.x）。"),
+    NoMatches => ("0/0","0/0"),
+    CaseSensitive => ("Aa","Aa"),
+    StatusStyleLabel => ("Status indicator","状态指示样式"),
+    StatusStyleDesc => ("Choose how Agent progress appears in the sidebar.","选择侧栏中 Agent 状态的呈现与动效风格。"),
+    StyleGlyphs => ("Glyphs","几何微标"),
+    StyleLattice => ("Lattice","凝点"),
+    StyleMatrix => ("Matrix","阵幕"),
+    StylePulseBars => ("Pulse bars","律动"),
+    StyleStatusRail => ("Status rail","边轨"),
+    ShowBranchTag => ("Show branch tag","显示分支标签"),
+    ShowBranchTagDesc => ("Display a compact repository branch beside tab titles.","在标签标题旁显示紧凑仓库分支标签。"),
 }

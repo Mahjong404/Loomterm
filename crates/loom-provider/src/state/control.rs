@@ -101,6 +101,8 @@ impl State {
                 | Key { .. }
                 | Paste { .. }
                 | Scroll { .. }
+                | ScrollAbsolute { .. }
+                | Search { .. }
         )
     }
 }

@@ -1,12 +1,23 @@
-//! One representative per tab. Group identity is always the provider's
-//! all-pane repository result, never the focused terminal's path.
+//! One representative per tab with compact selectable Agent status styles
+//! (no bulky monogram icon, no right-side pills), optional branch tag,
+//! floating-capsule active styling, and frosted context menu.
 use crate::{
     Command, WorkspaceView,
-    workspace::{panes, terminal},
+    agent_status::{self, fact_color},
+    theme::AgentStatusStyle,
+    ui_tokens::{
+        POPOVER_MS, RADIUS_BADGE, RADIUS_CTRL, TEXT_BASE, TEXT_MD, TEXT_SM, apply_floating_capsule,
+        popover_surface, spring_soft,
+    },
+    workspace::{TabMenu, panes, terminal},
+};
+use ely_gpui_component::{
+    primitives::{Icon, IconName},
+    theme::IconSize,
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, BorderStyle, Context, Div, InteractiveElement,
-    IntoElement, ParentElement, StatefulInteractiveElement, Styled, canvas, div, outline, point,
+    Animation, AnimationExt, AnyElement, Context, Div, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled, div,
     prelude::FluentBuilder, px, rgb,
 };
 use loom_core::{
@@ -45,17 +56,25 @@ fn repo_name(repo: &LogicalRepository) -> String {
             } else {
                 path
             };
-            dir.to_string_lossy().into_owned()
+            dir.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| dir.to_string_lossy().into_owned())
         }
     }
 }
 
-fn monogram(title: &str) -> String {
-    title
-        .split_whitespace()
-        .next()
-        .and_then(|s| s.chars().find(|c| c.is_alphanumeric()))
-        .map_or_else(|| ">_".into(), |c| c.to_uppercase().collect())
+fn format_age(updated_at_ms: i64) -> String {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    let secs = (now_ms - updated_at_ms).max(0) / 1000;
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m", secs / 60)
+    } else {
+        format!("{}h", secs / 3600)
+    }
 }
 
 impl WorkspaceView {
@@ -76,107 +95,6 @@ impl WorkspaceView {
         }
     }
 
-    fn badge(&self, title: &str, record: Option<&AgentStateRecord>) -> (Div, Option<Div>) {
-        use AgentFact::*;
-        let theme = self.theme;
-        let fact = record.map_or(Unknown, |r| r.fact);
-        let (glyph, color, label) = match fact {
-            Working => ("◌", theme.state_working, self.tr(crate::i18n::Key::Working)),
-            Blocked => ("Ⅱ", theme.state_blocked, self.tr(crate::i18n::Key::Blocked)),
-            Done => ("✓", theme.state_done, self.tr(crate::i18n::Key::Done)),
-            Error => ("!", theme.state_error, self.tr(crate::i18n::Key::Error)),
-            Idle => ("·", theme.text_secondary, self.tr(crate::i18n::Key::Idle)),
-            Unknown => (
-                "?",
-                theme.text_secondary,
-                self.tr(crate::i18n::Key::UnknownLabel),
-            ),
-        };
-        let mut icon = div()
-            .relative()
-            .flex_none()
-            .size(px(28.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(if fact == Working { 14. } else { 9. }))
-            .bg(rgb(theme.bg_window))
-            .text_color(rgb(theme.accent_primary))
-            .text_size(px(17.))
-            .child(monogram(title));
-        if fact == Working {
-            let start = self.started;
-            let animate = self.animating;
-            icon = icon.child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, cx| {
-                        if !window.content_mask().bounds.intersects(&bounds) {
-                            return;
-                        }
-                        window.paint_quad(
-                            outline(bounds, rgb(color), BorderStyle::Solid).corner_radii(px(16.)),
-                        );
-                        let angle = if animate && !cx.reduce_motion() {
-                            window.request_animation_frame();
-                            start.elapsed().as_secs_f32() % 1.15 / 1.15 * std::f32::consts::TAU
-                        } else {
-                            0.
-                        };
-                        let at = bounds.center()
-                            + point(px(15. * angle.cos() - 2.), px(15. * angle.sin() - 2.));
-                        window.paint_quad(
-                            gpui::fill(
-                                gpui::Bounds::new(at, gpui::size(px(4.), px(4.))),
-                                rgb(color),
-                            )
-                            .corner_radii(px(2.)),
-                        );
-                    },
-                )
-                .absolute()
-                .left(px(-2.))
-                .top(px(-2.))
-                .size(px(32.)),
-            );
-        }
-        if let Some(r) = record {
-            let chip = div()
-                .absolute()
-                .bottom(px(-3.))
-                .right(px(-4.))
-                .size(px(15.))
-                .rounded_full()
-                .bg(rgb(color))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(13.))
-                .text_color(rgb(theme.bg_surface))
-                .child(glyph);
-            icon = if self.animating {
-                icon.child(chip.with_animation(
-                    format!("fact-{}-{}", r.session_id, r.published_epoch),
-                    Animation::new(Duration::from_millis(160)),
-                    |d, t| d.bottom(px(-3. - 3. * (1. - t))).opacity(t),
-                ))
-            } else {
-                icon.child(chip)
-            };
-        }
-        let status = (record.is_some()
-            && self.prefs.fields[3]
-            && self.shell.show_state(self.prefs.single_line))
-        .then(|| {
-            div()
-                .flex_none()
-                .text_size(px(11.))
-                .text_color(rgb(color))
-                .child(label)
-        });
-        (icon, status)
-    }
-
     fn tab_row(
         &self,
         tab: String,
@@ -192,69 +110,334 @@ impl WorkspaceView {
             .filter(|t| !t.is_empty())
             .unwrap_or(target);
         let folder = metadata["cwd"].as_str().unwrap_or("");
+        let branch = metadata["branch"].as_str().filter(|b| !b.is_empty());
+        let running = metadata["running"] == true;
         let [show_icon, show_title, show_path, _, show_unread] = self.prefs.fields;
-        let (icon, status) = self.badge(title, record);
         let theme = self.theme;
+        let glass = self.glass();
+        let active = self.tab == tab;
+        let style = self.prefs.agent_status_style;
+        let is_rail = style == AgentStatusStyle::StatusRail;
+        let fact = record.map_or(AgentFact::Idle, |r| r.fact);
+        let sub_text = record
+            .and_then(|r| r.reason.as_deref())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(folder);
+        let age = record.map(|r| format_age(r.updated_at as i64));
+        let tint_time = matches!(fact, AgentFact::Blocked | AgentFact::Error)
+            || (is_rail && fact == AgentFact::Done);
+        let time_color = if tint_time {
+            fact_color(fact, theme)
+        } else {
+            theme.text_secondary
+        };
+
+        let left_indicator = show_icon
+            .then(|| agent_status::indicator(style, record, theme, self.animating, self.started))
+            .flatten();
+        let left_rail = (show_icon && is_rail)
+            .then(|| agent_status::status_rail(record, theme, self.animating, self.started))
+            .flatten();
+
+        let title_line = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_1p5()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .min_w_0()
+                    .flex_1()
+                    .when(
+                        show_unread && record.is_some_and(AgentStateRecord::unread),
+                        |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .size(px(5.))
+                                    .rounded_full()
+                                    .bg(rgb(theme.accent_primary)),
+                            )
+                        },
+                    )
+                    .when(show_title || (!show_path && !show_icon), |d| {
+                        d.child(
+                            div()
+                                .truncate()
+                                .text_size(px(TEXT_MD))
+                                .font_weight(if active {
+                                    gpui::FontWeight::SEMIBOLD
+                                } else {
+                                    gpui::FontWeight::NORMAL
+                                })
+                                .child(if show_title {
+                                    title.to_owned()
+                                } else {
+                                    target.to_owned()
+                                }),
+                        )
+                    })
+                    .when_some(
+                        branch.filter(|_| self.prefs.show_branch_tag && !self.prefs.single_line),
+                        |d, br| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .px(px(4.))
+                                    .py(px(1.))
+                                    .rounded(px(RADIUS_BADGE - 1.))
+                                    .bg(glass.hover_overlay(theme))
+                                    .text_size(px(TEXT_SM - 1.))
+                                    .text_color(rgb(theme.text_secondary))
+                                    .child(br.to_owned()),
+                            )
+                        },
+                    ),
+            )
+            .when_some(age, |d, txt| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(TEXT_SM))
+                        .font_weight(if tint_time {
+                            gpui::FontWeight::MEDIUM
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .text_color(rgb(time_color))
+                        .group_hover("tab-row", |s| s.opacity(0.0))
+                        .child(txt),
+                )
+            });
+
         let mut text = div()
             .flex()
             .min_w_0()
             .flex_1()
-            .gap_1()
-            .when(!self.prefs.single_line, |d| d.flex_col());
-        if show_title || (!show_path && !show_icon) {
-            text = text.child(div().truncate().child(if show_title {
-                title.to_owned()
+            .flex_col()
+            .gap(px(2.))
+            .child(title_line);
+        if show_path && !self.prefs.single_line {
+            let sub_color = if matches!(fact, AgentFact::Blocked | AgentFact::Error) {
+                fact_color(fact, theme)
             } else {
-                target.to_owned()
-            }));
-        }
-        if show_path {
+                theme.text_secondary
+            };
             text = text.child(
                 div()
                     .truncate()
-                    .text_size(px(11.))
-                    .text_color(rgb(theme.text_secondary))
-                    .child(folder.to_owned()),
+                    .text_size(px(TEXT_SM))
+                    .text_color(rgb(sub_color))
+                    .child(sub_text.to_owned()),
             );
         }
-        div()
+
+        let close_tab_id = tab.clone();
+        let menu_tab_id = tab.clone();
+        let menu_pane_id = pane.clone();
+        let row = apply_floating_capsule(div(), theme, glass, active)
             .id(format!("tab-{tab}"))
+            .group("tab-row")
+            .relative()
+            .overflow_hidden()
             .flex()
             .w_full()
             .items_center()
             .cursor_pointer()
-            .h(px(if self.prefs.single_line { 40. } else { 54. }))
-            .px_1()
-            .gap(px(6.))
-            .rounded(px(8.))
-            .when(self.tab == tab, |s| s.bg(rgb(theme.accent_selected)))
-            .hover(move |s| s.bg(rgb(theme.border_subtle)))
-            .child(div().flex_none().size(px(5.)).rounded_full().when(
-                show_unread && record.is_some_and(AgentStateRecord::unread),
-                |d| d.bg(rgb(theme.accent_primary)),
-            ))
-            .when(show_icon, |d| d.child(icon))
+            .h(px(if self.prefs.single_line { 34. } else { 48. }))
+            .when(is_rail, |d| d.pl(px(12.)).pr_2())
+            .when(!is_rail, |d| d.px_2p5())
+            .gap(px(8.))
+            .when(!active, |s| {
+                s.hover(move |h| h.bg(glass.hover_overlay(theme)))
+            })
+            .children(left_rail)
+            .children(left_indicator)
             .child(text)
-            .children(status)
+            .child(
+                div()
+                    .id(format!("tab-close-{tab}"))
+                    .absolute()
+                    .right(px(6.))
+                    .size(px(20.))
+                    .rounded(px(RADIUS_BADGE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(0.0)
+                    .group_hover("tab-row", |s| s.opacity(0.85))
+                    .hover(move |s| s.bg(glass.hover_overlay(theme)).opacity(1.0))
+                    .child(
+                        Icon::new(IconName::X)
+                            .size(IconSize::Xs)
+                            .color(rgb(theme.text_secondary)),
+                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_tab(close_tab_id.clone(), cx);
+                        cx.stop_propagation();
+                    })),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    this.dismiss_popups();
+                    this.tab_menu = Some(TabMenu {
+                        tab_id: menu_tab_id.clone(),
+                        pane_id: menu_pane_id.clone(),
+                        running,
+                        x: f32::from(e.position.x),
+                        y: f32::from(e.position.y),
+                    });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.select(tab.clone(), pane.clone(), cx);
                 this.publication = publication.clone();
                 window.focus(&this.focus, cx);
-            }))
-            .into_any_element()
+            }));
+        row.into_any_element()
+    }
+
+    fn attention_count(&self) -> usize {
+        self.data
+            .agents
+            .iter()
+            .filter(|r| {
+                r.fact == AgentFact::Blocked
+                    || (r.unread() && matches!(r.fact, AgentFact::Done | AgentFact::Error))
+            })
+            .count()
     }
 
     fn filters(&self, cx: &mut Context<Self>) -> Div {
-        let mut bar = div()
+        let theme = self.theme;
+        let glass = self.glass();
+        let attention = self.attention_count();
+        let more_active = matches!(
+            self.filter,
+            AgentFilter::Waiting | AgentFilter::Failed | AgentFilter::UnreadDone
+        );
+        let more_label = match self.filter {
+            AgentFilter::Waiting => self.tr(crate::i18n::Key::BlockedLabel),
+            AgentFilter::Failed => self.tr(crate::i18n::Key::Error),
+            AgentFilter::UnreadDone => self.tr(crate::i18n::Key::UnreadDone),
+            _ => self.tr(crate::i18n::Key::StateMenu),
+        };
+        let pill =
+            |id: &'static str, filter: AgentFilter, label: &'static str, count: Option<usize>| {
+                let active = self.filter == filter;
+                div()
+                    .id(id)
+                    .cursor_pointer()
+                    .rounded(px(RADIUS_BADGE))
+                    .px_2()
+                    .py_1()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(px(TEXT_SM))
+                    .when(active, |d| {
+                        d.bg(glass.selected_fill(theme))
+                            .text_color(rgb(theme.accent_primary))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                    })
+                    .when(!active, |d| d.text_color(rgb(theme.text_secondary)))
+                    .hover(move |d| d.bg(glass.hover_overlay(theme)))
+                    .child(label)
+                    .when_some(count.filter(|&c| c > 0), |d, c| {
+                        d.child(
+                            div()
+                                .px(px(5.))
+                                .rounded_full()
+                                .bg(glass.selected_fill(theme))
+                                .text_size(px(TEXT_SM - 1.))
+                                .text_color(rgb(theme.accent_primary))
+                                .child(c.to_string()),
+                        )
+                    })
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.dismiss_popups();
+                        v.filter = filter;
+                        cx.notify();
+                    }))
+            };
+        div()
             .flex()
-            .flex_wrap()
+            .items_center()
+            .justify_between()
             .gap_1()
-            .px_1()
-            .py_1()
-            .text_size(px(11.));
+            .px_2()
+            .pt_2()
+            .pb_1p5()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(pill(
+                        "filter-all",
+                        AgentFilter::All,
+                        self.tr(crate::i18n::Key::All),
+                        None,
+                    ))
+                    .child(pill(
+                        "filter-attention",
+                        AgentFilter::Attention,
+                        self.tr(crate::i18n::Key::Attention),
+                        Some(attention),
+                    )),
+            )
+            .child(
+                div()
+                    .id("filter-more")
+                    .cursor_pointer()
+                    .rounded(px(RADIUS_BADGE))
+                    .px_1p5()
+                    .py_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .text_size(px(TEXT_SM))
+                    .when(more_active, |d| {
+                        d.bg(glass.selected_fill(theme))
+                            .text_color(rgb(theme.accent_primary))
+                    })
+                    .when(!more_active, |d| d.text_color(rgb(theme.text_secondary)))
+                    .hover(move |d| d.bg(glass.hover_overlay(theme)))
+                    .child(more_label)
+                    .child(Icon::new(IconName::ChevronDown).size(IconSize::Xs))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        let open = !v.filter_menu_open;
+                        v.dismiss_popups();
+                        v.filter_menu_open = open;
+                        cx.stop_propagation();
+                        cx.notify();
+                    })),
+            )
+    }
+
+    pub(crate) fn filter_dropdown(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let glass = self.glass();
+        let mut menu = popover_surface(t, glass)
+            .id("filter-dropdown")
+            .absolute()
+            .left(px(120.))
+            .top(px(76.))
+            .w(px(148.))
+            .p_1()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .occlude();
         for (filter, label) in [
-            (AgentFilter::All, self.tr(crate::i18n::Key::All)),
-            (AgentFilter::Attention, self.tr(crate::i18n::Key::Attention)),
             (
                 AgentFilter::Waiting,
                 self.tr(crate::i18n::Key::BlockedLabel),
@@ -265,27 +448,136 @@ impl WorkspaceView {
                 self.tr(crate::i18n::Key::UnreadDone),
             ),
         ] {
-            let theme = self.theme;
-            bar = bar.child(
+            let active = self.filter == filter;
+            menu = menu.child(
                 div()
-                    .id(format!("filter-{filter:?}"))
+                    .id(format!("filter-opt-{filter:?}"))
+                    .px_2()
+                    .py_1p5()
+                    .rounded(px(RADIUS_BADGE))
                     .cursor_pointer()
-                    .rounded(px(6.))
-                    .px_1()
-                    .py_1()
-                    .child(label)
-                    .when(self.filter == filter, |d| {
-                        d.bg(rgb(theme.accent_selected))
-                            .text_color(rgb(theme.accent_primary))
+                    .text_size(px(TEXT_MD))
+                    .when(active, |d| {
+                        d.bg(glass.selected_fill(t))
+                            .text_color(rgb(t.accent_primary))
                     })
-                    .hover(move |d| d.bg(rgb(theme.border_subtle)))
+                    .hover(move |d| d.bg(glass.hover_overlay(t)))
+                    .child(label)
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.filter = filter;
+                        v.dismiss_popups();
                         cx.notify();
                     })),
             );
         }
-        bar
+        menu.with_animation(
+            "filter-dd-enter",
+            Animation::new(Duration::from_millis(POPOVER_MS)),
+            |d, prog| {
+                let s = spring_soft(prog);
+                d.opacity(prog.clamp(0.0, 1.0)).top(px(76. - 6. * (1. - s)))
+            },
+        )
+        .into_any_element()
+    }
+
+    pub(crate) fn tab_context_menu(&self, menu: TabMenu, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let glass = self.glass();
+        let row = |id: &'static str, label: &'static str, danger: bool| {
+            div()
+                .id(id)
+                .px_2p5()
+                .py_1p5()
+                .rounded(px(RADIUS_BADGE))
+                .cursor_pointer()
+                .text_size(px(TEXT_MD))
+                .text_color(rgb(if danger {
+                    t.state_error
+                } else {
+                    t.text_primary
+                }))
+                .hover(move |s| s.bg(glass.hover_overlay(t)))
+                .child(label)
+        };
+        let p_right = menu.pane_id.clone();
+        let p_down = menu.pane_id.clone();
+        let t_detach = menu.tab_id.clone();
+        let t_close = menu.tab_id.clone();
+        let layout_rev = self.data.workspace.layout_rev;
+        let top_y = menu.y.min(680.);
+        popover_surface(t, glass)
+            .id("tab-context-menu")
+            .absolute()
+            .left(px(menu.x.min(1100.)))
+            .top(px(top_y))
+            .w(px(176.))
+            .p_1p5()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .occlude()
+            .child(
+                row(
+                    "tab-ctx-split-r",
+                    self.tr(crate::i18n::Key::SplitRight),
+                    false,
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.dismiss_popups();
+                    v.launch_here(Some((p_right.clone(), Axis::Horizontal)), None);
+                    cx.notify();
+                })),
+            )
+            .child(
+                row(
+                    "tab-ctx-split-d",
+                    self.tr(crate::i18n::Key::SplitBelow),
+                    false,
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.dismiss_popups();
+                    v.launch_here(Some((p_down.clone(), Axis::Vertical)), None);
+                    cx.notify();
+                })),
+            )
+            .child(div().my_1().h(px(1.)).bg(glass.border_subtle(t)))
+            .child(
+                row(
+                    "tab-ctx-detach",
+                    self.tr(crate::i18n::Key::DetachTab),
+                    false,
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.dismiss_popups();
+                    v.send.send(Command::Action(Action::TabDetach {
+                        target: t_detach.clone(),
+                        expected_layout_rev: layout_rev,
+                    }));
+                    cx.notify();
+                })),
+            )
+            .child(
+                row(
+                    "tab-ctx-close",
+                    self.tr(crate::i18n::Key::CloseTab),
+                    menu.running,
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.dismiss_popups();
+                    v.close_tab(t_close.clone(), cx);
+                })),
+            )
+            .with_animation(
+                "tab-ctx-enter",
+                Animation::new(Duration::from_millis(POPOVER_MS)),
+                move |d, prog| {
+                    let s = spring_soft(prog);
+                    d.opacity(prog.clamp(0.0, 1.0))
+                        .top(px(top_y - 6. * (1. - s)))
+                },
+            )
+            .into_any_element()
     }
 
     pub(crate) fn sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -353,8 +645,10 @@ impl WorkspaceView {
             div()
                 .truncate()
                 .px_2()
-                .py_1()
-                .text_size(px(11.))
+                .pt_2()
+                .pb_1()
+                .text_size(px(TEXT_SM))
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(theme.text_secondary))
                 .child(name)
         };
@@ -362,6 +656,11 @@ impl WorkspaceView {
             .id("repository-tabs")
             .flex_1()
             .min_h_0()
+            .px_2()
+            .pb_2()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
             .overflow_y_scroll();
         for (group, rows) in grouped {
             list = list.child(heading(self.group_name(group))).children(rows);
@@ -391,7 +690,10 @@ impl WorkspaceView {
                 .flex()
                 .items_center()
                 .gap_1()
+                .px_2()
                 .py_1()
+                .rounded(px(RADIUS_CTRL))
+                .text_size(px(TEXT_MD))
                 .child(div().flex_1().min_w_0().truncate().child(title.to_owned()));
             let expected_layout_rev = data.workspace.layout_rev;
             let target = id.clone();
@@ -425,19 +727,12 @@ impl WorkspaceView {
             }
             list = list.child(row);
         }
-        let label = if self.shell.sidebar_width() < 240. {
-            self.tr(crate::i18n::Key::New)
-        } else {
-            self.tr(crate::i18n::Key::NewTerminal)
-        };
         div()
             .size_full()
             .flex()
             .flex_col()
-            .p_1()
-            .text_size(px(13.))
+            .text_size(px(TEXT_BASE))
             .text_color(rgb(theme.text_primary))
-            .child(self.sheet_button("new-sidebar", label, cx, |view, _| view.launch_here(None)))
             .child(self.filters(cx))
             .child(list)
             .into_any_element()
@@ -477,6 +772,5 @@ mod tests {
             path: "org/app".into(),
         };
         assert_eq!(repo_name(&repo), "host/org/app");
-        assert_eq!(monogram(" 演示"), "演");
     }
 }

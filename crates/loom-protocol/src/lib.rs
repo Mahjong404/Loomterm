@@ -291,6 +291,18 @@ pub enum Action {
         view_id: String,
         offset: i32,
     },
+    ScrollAbsolute {
+        target: String,
+        view_id: String,
+        offset: usize,
+    },
+    Search {
+        target: String,
+        view_id: String,
+        query: String,
+        case_sensitive: bool,
+        index: Option<usize>,
+    },
     Paste {
         target: String,
         view_id: String,
@@ -394,6 +406,8 @@ impl Action {
             | Self::Key { target, .. }
             | Self::Resize { target, .. }
             | Self::Scroll { target, .. }
+            | Self::ScrollAbsolute { target, .. }
+            | Self::Search { target, .. }
             | Self::Paste { target, .. } => Some(target),
             Self::AgentList { target } | Self::Watch { target, .. } => target.as_deref(),
             _ => None,
@@ -432,6 +446,7 @@ impl Action {
                 | Self::Subscribe { .. }
                 | Self::Unsubscribe { .. }
                 | Self::RenewMedia { .. }
+                | Self::Search { .. }
         )
     }
 }

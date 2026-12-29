@@ -206,6 +206,22 @@ impl Views {
         Ok(())
     }
 
+    /// Sets the view scroll anchor to an exact history line offset from the live tail.
+    pub fn scroll_absolute(&self, pty: &Pty, id: &str, offset: usize) -> io::Result<()> {
+        self.check(pty)?;
+        let term = pty.term.lock();
+        let mut graphics = pty.graphics();
+        let view = graphics.observers.subscribe(id)?;
+        let clamped = offset.min(term.history_size());
+        view.anchor = if clamped == 0 {
+            Anchor::Tail
+        } else {
+            Anchor::At(Point::new(Line(-(clamped as i32)), Column(0)))
+        };
+        view.invalidate();
+        Ok(())
+    }
+
     /// Returns one immutable raw RGBA lease for transport outside all locks.
     pub fn image(
         &self,

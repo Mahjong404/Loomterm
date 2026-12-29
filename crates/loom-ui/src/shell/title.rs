@@ -1,10 +1,14 @@
 use super::*;
+use crate::ui_tokens::{
+    POPOVER_MS, RADIUS_BADGE, RADIUS_CARD, RADIUS_CTRL, TEXT_MD, TEXT_SM, modal_scrim,
+    popover_surface, spring_soft,
+};
 use ely_gpui_component::{
     primitives::{Icon, IconName, Tooltip},
     shell::{WindowControls, drag_region},
     theme::IconSize,
 };
-use gpui::{ElementId, Stateful};
+use gpui::{Animation, AnimationExt, ElementId, Stateful};
 
 impl WorkspaceView {
     pub(super) fn tool(
@@ -15,10 +19,11 @@ impl WorkspaceView {
         selected: bool,
     ) -> Stateful<Div> {
         let t = self.theme;
+        let glass = self.glass();
         div()
             .id(id)
             .w(px(if self.shell.narrow() { 26. } else { 30. }))
-            .h(px(29.))
+            .h(px(28.))
             .flex_none()
             .flex()
             .items_center()
@@ -26,8 +31,8 @@ impl WorkspaceView {
             .cursor_pointer()
             .rounded(px(7.))
             .tooltip(Tooltip::text(name))
-            .when(selected, |s| s.bg(rgb(t.accent_selected)))
-            .hover(move |s| s.bg(rgb(t.border_subtle)))
+            .when(selected, |s| s.bg(glass.selected_fill(t)))
+            .hover(move |s| s.bg(glass.hover_overlay(t)))
             .child(Icon::new(icon).size(IconSize::Sm).color(rgb(if selected {
                 t.accent_primary
             } else {
@@ -36,7 +41,6 @@ impl WorkspaceView {
     }
 
     pub(super) fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let compact = window.viewport_size().width < px(610.);
         let trusts = self.data.access["trusts"].as_array().map_or(0, Vec::len);
         let pending = self.data.access["approvals"]
             .as_array()
@@ -44,22 +48,25 @@ impl WorkspaceView {
             .flatten()
             .filter(|a| a["decision"] == "pending")
             .count();
-        let name = self.tr(crate::i18n::Key::Security);
-        let label = if compact {
-            format!("{trusts}/{pending}")
-        } else {
+        let active_security = trusts > 0 || pending > 0;
+        let sec_tip = if active_security {
             format!(
-                "{name}  {trusts} · {pending} {}",
+                "{} ({trusts} · {pending} {})",
+                self.tr(crate::i18n::Key::Security),
                 self.tr(crate::i18n::Key::Pending)
             )
+        } else {
+            self.tr(crate::i18n::Key::Security).to_owned()
         };
         let t = self.theme;
+        let glass = self.glass();
         let mut row = div()
             .h(px(40.))
             .w_full()
             .flex_none()
             .flex()
             .items_center()
+            .gap(px(2.))
             .when(cfg!(target_os = "macos"), |s| s.pl(px(74.)))
             .child(
                 self.tool(
@@ -76,71 +83,115 @@ impl WorkspaceView {
                     cx.notify();
                 })),
             )
+            // Split button: "+" launches default shell, "⌄" opens detected shell picker.
             .child(
-                self.tool(
-                    "settings",
-                    IconName::Settings,
-                    self.tr(crate::i18n::Key::Settings),
-                    self.settings_open,
-                )
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.settings_open = true;
-                    cx.notify();
-                })),
+                div()
+                    .flex()
+                    .items_center()
+                    .rounded(px(7.))
+                    .child(
+                        div()
+                            .id("new-tab")
+                            .h(px(28.))
+                            .w(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .rounded_l(px(7.))
+                            .tooltip(Tooltip::text(self.tr(crate::i18n::Key::NewTerminalLabel)))
+                            .hover(move |s| s.bg(glass.hover_overlay(t)))
+                            .child(
+                                Icon::new(IconName::Plus)
+                                    .size(IconSize::Sm)
+                                    .color(rgb(t.text_primary)),
+                            )
+                            .on_click(cx.listener(|view, _, _, _| view.launch_here(None, None))),
+                    )
+                    .child(
+                        div()
+                            .id("shell-picker")
+                            .h(px(28.))
+                            .w(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .rounded_r(px(7.))
+                            .tooltip(Tooltip::text(self.tr(crate::i18n::Key::SelectShell)))
+                            .when(self.shell_menu_open, |s| s.bg(glass.selected_fill(t)))
+                            .hover(move |s| s.bg(glass.hover_overlay(t)))
+                            .child(
+                                Icon::new(IconName::ChevronDown)
+                                    .size(IconSize::Xs)
+                                    .color(rgb(t.text_secondary)),
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                let open = !view.shell_menu_open;
+                                view.dismiss_popups();
+                                view.shell_menu_open = open;
+                                cx.stop_propagation();
+                                cx.notify();
+                            })),
+                    ),
             )
-            .child(
-                self.tool(
-                    "new-tab",
-                    IconName::Plus,
-                    self.tr(crate::i18n::Key::NewTerminalLabel),
-                    false,
-                )
-                .on_click(cx.listener(|view, _, _, _| view.launch_here(None))),
-            )
-            .child(
-                self.tool(
-                    "toggle-status",
-                    IconName::PanelBottom,
-                    self.tr(crate::i18n::Key::ShowOrHideStatusBar),
-                    self.show_status,
-                )
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.show_status = !view.show_status;
-                    cx.notify();
-                })),
-            )
-            // Ely registers WindowControlArea::Drag on this free space only.
+            // Drag region occupies free space only.
             .child(
                 drag_region("title-drag", window, cx)
                     .h_full()
                     .flex_1()
                     .min_w(px(10.)),
             )
+            // Permanent security entrypoint: quiet icon when 0/0, badge when active.
             .child(
                 div()
                     .id("security")
                     .flex()
                     .gap_1()
-                    .h(px(29.))
-                    .px(px(5.))
+                    .h(px(28.))
+                    .px(px(if active_security { 7. } else { 6. }))
                     .items_center()
                     .cursor_pointer()
                     .rounded(px(7.))
-                    .text_size(px(12.))
-                    .tooltip(Tooltip::text(name))
-                    .hover(move |s| s.bg(rgb(t.accent_selected)))
+                    .text_size(px(11.))
+                    .tooltip(Tooltip::text(sec_tip))
+                    .when(active_security, |d| {
+                        d.bg(if pending > 0 {
+                            crate::theme::with_alpha(t.state_blocked, 0.18)
+                        } else {
+                            glass.selected_fill(t)
+                        })
+                    })
+                    .hover(move |s| s.bg(glass.hover_overlay(t)))
                     .on_click(cx.listener(|view, _, _, cx| {
+                        view.dismiss_popups();
                         view.security_open = true;
                         cx.notify();
                     }))
                     .child(Icon::new(IconName::Shield).size(IconSize::Sm).color(rgb(
                         if pending > 0 {
                             t.state_blocked
-                        } else {
+                        } else if trusts > 0 {
                             t.accent_primary
+                        } else {
+                            t.text_secondary
                         },
                     )))
-                    .child(label),
+                    .when(active_security, |d| {
+                        d.child(
+                            div()
+                                .text_color(rgb(if pending > 0 {
+                                    t.state_blocked
+                                } else {
+                                    t.accent_primary
+                                }))
+                                .child(if pending > 0 {
+                                    format!("{pending} {}", self.tr(crate::i18n::Key::Pending))
+                                } else {
+                                    format!("{trusts}")
+                                }),
+                        )
+                    }),
             );
         for (git, icon, tip) in [
             (false, IconName::Folder, self.tr(crate::i18n::Key::Files)),
@@ -154,6 +205,7 @@ impl WorkspaceView {
             row = row.child(
                 self.tool(if git { "git" } else { "files" }, icon, tip, active)
                     .on_click(cx.listener(move |view, _, _, cx| {
+                        view.dismiss_popups();
                         if active {
                             view.close_panel();
                         } else {
@@ -163,6 +215,18 @@ impl WorkspaceView {
                     })),
             );
         }
+        row = row.child(
+            self.tool(
+                "settings",
+                IconName::Settings,
+                self.tr(crate::i18n::Key::Settings),
+                false,
+            )
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.dismiss_popups();
+                view.open_settings_window(cx);
+            })),
+        );
         if !cfg!(target_os = "macos") {
             let view = cx.weak_entity();
             row = row.child(
@@ -179,6 +243,87 @@ impl WorkspaceView {
         row
     }
 
+    pub(super) fn shell_picker_dropdown(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme;
+        let glass = self.glass();
+        let mut menu = popover_surface(t, glass)
+            .id("shell-dropdown")
+            .absolute()
+            .left(px(40.))
+            .top(px(40.))
+            .w(px(220.))
+            .p_1p5()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .occlude()
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_size(px(TEXT_SM))
+                    .text_color(rgb(t.text_secondary))
+                    .child(self.tr(crate::i18n::Key::SelectShell)),
+            );
+        let default_row = div()
+            .id("shell-opt-default")
+            .px_2()
+            .py_1p5()
+            .rounded(px(RADIUS_BADGE))
+            .cursor_pointer()
+            .text_size(px(TEXT_MD))
+            .hover(move |s| s.bg(glass.hover_overlay(t)))
+            .child(self.tr(crate::i18n::Key::NewTabInHome))
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.dismiss_popups();
+                view.launch_here(None, None);
+                cx.notify();
+            }));
+        menu = menu.child(default_row);
+        for shell in &self.env.shells {
+            let id = shell.id.clone();
+            let name = shell.name.clone();
+            let is_default = self.prefs.default_shell_id == shell.id;
+            menu = menu.child(
+                div()
+                    .id(format!("shell-opt-{id}"))
+                    .px_2()
+                    .py_1p5()
+                    .rounded(px(RADIUS_BADGE))
+                    .cursor_pointer()
+                    .text_size(px(TEXT_MD))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .when(is_default, |d| d.bg(glass.selected_fill(t)))
+                    .hover(move |s| s.bg(glass.hover_overlay(t)))
+                    .child(div().truncate().child(name))
+                    .when(is_default, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(TEXT_SM))
+                                .text_color(rgb(t.accent_primary))
+                                .child("•"),
+                        )
+                    })
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.dismiss_popups();
+                        view.launch_here(None, Some(id.as_str()));
+                        cx.notify();
+                    })),
+            );
+        }
+        menu.with_animation(
+            "shell-dd-enter",
+            Animation::new(Duration::from_millis(POPOVER_MS)),
+            |d, prog| {
+                let s = spring_soft(prog);
+                d.opacity(prog.clamp(0.0, 1.0)).top(px(40. - 6. * (1. - s)))
+            },
+        )
+        .into_any_element()
+    }
+
     pub(super) fn banner(&self, cx: &mut Context<Self>) -> Option<Div> {
         let status = &self.data.status;
         let waiting = status["drain"] == "wait" || status["state"] == "drain_failed";
@@ -187,8 +332,13 @@ impl WorkspaceView {
             .flex()
             .gap_2()
             .w_full()
-            .min_h(px(32.))
+            .min_h(px(30.))
+            .px_2()
+            .mb_1()
+            .rounded(px(8.))
             .items_center()
+            .bg(crate::theme::with_alpha(self.theme.state_blocked, 0.14))
+            .text_size(px(12.))
             .text_color(rgb(self.theme.state_blocked));
         if waiting {
             let progress = if status["state"] == "drain_failed" {
@@ -221,12 +371,14 @@ impl WorkspaceView {
                     },
                 ));
         } else if let Some(error) = &self.data.error {
-            bar = bar.child(
-                div()
-                    .truncate()
-                    .text_color(rgb(self.theme.state_error))
-                    .child(error.clone()),
-            );
+            bar = bar
+                .bg(crate::theme::with_alpha(self.theme.state_error, 0.14))
+                .child(
+                    div()
+                        .truncate()
+                        .text_color(rgb(self.theme.state_error))
+                        .child(error.clone()),
+                );
         } else {
             return None;
         }
@@ -253,12 +405,25 @@ impl WorkspaceView {
             .flex()
             .items_center()
             .flex_none()
-            .h(px(32.))
+            .h(px(26.))
             .gap_2()
             .px_2()
-            .text_size(px(12.))
+            .text_size(px(11.))
             .text_color(rgb(self.theme.text_secondary))
-            .child(format!("{mode} · {state}"));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(div().size(px(6.)).rounded_full().bg(rgb(
+                        if status["state"] == "ready" {
+                            self.theme.state_done
+                        } else {
+                            self.theme.state_blocked
+                        },
+                    )))
+                    .child(format!("{mode} · {state}")),
+            );
         if let Some(target) = self.active_target() {
             let title = self.data.metadata[&target]["title"]
                 .as_str()
@@ -294,6 +459,7 @@ impl WorkspaceView {
             None => return div().into_any_element(),
         };
         let t = self.theme;
+        let glass = self.glass();
         div()
             .id("close-guard")
             .absolute()
@@ -302,12 +468,11 @@ impl WorkspaceView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x08081580))
+            .bg(modal_scrim(0.45))
             .child(
-                div()
-                    .rounded(px(11.))
-                    .bg(rgb(t.bg_surface))
-                    .w(px(340.))
+                popover_surface(t, glass)
+                    .rounded(px(RADIUS_CARD))
+                    .w(px(360.))
                     .p_4()
                     .flex()
                     .flex_col()
@@ -327,12 +492,15 @@ impl WorkspaceView {
                             .child(
                                 div()
                                     .id("confirm-close")
-                                    .rounded(px(7.))
-                                    .px_2()
+                                    .rounded(px(RADIUS_CTRL))
+                                    .border_1()
+                                    .border_color(crate::theme::with_alpha(t.state_error, 0.35))
+                                    .px_2p5()
                                     .py_1()
+                                    .text_size(px(TEXT_MD))
                                     .cursor_pointer()
                                     .text_color(rgb(t.state_error))
-                                    .bg(rgb(t.bg_window))
+                                    .bg(crate::theme::with_alpha(t.state_error, 0.14))
                                     .child(self.tr(accept))
                                     .on_click(cx.listener(|v, _, window, cx| {
                                         match v.shell.confirm.take() {
@@ -356,6 +524,14 @@ impl WorkspaceView {
                                         cx.notify();
                                     })),
                             ),
+                    )
+                    .with_animation(
+                        "confirm-enter",
+                        Animation::new(Duration::from_millis(POPOVER_MS)),
+                        |d, prog| {
+                            let s = spring_soft(prog);
+                            d.opacity(prog.clamp(0.0, 1.0)).mt(px(8. * (1. - s)))
+                        },
                     ),
             )
             .into_any_element()

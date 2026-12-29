@@ -1,27 +1,26 @@
 use super::*;
 use crate::{
     terminal_canvas::terminal_canvas,
-    theme::MotionTokens,
-    workspace::{panes, terminal},
+    theme::{MotionTokens, PaneHeaderMode},
+    workspace::{TermMenu, panes, terminal},
 };
 use ely_gpui_component::primitives::IconName;
-use gpui::canvas;
 use loom_core::{Axis, Pane, SplitLayout};
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::time::Duration;
 
-fn title_visible(previous: bool, y: f32) -> bool {
-    y >= 0. && y <= if previous { 52. } else { 26. }
+fn should_show_header(mode: PaneHeaderMode, is_multi: bool) -> bool {
+    matches!(mode, PaneHeaderMode::Always) || (mode == PaneHeaderMode::Auto && is_multi)
+}
+
+fn should_show_floating_pill(mode: PaneHeaderMode, is_multi: bool) -> bool {
+    matches!(mode, PaneHeaderMode::FloatingPill) || (mode == PaneHeaderMode::Auto && !is_multi)
 }
 
 impl WorkspaceView {
-    pub(crate) fn launch_here(&self, split: Option<(String, Axis)>) {
-        // OSC metadata is display data. Only a user-selected local directory
-        // should ever become a process's initial working directory.
-        let Ok(cwd) = std::env::current_dir() else {
-            return;
-        };
+    pub(crate) fn launch_here(&self, split: Option<(String, Axis)>, shell_id: Option<&str>) {
+        let cwd = self.resolve_start_dir(split.is_some());
+        let argv = self.resolve_shell_argv(shell_id);
         let expected_layout_rev = self.data.workspace.layout_rev;
-        let argv = Vec::new();
         let action = match split {
             None => Action::New {
                 argv,
@@ -46,30 +45,33 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let area = div()
-            .h_full()
-            .min_w_0()
-            .flex_1()
-            .flex()
-            .p(px(5.))
-            .rounded(px(11.))
-            .overflow_hidden()
-            .bg(rgb(self.theme.bg_surface));
+        let area = div().h_full().min_w_0().flex_1().flex().overflow_hidden();
         if let Some(tab) = self.data.workspace.tabs.iter().find(|t| t.id == self.tab) {
+            let list = panes(tab);
+            let is_multi = list.len() > 1 && self.shell.zoom.is_none();
             if let Some(id) = &self.shell.zoom
-                && let Some(p) = panes(tab).into_iter().find(|p| p.id == *id)
+                && let Some(p) = list.into_iter().find(|p| p.id == *id)
             {
-                return area.child(self.leaf(p, window, cx));
+                return area.child(self.leaf(p, false, window, cx));
             }
-            return area.child(self.split_tree(&tab.layout, vertical, window, cx));
+            return area.child(self.split_tree(&tab.layout, vertical, is_multi, window, cx));
         }
-        let mut empty = area.items_center().justify_center().flex_col().gap_3();
+        let glass = self.glass();
+        let mut empty = area
+            .rounded(px(12.))
+            .border_1()
+            .border_color(glass.border_subtle(self.theme))
+            .bg(glass.bg_terminal(self.theme))
+            .items_center()
+            .justify_center()
+            .flex_col()
+            .gap_3();
         if self.data.status["state"] == "ready" {
             empty = empty.child(self.sheet_button(
                 "first-terminal",
                 self.tr(crate::i18n::Key::NewTerminalLabel),
                 cx,
-                |v, _| v.launch_here(None),
+                |v, _| v.launch_here(None, None),
             ));
         }
         empty
@@ -79,11 +81,12 @@ impl WorkspaceView {
         &self,
         tree: &SplitLayout,
         vertical: bool,
+        is_multi: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match tree {
-            SplitLayout::Leaf(p) => self.leaf(p, window, cx),
+            SplitLayout::Leaf(p) => self.leaf(p, is_multi, window, cx),
             SplitLayout::Split {
                 axis,
                 first,
@@ -94,25 +97,34 @@ impl WorkspaceView {
                 .flex_1()
                 .flex()
                 .overflow_hidden()
-                .gap(px(4.))
+                .gap(px(6.))
                 .when(vertical || *axis == Axis::Vertical, |e| e.flex_col())
-                .child(self.split_tree(first, vertical, window, cx))
-                .child(self.split_tree(second, vertical, window, cx))
+                .child(self.split_tree(first, vertical, is_multi, window, cx))
+                .child(self.split_tree(second, vertical, is_multi, window, cx))
                 .into_any_element(),
         }
     }
 
-    fn leaf(&self, p: &Pane, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn leaf(
+        &self,
+        p: &Pane,
+        is_multi: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = &p.id;
         let target = terminal(p);
         let active = self.pane == *id;
-        let hovered = self.shell.hover.as_ref() == Some(id);
         let colors = self.theme;
-        let key = id.clone();
+        let glass = self.glass();
+        let mode = self.prefs.effective_pane_header_mode();
+        let show_hdr = should_show_header(mode, is_multi);
+        let show_pill = should_show_floating_pill(mode, is_multi);
         let select = id.clone();
-        let top = Rc::new(Cell::new(gpui::Bounds::<gpui::Pixels>::default()));
-        let anchor = top.clone();
+        let menu_target = target.clone();
         let mut leaf = div()
+            .id(format!("pane-{id}"))
+            .group("pane-card")
             .relative()
             .min_w_0()
             .min_h_0()
@@ -120,24 +132,19 @@ impl WorkspaceView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(7.))
+            .rounded(px(12.))
             .border_1()
-            .border_color(rgb(if active {
-                colors.border_active
+            .border_color(if active && is_multi {
+                rgb(colors.accent_primary)
             } else {
-                colors.border_subtle
-            }))
-            .bg(rgb(colors.bg_terminal))
-            .child(
-                canvas(move |bounds, _, _| anchor.set(bounds), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
-            .id(format!("pane-{id}"))
+                glass.border_subtle(colors)
+            })
+            .bg(glass.bg_terminal(colors))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |v, _, window, cx| {
                     if !v.blocked() {
+                        v.dismiss_popups();
                         window.focus(&v.focus, cx);
                         v.select(v.tab.clone(), select.clone(), cx);
                         if let Some(frame) = v.active_frame()
@@ -148,60 +155,54 @@ impl WorkspaceView {
                     }
                 }),
             )
-            .on_mouse_move(cx.listener(move |v, e: &MouseMoveEvent, _, cx| {
-                if v.prefs.pinned || v.shell.drag.is_some() || v.blocked() {
-                    return;
-                }
-                let shown = v.shell.hover.as_ref() == Some(&key);
-                if title_visible(shown, f32::from(e.position.y - top.get().origin.y)) != shown {
-                    v.shell.hover = (!shown).then(|| key.clone());
-                    cx.notify();
-                }
-            }));
-        if hovered {
-            // GPUI hover callbacks can go false during a press. Keep the
-            // buttons alive through mouse-up while the pointer is in the pane.
-            let id = id.clone();
-            let view = cx.weak_entity();
-            let leave = move |cx: &mut gpui::App| {
-                let _ = view.update(cx, |v, cx| {
-                    if v.shell.hover.as_ref() == Some(&id) {
-                        v.shell.hover = None;
-                        cx.notify();
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |v, e: &MouseDownEvent, window, cx| {
+                    if v.blocked() {
+                        return;
                     }
-                });
-            };
-            leaf = leaf.child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        let exit = leave.clone();
-                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
-                            if phase == gpui::DispatchPhase::Bubble && !bounds.contains(&e.position)
-                            {
-                                leave(cx);
-                            }
-                        });
-                        window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
-                            if phase == gpui::DispatchPhase::Bubble {
-                                exit(cx);
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .inset_0(),
+                    if v.prefs.right_click_quick_action && !e.modifiers.shift {
+                        if v.has_active_selection() {
+                            v.copy_active_selection(cx);
+                            v.clear_selection(cx);
+                        } else if let Some(item) = cx.read_from_clipboard() {
+                            gpui::EntityInputHandler::paste(v, item, window, cx);
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+                    v.dismiss_popups();
+                    v.term_menu = Some(TermMenu {
+                        target: menu_target.clone(),
+                        x: f32::from(e.position.x),
+                        y: f32::from(e.position.y),
+                    });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
             );
-        }
-        if self.prefs.pinned {
-            leaf = leaf.child(self.pane_title(p, cx));
+        if show_hdr {
+            leaf = leaf.child(self.pane_title(p, active, cx));
         }
         let content = div().flex_1().min_h_0().w_full().overflow_hidden();
         if let Some(frame) = self.data.frames.get(target) {
+            let search = self.data.search.get(target).cloned();
+            let hovering_link = self
+                .ime
+                .hovered_url
+                .as_ref()
+                .is_some_and(|(t, ..)| t == target);
             leaf = leaf.child(content.child(terminal_canvas(
                 frame.clone(),
                 colors,
+                glass,
                 active,
+                hovering_link,
+                self.prefs.font_family.clone(),
+                self.prefs.font_size,
+                self.prefs.line_height,
+                self.effective_cursor_kind(),
+                search,
                 self.send.clone(),
                 window,
                 cx,
@@ -212,15 +213,26 @@ impl WorkspaceView {
             } else {
                 self.tr(crate::i18n::Key::TerminalEnded)
             };
-            leaf = leaf.child(content.flex().items_center().justify_center().child(label));
+            leaf = leaf.child(
+                content
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(rgb(colors.text_secondary))
+                    .child(label),
+            );
         }
-        if hovered && !self.prefs.pinned {
-            leaf = leaf.child(self.pane_title(p, cx).absolute().top_0().left_0());
+        if show_pill && !self.find.open {
+            leaf = leaf.child(self.floating_pane_pill(p, is_multi, cx));
+        }
+        if self.find.open && active {
+            leaf = leaf.child(self.find_bar_overlay(cx));
         }
         if active
             && !self.prefs.reduced_motion
             && window.is_window_active()
             && window.is_visible()
+            && is_multi
             && let Some(start) = self.shell.flash
         {
             let duration = Duration::from_millis(MotionTokens::STANDARD.normal_ms.into());
@@ -231,18 +243,90 @@ impl WorkspaceView {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(6.))
+                        .rounded(px(11.))
                         .border_2()
                         .border_color(rgb(colors.accent_primary))
-                        .opacity(0.86 * (1. - phase).powi(2)),
+                        .opacity(0.65 * (1. - phase).powi(2)),
                 );
             }
         }
         leaf.into_any_element()
     }
 
-    fn pane_title(&self, p: &Pane, cx: &Context<Self>) -> Div {
+    fn floating_pane_pill(&self, p: &Pane, is_multi: bool, cx: &Context<Self>) -> Div {
         let id = &p.id;
+        let t = self.theme;
+        let glass = self.glass();
+        let split_id = id.clone();
+        let close_id = id.clone();
+        let layout_rev = self.data.workspace.layout_rev;
+        let running = self.data.metadata[terminal(p)]["running"] == true;
+        div()
+            .absolute()
+            .top(px(8.))
+            .right(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .px(px(4.))
+            .py(px(3.))
+            .rounded(px(crate::ui_tokens::RADIUS_CTRL))
+            .border_1()
+            .border_color(glass.border_strong(t))
+            .bg(glass.bg_popover(t))
+            .shadow_sm()
+            .opacity(0.0)
+            .group_hover("pane-card", |s| s.opacity(0.95))
+            .child(
+                self.tool(
+                    format!("fp-split-{id}"),
+                    IconName::Columns2,
+                    self.tr(crate::i18n::Key::SplitRight),
+                    false,
+                )
+                .on_click(cx.listener(move |v, _, _, _| {
+                    v.launch_here(Some((split_id.clone(), Axis::Horizontal)), None);
+                })),
+            )
+            .child(
+                self.tool(
+                    format!("fp-find-{id}"),
+                    IconName::Search,
+                    self.tr(crate::i18n::Key::Find),
+                    self.find.open,
+                )
+                .on_click(cx.listener(|v, _, window, cx| {
+                    v.open_find_bar(window, cx);
+                })),
+            )
+            .when(is_multi, |d| {
+                d.child(
+                    self.tool(
+                        format!("fp-close-{id}"),
+                        IconName::X,
+                        self.tr(crate::i18n::Key::ClosePane),
+                        false,
+                    )
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        if running {
+                            v.shell.confirm_pane(close_id.clone(), layout_rev);
+                            cx.notify();
+                        } else {
+                            v.send.send(Command::Action(Action::PaneClose {
+                                target: close_id.clone(),
+                                terminate: false,
+                                expected_layout_rev: layout_rev,
+                            }));
+                        }
+                    })),
+                )
+            })
+    }
+
+    fn pane_title(&self, p: &Pane, active: bool, cx: &Context<Self>) -> Div {
+        let id = &p.id;
+        let t = self.theme;
+        let glass = self.glass();
         let meta = &self.data.metadata[terminal(p)];
         let name = meta["title"]
             .as_str()
@@ -251,12 +335,32 @@ impl WorkspaceView {
         let mut bar = div()
             .flex_none()
             .w_full()
-            .h(px(34.))
+            .h(px(28.))
             .flex()
             .items_center()
-            .px_1()
-            .bg(rgb(self.theme.bg_surface))
-            .child(div().flex_1().min_w_0().truncate().child(name.to_owned()));
+            .gap_1p5()
+            .px_2p5()
+            .border_b_1()
+            .border_color(glass.border_subtle(t))
+            .bg(glass.hover_overlay(t))
+            .text_size(px(11.))
+            .child(div().size(px(6.)).rounded_full().bg(rgb(if active {
+                t.accent_primary
+            } else {
+                t.text_secondary
+            })))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(if active {
+                        t.text_primary
+                    } else {
+                        t.text_secondary
+                    }))
+                    .child(name.to_owned()),
+            );
         for (axis, icon, label) in [
             (
                 Axis::Horizontal,
@@ -272,9 +376,9 @@ impl WorkspaceView {
             let key = id.clone();
             bar = bar.child(
                 self.tool(format!("split-{axis:?}-{id}"), icon, label, false)
-                    .on_click(
-                        cx.listener(move |v, _, _, _| v.launch_here(Some((key.clone(), axis)))),
-                    ),
+                    .on_click(cx.listener(move |v, _, _, _| {
+                        v.launch_here(Some((key.clone(), axis)), None)
+                    })),
             );
         }
         let zoom = self.shell.zoom.as_ref() == Some(id);
@@ -284,6 +388,15 @@ impl WorkspaceView {
         let expected_layout_rev = self.data.workspace.layout_rev;
         let running = meta["running"] == true;
         bar.child(
+            self.tool(
+                format!("find-{id}"),
+                IconName::Search,
+                self.tr(crate::i18n::Key::Find),
+                self.find.open && active,
+            )
+            .on_click(cx.listener(|v, _, window, cx| v.open_find_bar(window, cx))),
+        )
+        .child(
             self.tool(
                 format!("zoom-{id}"),
                 if zoom {
@@ -339,10 +452,23 @@ impl WorkspaceView {
     }
 }
 
-#[test]
-fn title_hysteresis_has_distinct_enter_and_leave_bands() {
-    assert!(title_visible(false, 26.));
-    assert!(!title_visible(false, 27.));
-    assert!(title_visible(true, 52.));
-    assert!(!title_visible(true, 53.));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pane_header_modes_match_spec() {
+        assert!(!should_show_header(PaneHeaderMode::Auto, false));
+        assert!(should_show_floating_pill(PaneHeaderMode::Auto, false));
+        assert!(should_show_header(PaneHeaderMode::Auto, true));
+        assert!(!should_show_floating_pill(PaneHeaderMode::Auto, true));
+        assert!(should_show_header(PaneHeaderMode::Always, false));
+        assert!(!should_show_header(PaneHeaderMode::FloatingPill, true));
+        assert!(should_show_floating_pill(
+            PaneHeaderMode::FloatingPill,
+            true
+        ));
+        assert!(!should_show_header(PaneHeaderMode::Off, true));
+        assert!(!should_show_floating_pill(PaneHeaderMode::Off, true));
+    }
 }

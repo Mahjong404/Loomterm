@@ -237,7 +237,11 @@ impl Worker {
                     return Ok(());
                 };
                 if !self.visible.contains(&id)
-                    || (!b.control && !matches!(input, TerminalInput::Scroll(_)))
+                    || (!b.control
+                        && !matches!(
+                            input,
+                            TerminalInput::Scroll(_) | TerminalInput::ScrollAbsolute(_)
+                        ))
                 {
                     return Ok(());
                 }
@@ -255,10 +259,33 @@ impl Worker {
                     } else {
                         ScrollAnchor::Relative(d)
                     })?,
+                    TerminalInput::ScrollAbsolute(offset) => {
+                        view.scroll(ScrollAnchor::Absolute(offset))?
+                    }
                     TerminalInput::Paste { revision, text } => view.paste(revision, text)?,
                     TerminalInput::Key { key, modifiers } => view.key(key, modifiers)?,
                 }
                 self.dirty.insert(id);
+            }
+            Command::Search {
+                target,
+                query,
+                case_sensitive,
+                index,
+            } => {
+                if let Some(b) = self.bindings.get(&target) {
+                    if query.is_empty() {
+                        self.state.search.remove(&target);
+                    } else {
+                        let result = self
+                            .host
+                            .view(&b.key)
+                            .search(query, case_sensitive, index)?;
+                        self.state.search.insert(target.clone(), result);
+                    }
+                    self.dirty.insert(target);
+                    self.changed = true;
+                }
             }
             Command::Focus(report, key) => {
                 if let Some(b) = self.bindings.get(&key.terminal_id) {

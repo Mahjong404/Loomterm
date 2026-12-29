@@ -1,4 +1,6 @@
+pub mod backdrop;
 pub mod handoff;
+pub mod shells;
 mod storage;
 pub use handoff::{HandoffTarget, private_class_id, route_handoff};
 pub use storage::{

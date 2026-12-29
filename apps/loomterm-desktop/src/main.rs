@@ -6,7 +6,10 @@ use gpui::{
     size,
 };
 mod worker;
-use loom_ui::{Command, Dispatch, WorkspaceView};
+use loom_ui::{
+    Command, DesktopEnv, Dispatch, Preferences, ShellOption, WorkspaceView,
+    resolve_window_background,
+};
 use std::sync::{Arc, Mutex, mpsc};
 
 struct WorkerStop {
@@ -56,12 +59,31 @@ fn main() {
         .nth(1)
         .map(std::path::PathBuf::from);
     let root = loom_platform::resolve_root(explicit.as_deref());
-    let prefs = root
+    let prefs: Preferences = root
         .as_ref()
         .ok()
         .and_then(|r| std::fs::read(r.join("desktop.json")).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    let supports_mica = loom_platform::backdrop::supports_mica();
+    let initial_bg = resolve_window_background(
+        prefs.background_opacity,
+        prefs.background_blur,
+        prefs.backdrop,
+        supports_mica,
+    );
+    let desktop_env = DesktopEnv {
+        home_dir: loom_platform::shells::home_dir(),
+        shells: loom_platform::shells::detect_shells()
+            .into_iter()
+            .map(|s| ShellOption {
+                id: s.id,
+                name: s.name,
+                argv: s.argv,
+            })
+            .collect(),
+        supports_mica,
+    };
     let (input, events) = mpsc::channel();
     let (publish, updates) = async_channel::bounded(1);
     let wake = input.clone();
@@ -97,6 +119,17 @@ fn main() {
             })
             .detach();
             cx.on_window_closed(move |cx, _| {
+                let has_main = cx
+                    .windows()
+                    .into_iter()
+                    .any(|w| w.downcast::<WorkspaceView>().is_some());
+                if !has_main {
+                    for w in cx.windows() {
+                        if let Some(settings) = w.downcast::<loom_ui::SettingsWindow>() {
+                            let _ = settings.update(cx, |_, window, _| window.remove_window());
+                        }
+                    }
+                }
                 if !cx.windows().is_empty() {
                     return;
                 }
@@ -117,6 +150,7 @@ fn main() {
                     size(px(1440.), px(900.)),
                 ))),
                 window_min_size: Some(size(px(420.), px(320.))),
+                window_background: initial_bg,
                 titlebar: Some(TitlebarOptions {
                     title: Some("Loomterm".into()),
                     appears_transparent: true,
@@ -128,7 +162,7 @@ fn main() {
             };
             let opening = cx.open_window(options, move |window, cx| {
                 window.set_app_id("io.loomterm.Loomterm");
-                cx.new(|cx| WorkspaceView::new(Dispatch(input), prefs, window, cx))
+                cx.new(|cx| WorkspaceView::new(Dispatch(input), prefs, desktop_env, window, cx))
             });
             cx.spawn(async move |cx| {
                 let window = opening.await.expect("open Loomterm Desktop");

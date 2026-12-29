@@ -30,7 +30,7 @@ Loomterm 是面向开发者、终端重度用户与 AI Coding Agent 的原生 Te
 | 输入提交与撤权屏障 | 同一 Terminal 的控制权交接、写入准入与 Resize 共享单写入者提交顺序与撤权屏障；撤权回执代表旧权限不再产生新提交，部分写入如实报告进度或 `DeliveryUnknown` | 07、10 |
 | Workspace 与仓库分组 | `Workspace → 可选 Group → Tab → Split Layout → Pane → TerminalView / Terminal` 解耦。默认综合全 Pane 逻辑仓库分组（多仓归入混合仓库，P0）；手动 Group 保留 Core 模型与最小 CLI，Desktop UI 入口暂隐 | 06、08 |
 | Agent 状态与筛选 | 内部状态 `Working / Blocked / Error / Done`（辅助 `Idle / Unknown`），按 `(TerminalId, AgentSessionId, task_id, source_seq)` 防迟到事件覆盖。待处理筛选 = `Blocked ∪ 未读 Error ∪ 未读 Done`（已读 Error 保留在「执行失败」筛选） | 08 |
-| 视觉与动效范围 | v0.1.0 原生仅实现身份融合状态图标与减少动态效果静态态，采用标准缓动 Token；点阵、线性备选动效与 LUMEN 物理阻尼保留为后续参考 | 08、13 |
+| 视觉与动效范围 | v0.1.0 原生仅实现身份融合状态图标与减少动态效果静态态，采用标准缓动 Token；v0.2.0 UI/UX 重塑（Winc 卡片框架、联动分层玻璃、独立设置窗口与日常终端交互）见 §8.1；点阵、线性备选动效与 LUMEN 物理阻尼保留为后续参考 | 08、13 |
 | Files / Git 边界 | v0.1.0 限定为只读轻量右侧栏（自主目录浏览 + 当前仓库分支与 `git status`），数据查询在目标 Host Provider 侧异步限量执行 | 08、11、12 |
 | GPUI 与依赖栈 | R0 移除全仓 0 引用的 `gpui-kit`，迁往官方 `zed-industries/gpui` 0.3.0 与新版 `Ely-GPUI-Components`，并专项核验工具链 MSRV（当前 `1.98.1` vs 上游 `1.100`）与 ELY 平台补丁差异 | 13 |
 | 自动更新边界 | Windows 安装版完整自动更新（含跨环境协调与回滚）为 P0；macOS / Linux 版本检查与校验下载引导为 P0，其原生公证静默自更新与 DEB/RPM 官方源延后至 v0.2.0 | 15 |
@@ -372,41 +372,71 @@ strategy = "system"          # v0.1.0 默认 "system"；"safe" / "portable" 枚�
 
 ## 08 · Desktop 原生界面、GPUI 0.3.0 视觉规范与 Agent 状态机
 
-### 8.1 三表面原生布局与 GPUI 0.3.0 绘制映射
+### 8.1 Winc 卡片框架、联动分层玻璃与 GPUI 0.3.0 绘制映射（v0.2.0 待实施 · 替代 R4 v0.1.0 视觉规范）
 
-- **几何参数（逻辑参考值，原生 DPI 实测校准）**：
-  - 窗口圆角 `16px`（最大化 `4px`），外距 `6px`；顶部统一控制层高 `40px`（相对窗口外框 `frame.left() + inset` 定位，左右安全区 `74 / 212px`，图标按钮 `30×29px`，左上侧栏开关与设置不随侧栏平移，不堆应用 Logo 与名称）。
-  - 三块独立表面圆角 `11px`，左右分隔拖动带 `7px`（拖柄 `3×34px`）：左侧导航默认 `266px`（范围 `204–360px` 且 ≤ 可用宽 `42%`）；中央工作区 Split Pane 内缩 `5px`、间距 `4px`、圆角 `7px`、`1px` 细边（聚焦时叠加 `160ms` 非交互 `2px` 内描边，透明度 `0.86 → 0`）、Pane 标题默认隐藏并按 `26/52px` 顶边回差显示（支持常驻，常驻时终端内容起点下移至 `34px` 留出真实行高）；右侧只读 Files/Git 默认隐藏，宽 `215px`。
-  - 底部状态栏高 `32px`，默认显示，支持彻底关闭并回收 `32px` 高度按完整字符行重算 `(cols × rows)`。
-- **非隐藏常驻安全入口**：当前已信任终端的数量/撤销入口、活跃待处理审批提示与停服等待状态，必须在顶部 `40px` 常驻控制层（或统一安全菜单）始终可达，严禁仅挂载在默认隐藏的 Pane 标题或可关闭的底部状态栏上。
-- **响应式断点与 Esc 消费栈**：
-  - 窗口 `≤875px` 右栏转覆盖层；`≤620px` 左栏转覆盖层且与右栏互斥；侧栏 `≤259px`（单行 `≤305px`）隐藏状态文字；工作区 `≤539px` 自动纵向分屏。
-  - Esc 消费栈（自顶向下，每次仅消费一层）：`跨终端审批弹窗（模态） → 设置弹层 → Pane 放大 → 右侧只读面板 → 窄屏左栏覆盖层`；弹层获焦期间严禁把按键漏送至下层 Shell；关闭弹层后恢复原输入目标，若原目标已消失须重新确定有效焦点。
-- **GPUI 0.3.0 绘制契约与 Motion Token**：
-  - 在 `Render::render` 内显式读取 `window.viewport_size()` / 容器 `Bounds<Pixels>` 切换断点分支。
-  - 延续 `WindowDecorations::Client`、`client_inset`、`ResizeBorder`（参考 `src/app.rs` / `src/blur.rs`）与 `WindowControlArea::Drag`，保证圆角、拖动与四边缩放命中不冲突。
-  - Terminal 网格用自定义 `Element`（`shape_line` + `paint_quad`）按真实 `cell_w × cell_h` 取整计算 `(cols, rows)`。
-  - Motion Token：`fast 100ms`、`normal 160ms`、`long 220ms`；缓动曲线 `ease-out (.16, .7, .28, 1)`、`ease-in (.4, 0, 1, 1)`、`ease-travel (.24, .08, .18, 1)`；遵循系统与应用内「减少动态效果」；窗口失焦、Tab 不可见或开启减少动效时立即停帧。
-- **预计算语义色板（`crates/loom-ui`）**：
+> `v0.1.0` 已交付的最小验收壳（`#363B58` 蓝紫实色块、常驻 `3×34px` 分隔柄、默认显示的 `32px` 底栏与主窗内设置弹层）由本节 `v0.2.0` 规范替代。下述涉及架构安全、协议并发与依赖闭包的不变量维持不变。
+
+- **框架与联动分层玻璃**：
+  - 保留用户可调背景不透明度滑块（`0.40–1.0`）、模糊开关与材质切换（`Acrylic` 实时毛玻璃 / `Mica` 云母壁纸染色 / `Mica Alt` 深层云母）；窗口圆角 `16px`（最大化 `4px`），外距 `6px`（`WindowDecorations::Client` + `client_inset` + `ResizeBorder`）。
+  - 采用**联动分层玻璃公式**：`opacity ≥ 0.995` 时切为 `WindowBackgroundAppearance::Opaque` 实色 Winc 卡片；`opacity < 0.995` 时按 `backdrop` 与 `blur` 设置系统背景材质，三层表面保持递进不透明度：`bg_window`（最透）→ `bg_rail`（中等，左右侧栏与独立设置窗）→ `bg_terminal`（略实并带 `1px` 细描边保证文字对比度）。
+- **顶栏、侧栏、底栏与分隔条降噪**：
+  - 顶部统一控制层高 `40px`（`WindowControlArea::Drag` 仅绑定空白区，按钮 `30×28px`，左上不随侧栏平移，不堆应用 Logo 与名称）：左侧放置「侧栏开关」与「`+` 新建终端 | `⌄` Shell 下拉」；右侧放置「静默盾牌安全入口」「文件」「Git」「独立设置窗齿轮」与平台窗口控件。
+  - **非隐藏常驻安全入口**：当前已信任终端数量/撤销入口、活跃待处理审批提示与停服等待状态必须在顶部 `40px` 控制层始终可达。无信任且无待审批（`trusts == 0 && pending == 0`）时收起文字，仅显示低调盾牌图标与 Tooltip；有信任或待审批时展开徽章与文字提示。
+  - **左侧导航栏**（默认 `266px`，范围 `204–360px` 且 ≤ 可用宽 `42%`）：移除重复的顶部 `+ 新建终端` 大横条；改为**单行紧凑常驻筛选栏**（左侧 `全部` / `待处理 (N)` 胶囊 + 右侧 `状态 ⌄` 下拉覆盖阻塞/错误/未读完成）；Tab 行 hover 显示关闭按钮 `×` 并支持右键菜单（向右/向下分屏、分离到后台、关闭标签页）。
+  - **分隔拖动带**（宽 `7px`）：默认完全透明，仅在 hover 或拖动时淡入居中 `3×36px` 细胶囊提示条。
+  - **底部状态栏**（高 `26px`）：**默认隐藏**以保留最大终端高度，开关置于独立设置窗口与快捷键中；关闭状态下，窗口或窗格尺寸变化后 `1.2s` 内在右下角轻浮显 `cols × rows` 提示胶囊。
+- **Pane 标题栏四档模式**：
+  - 中央工作区 Split Pane 圆角 `11px`、`1px` 细边（聚焦切换叠加 `160ms` 非交互 `2px` 内描边，透明度 `0.86 → 0`）。
+  - 提供 `PaneHeaderMode::{Auto, Always, FloatingPill, Off}`（默认 `Auto`）：单 Pane 不画顶条（仅鼠标移入时右上角浮出轻巧小胶囊，绝不遮挡首行提示符）；分屏为 `2+` Pane 时自动显示 `28px` 极简顶条（标题、聚焦圆点、分屏、查找、放大、分离、关闭）。
+- **独立辅助设置窗口与关于页（`SettingsWindow`）**：
+  - 从主窗内居中弹层升级为**独立辅助窗口**（约 `860 × 620`，单实例防重复、采用同源客户端装饰与联动分层玻璃），与主终端实时同步 `Preferences`、`DesktopState`、`Updates` 与 `Dispatch`，便于并排调节材质、不透明度、主题与字号。
+  - 左侧 6 栏导航：`外观与材质` / `终端与 Shell` / `布局与交互` / `快捷键`（`v0.2.0` 为只读速查表）/ `运行与安全` / `关于与更新`。
+  - 「关于与更新」严格遵循 Winc 卡片布局：顶部居中圆角卡片（动态主题 SVG 图标 + `Loomterm` + 版本与架构）、下方「更新」卡片（「自动检查更新」开关与说明 + 「软件更新」状态行 + 「检查更新 / 安装更新」按钮）、底部保留 Loomterm 样式「链接」区块。
+- **响应式断点与更新后的 Esc 消费栈**：
+  - 断点维持：窗口 `≤875px` 右栏转覆盖层；`≤620px` 左栏转覆盖层且与右栏互斥；侧栏 `≤259px`（单行 `≤305px`）隐藏状态文字；工作区 `≤539px` 自动纵向分屏。
+  - **Esc 消费栈**（自顶向下，每次仅消费一层；设置已为独立窗口，不再占主窗栈）：`跨终端审批弹窗（模态） → 确认对话框 → 安全面板 → 终端查找栏 → Pane 放大 → 右侧只读面板 → 窄屏左栏覆盖层`。弹层/查找栏获焦期间严禁向 Shell 漏键；关闭后恢复有效焦点。
+- **终端画布、日常交互、Shell 与目录策略**：
+  - **画布排版**：增加舒适内边距（左右 `12px`、上下 `10px`），扣减后按 `cell_w × cell_h` 取整计算 `(cols, rows)`；支持可配置字体族、字号、行高、`Bar / Block / Underline` 三种光标形态，以及粗体/斜体/下划线/淡化/删除线样式。
+  - **鼠标与剪贴板**：左键拖选、双击选词、三击选行、`Ctrl+Hover` 下划线与 `Ctrl+Click` 打开链接；默认右键弹出上下文菜单，默认启用智能 `Ctrl+C`（有选区复制、无选区发中断）并保留 `Ctrl+Shift+C/V` 与 `Ctrl/Shift+Insert`；设置提供「选中即复制」与「右键直接复制/粘贴」开关。
+  - **搜索与滚动条**：`Ctrl+Shift+F`（macOS `Cmd+F`）打开活动 Pane 右上角悬浮搜索栏（无焦点丢失与点击穿透），支持全历史匹配计数、上下跳转、大小写切换与 `Esc` 归还焦点；右侧绘制自动淡入可视细滚动条，支持点击轨道与拖动滑块精确滚动（`ScrollAbsolute`）。
+  - **起始目录与 Shell 选择**：移除桌面进程 `std::env::current_dir()` 硬编码；新建 Tab 默认进用户家目录（设置可切换为继承当前目录或固定目录），分屏默认继承当前 Pane 有效本地目录；顶栏 `+ ⌄` 列出自动探测的 Shell（Windows：`pwsh`、`powershell`、`cmd`、`Git Bash`、过滤 `docker-desktop` 后的 WSL；Unix：登录 Shell 与常见 zsh/bash/fish）。
+  - **v0.2.0 范围边界**：「自定义背景图」与「可视化快捷键改键编辑器」延后至 `v0.2.x`。
+- **默认中性语义色板与 14+ 主题联动（`crates/loom-ui`）**：
+  - 开箱默认采用克制中性 `Loom Neutral Light / Dark`（跟随系统明/暗切换），移除旧 `#363B58` 蓝紫选中块；设置内接入仓库现有 12 套 Ghostty 配色与 `Ely Dark / Light`（共 14 套内置 + 2 套默认中性），并通过 `ely_gpui_component::theme::Theme` 同步外壳玻璃色板。
 
 ```rust
 pub struct ThemeTokens {
-    pub bg_window: Rgba,       // Light #DFE3EB | Dark #13141A
-    pub bg_surface: Rgba,      // Light #FAFBFD | Dark #22242B
-    pub bg_terminal: Rgba,     // Light #FFFFFF | Dark #202229
-    pub border_subtle: Rgba,   // Light #E4E7EE | Dark #343741
-    pub border_active: Rgba,   // Light #929CD6 | Dark #6E789E (预计算 53% 混合)
-    pub text_primary: Rgba,    // Light #262B38 | Dark #E7E8ED
-    pub text_secondary: Rgba,  // Light #677082 | Dark #9EA4B5
-    pub accent_primary: Rgba,  // Light #4756BD | Dark #AFBAFF
-    pub accent_selected: Rgba, // Light #E5E9FF | Dark #363B58
-    pub state_working: Rgba,   // Light #146995 | Dark #80C6ED
-    pub state_blocked: Rgba,   // Light #A4590C | Dark #F1BC77
-    pub state_done: Rgba,      // Light #167856 | Dark #81D7AF
-    pub state_error: Rgba,     // Light #B33753 | Dark #F496A6
+    pub bg_window: u32,       // Light #E8ECF2 | Dark #141518
+    pub bg_surface: u32,      // Light #F6F7FA | Dark #1B1C20
+    pub bg_terminal: u32,     // Light #FCFDFF | Dark #16171B
+    pub border_subtle: u32,   // Light #DDE1E8 | Dark #2A2C33
+    pub border_active: u32,   // Light #B7C4DC | Dark #444A58
+    pub text_primary: u32,    // Light #1F232C | Dark #E6E7EB
+    pub text_secondary: u32,  // Light #646B7A | Dark #9499A6
+    pub accent_primary: u32,  // Light #3B6FD4 | Dark #6E9BF2
+    pub accent_selected: u32, // Light #E3ECFB | Dark #252E40
+    pub state_working: u32,   // Light #146995 | Dark #60A5FA
+    pub state_blocked: u32,   // Light #A4590C | Dark #E9B872
+    pub state_done: u32,      // Light #167856 | Dark #34D399
+    pub state_error: u32,     // Light #B33753 | Dark #F0808A
 }
 ```
 
+- **安全与轻量协议边界**：
+  - 平台 OS FFI（Win11 Mica 检测、Win10 Acrylic 拖动平滑钩子、Shell 探测与家目录）统一收敛于 `crates/loom-platform::{backdrop, shells}`，保持 `crates/loom-ui` 与 `apps/loomterm-desktop` `#![forbid(unsafe_code)]` 且不破坏 `INV-01` 无头依赖闭包。
+  - 仅做向后兼容的最小扩展（均带 `#[serde(default)]`）：`ViewportSnapshot` 增加 `history_size`、`cursor_shape`；`Style` 增加 `flags`（粗/斜/下划线/淡化/删除线）；`loom-protocol` 增加 `Action::ScrollAbsolute` 与 `Action::Search`；`loom-provider` 默认回滚历史 `HISTORY` 提升至 `10_000` 行，单帧投影与媒体内存预算不变。
+- **统一圆角、字号与浮层规范（v0.2.1）**：
+  - 三级圆角：`12px`（主面板与卡片）、`8px`（浮层、菜单、按钮、选中项）、`6px`（小徽章与内嵌标签）；三级字号：`11 / 12 / 13px`。
+  - **统一磨砂浮层**：所有下拉菜单、右键菜单、查找栏、审批框、安全面板、确认框与缩放浮层统一使用 `88%` 半透明磨砂底 + 高光细描边 + 阴影（`opacity = 100%` 时同步退化为实色）。
+  - **选中态（Tab 与设置左导航）**：统一采用微立体「悬浮小卡片」（柔和亮底 + 高光细描边 + 轻阴影）。
+- **顺滑阻尼动效体系（180–240ms · 可中断）**：
+  - 优先复用 `ely-gpui-component` 的 `SegmentedControl`（滑动选中底块）、`motion` 缓动与状态驱动过渡，覆盖侧栏/右栏可中断开合、浮层微缩放淡入、模态进退场、设置页切换、按钮按压反馈及 Agent 状态切换动画；**终端网格字符输出保持零动画零掉帧**。
+  - 窗口失焦、Tab 不可见、系统或应用内「减少动态效果」开启时立即停帧。
+- **Agent 状态样式（5 款可选，无右侧胶囊）与亮色校色**：
+  - 移除旧 `28×28` 左侧大图标与右侧状态胶囊；保留简洁时间（`Blocked` / `Error` 及边轨模式 `Done` 随状态变色），支持在设置中开关紧凑分支标签。
+  - 提供 5 款可选且均带状态间切换过渡动画的样式：**`Glyphs` / 几何微标（默认，`18px` 粗圆角线描：旋转 C 弧 / 入圆箭头轻推 / 光晕对勾 / 虚线环粗叉 / 8 段虚线空闲环）**、**`Lattice` / 凝点（3×3，`12px`）**、**`Matrix` / 阵幕（5×5，`16px` 锐利 `?` / `✓` / `✕`）**、**`PulseBars` / 律动（初版 3 柱动态均衡器）**、**`StatusRail` / 边轨（`3.5px` 左侧流动光轨）**。
+  - 亮色高对比校色拉开红/橙黄区分度：`state_working = 0x1D4ED8`、`state_blocked = 0xD97706`、`state_error = 0xDC2626`、`state_done = 0x059669`、`text_secondary = 0x64748B`。
+- **Motion Token**：`press 100ms`、`popover 180ms`、`page 210ms`、`rail 220ms`、`segmented 240ms`、`status_swap 180ms`；遵循系统与应用内「减少动态效果」；窗口失焦、Tab 不可见或开启减少动效时立即停帧。
 - **只读 Files / Git 面板（P0 边界）**：目录浏览（自主导航不被 Shell CWD 抢走）+ 仓库分支与 `git status` 列表 + 复制路径/定位；所有查询带超时、并发上限与取消机制，完成时复核目标，绝不因终端输出中的远端/网络路径触发未授权外部访问。
 
 ### 8.2 Agent 四级信号管线与防迟到乱序仲裁

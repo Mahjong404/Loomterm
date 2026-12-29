@@ -23,17 +23,41 @@ impl TerminalViewSurface for RemoteBackend {
             .to_vec())
     }
     fn scroll(&mut self, v: &ViewKey, anchor: ScrollAnchor) -> Reply<()> {
-        self.send_view(
-            v,
-            Action::Scroll {
+        let action = match anchor {
+            ScrollAnchor::Tail => Action::Scroll {
                 view_id: v.view_id.clone(),
                 target: v.terminal_id.clone(),
-                offset: match anchor {
-                    ScrollAnchor::Tail => 0,
-                    ScrollAnchor::Relative(delta) => delta,
-                },
+                offset: 0,
             },
-        )
+            ScrollAnchor::Relative(delta) => Action::Scroll {
+                view_id: v.view_id.clone(),
+                target: v.terminal_id.clone(),
+                offset: delta,
+            },
+            ScrollAnchor::Absolute(offset) => Action::ScrollAbsolute {
+                view_id: v.view_id.clone(),
+                target: v.terminal_id.clone(),
+                offset,
+            },
+        };
+        self.send_view(v, action)
+    }
+    fn search(
+        &mut self,
+        v: &ViewKey,
+        query: String,
+        case_sensitive: bool,
+        index: Option<usize>,
+    ) -> Reply<loom_api::SearchResult> {
+        self.validate_view(v)?;
+        let value = self.request(Action::Search {
+            view_id: v.view_id.clone(),
+            target: v.terminal_id.clone(),
+            query,
+            case_sensitive,
+            index,
+        })?;
+        serde_json::from_value(value).map_err(|_| loom_protocol::snapshot_required())
     }
     fn focus(&mut self, v: &ViewKey, report: &FocusReport, presented: &ReadKey) -> Reply<()> {
         self.send_view(
