@@ -152,17 +152,15 @@ impl Selection {
         }
     }
 
-    /// Caches visible rows intersecting the current selection span (bounded by `MAX_CACHE_ROWS`).
+    /// Caches visible rows so starting-screen lines scrolled off during upward/downward
+    /// drags are never lost before `head` sweeps over them (bounded by `MAX_CACHE_ROWS`).
     pub(crate) fn sync_row_cache(&mut self, grid: &ViewportSnapshot) {
-        let (start_fb, _, end_fb, _) = self.ordered_abs();
         for (row, line) in grid.rows.iter().enumerate() {
             let fb = row_to_from_bottom(row, grid.lines, grid.offset);
-            if fb >= end_fb && fb <= start_fb {
-                if self.row_cache.len() >= MAX_CACHE_ROWS && !self.row_cache.contains_key(&fb) {
-                    continue;
-                }
-                self.row_cache.insert(fb, line.clone());
+            if self.row_cache.len() >= MAX_CACHE_ROWS && !self.row_cache.contains_key(&fb) {
+                continue;
             }
+            self.row_cache.insert(fb, line.clone());
         }
     }
 
