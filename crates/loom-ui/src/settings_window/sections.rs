@@ -946,6 +946,7 @@ impl SettingsWindow {
                     v.prefs.agent_status_style = next;
                     cx.notify();
                 });
+                cx.refresh_windows();
             }));
 
         let ws_lang = ws.clone();

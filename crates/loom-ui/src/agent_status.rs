@@ -249,7 +249,7 @@ fn stroke_arc(
     color: Hsla,
     window: &mut Window,
 ) {
-    let steps = ((28.0 * sweep.abs() / TAU).ceil() as usize).max(2);
+    let steps = ((20.0 * sweep.abs() / TAU).ceil() as usize).max(2);
     let mut path = PathBuilder::stroke(width);
     for s in 0..=steps {
         let a = from + sweep * (s as f32 / steps as f32);
@@ -317,10 +317,10 @@ fn glyphs(
                     AgentFact::Working => {
                         let (angle, sweep) = if active {
                             window.request_animation_frame();
-                            let enter = draw_progress(age, 0.0, 0.18);
+                            let enter = draw_progress(age, 0.0, 0.28);
                             (
                                 (started.elapsed().as_secs_f32() % 1.05) / 1.05 * TAU,
-                                TAU * (0.25 + 0.47 * enter),
+                                TAU * (0.16 + 0.56 * enter),
                             )
                         } else {
                             (0.0, TAU * 0.72)
@@ -344,13 +344,12 @@ fn glyphs(
                         stroke_line(tip, tip + point(px(-2.8), px(2.6)), px(1.9), color, window);
                     }
                     AgentFact::Done => {
-                        // Fast 220ms sequential stroke draw starting from a visible 25% ring.
                         let (ring_p, leg1_p, leg2_p, halo_alpha) = if active {
                             window.request_animation_frame();
                             (
-                                0.25 + 0.75 * draw_progress(age, 0.0, 0.14),
-                                draw_progress(age, 0.07, 0.08),
-                                draw_progress(age, 0.13, 0.09),
+                                draw_progress(age, 0.0, 0.26),
+                                draw_progress(age, 0.16, 0.15),
+                                draw_progress(age, 0.29, 0.16),
                                 0.08 + 0.18 * (started.elapsed().as_secs_f32() * 2.8).sin().abs(),
                             )
                         } else {
@@ -373,17 +372,17 @@ fn glyphs(
                         stroke_segment_progress(p2, p3, leg2_p, px(1.95), color, window);
                     }
                     AgentFact::Error => {
-                        // Dashed ring (starting at 25%) + crisp 220ms X stroke draw and damped shake.
+                        // Dashed ring + sequential X stroke draw with damped horizontal settle shake.
                         let (ring_p, s1_p, s2_p, shake_x) = if active {
-                            if age < 0.22 {
+                            if age < 0.42 {
                                 window.request_animation_frame();
                             }
-                            let decay = (1.0 - (age / 0.22).clamp(0.0, 1.0)).powi(2);
-                            let shake = (age * 52.0).sin() * 1.4 * decay;
+                            let decay = (1.0 - (age / 0.38).clamp(0.0, 1.0)).powi(2);
+                            let shake = (age * 46.0).sin() * 1.6 * decay;
                             (
-                                0.25 + 0.75 * draw_progress(age, 0.0, 0.12),
-                                draw_progress(age, 0.06, 0.07),
-                                draw_progress(age, 0.11, 0.07),
+                                draw_progress(age, 0.0, 0.18),
+                                draw_progress(age, 0.10, 0.14),
+                                draw_progress(age, 0.19, 0.14),
                                 px(shake),
                             )
                         } else {
@@ -700,12 +699,10 @@ mod tests {
 
     #[test]
     fn draw_progress_clamps_and_orders_sequential_phases() {
-        assert_eq!(draw_progress(0.0, 0.07, 0.08), 0.0);
-        assert_eq!(draw_progress(0.22, 0.13, 0.09), 1.0);
-        let mid = draw_progress(0.11, 0.07, 0.08);
+        assert_eq!(draw_progress(0.0, 0.16, 0.15), 0.0);
+        assert_eq!(draw_progress(1.0, 0.16, 0.15), 1.0);
+        let mid = draw_progress(0.235, 0.16, 0.15);
         assert!(mid > 0.0 && mid < 1.0);
-        assert!(draw_progress(0.10, 0.0, 0.14) > draw_progress(0.10, 0.07, 0.08));
-        // Visible-start ring progress starts at 0.25 at t=0.
-        assert!((0.25 + 0.75 * draw_progress(0.0, 0.0, 0.14) - 0.25).abs() < 1e-6);
+        assert!(draw_progress(0.20, 0.0, 0.26) > draw_progress(0.20, 0.16, 0.15));
     }
 }
