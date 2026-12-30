@@ -102,6 +102,7 @@ pub(crate) struct Shell {
     right_anim: AnimatedToggle,
     status_anim: AnimatedToggle,
     status_anim_running: bool,
+    was_resize_deferred: bool,
 }
 
 impl Default for Shell {
@@ -131,6 +132,7 @@ impl Default for Shell {
             right_anim: AnimatedToggle::new(false, RAIL_MS),
             status_anim: AnimatedToggle::new(false, STATUS_BAR_MS).with_ease_in_out(),
             status_anim_running: false,
+            was_resize_deferred: false,
         }
     }
 }
@@ -150,8 +152,11 @@ enum Confirm {
 }
 
 impl Shell {
-    pub(crate) fn status_anim_running(&self) -> bool {
+    pub(crate) fn resize_deferred(&self) -> bool {
         self.status_anim_running
+            || self.split_drag.is_some()
+            || !self.split_anims.is_empty()
+            || self.zoom_anim.is_some()
     }
     pub(crate) fn narrow(&self) -> bool {
         self.breaks.sidebar_overlay
@@ -659,6 +664,14 @@ impl Render for WorkspaceView {
         if status_running || was_status_running {
             window.request_animation_frame();
         }
+        let surfaces = self.surfaces(center, window, cx);
+        let deferred = self.shell.resize_deferred();
+        let was_deferred = self.shell.was_resize_deferred;
+        self.shell.was_resize_deferred = deferred;
+        // Request one settled frame after drag/animation finishes so final PTY resize flushes.
+        if was_deferred && !deferred {
+            window.request_animation_frame();
+        }
         let mut body = div()
             .id("desktop")
             .track_focus(&self.focus)
@@ -692,7 +705,7 @@ impl Render for WorkspaceView {
                     .flex()
                     .flex_col()
                     .children(self.banner(cx))
-                    .child(self.surfaces(center, window, cx))
+                    .child(surfaces)
                     .when(status_p > 0.01, |d| {
                         let hairline = crate::theme::with_alpha(
                             self.theme.text_primary,
