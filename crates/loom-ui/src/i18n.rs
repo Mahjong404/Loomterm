@@ -93,7 +93,7 @@ catalog! {
     NoLocalDirectoryAvailable => ("No local directory available.","当前无可用的本地目录。"),
     NoManualLocks => ("No manual locks","暂无人工接管锁定"),
     NoPendingRequests => ("No pending requests","暂无待处理请求"),
-    NoRepository => ("No repository","未关联仓库"),
+    NoRepository => ("Not a Git repository","不是 Git 仓库"),
     NoRepositoryLabel => ("No repository","未关联"),
     NoTrustedSessions => ("No trusted sessions","暂无受信任会话"),
     NotChecked => ("Not checked","尚未检查"),

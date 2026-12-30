@@ -63,6 +63,19 @@ impl Render for DragPath {
     }
 }
 
+const MAX_ROOT_CACHE: usize = 8;
+
+#[derive(Clone)]
+struct CachedRoot {
+    repo_root: Option<PathBuf>,
+    branch: Option<String>,
+    truncated: bool,
+    unassociated: bool,
+    cache: BTreeMap<PathBuf, Vec<TreeEntry>>,
+    dir_truncated: BTreeSet<PathBuf>,
+    expanded: BTreeSet<PathBuf>,
+}
+
 #[derive(Default)]
 pub(crate) struct Panel {
     target: Option<String>,
@@ -71,6 +84,7 @@ pub(crate) struct Panel {
     repo_root: Option<PathBuf>,
     branch: Option<String>,
     truncated: bool,
+    unassociated: bool,
     request_path: Option<PathBuf>,
     pending_queue: VecDeque<PathBuf>,
     generation: u64,
@@ -79,6 +93,7 @@ pub(crate) struct Panel {
     dir_errors: BTreeMap<PathBuf, String>,
     dir_truncated: BTreeSet<PathBuf>,
     expanded: BTreeSet<PathBuf>,
+    root_lru: VecDeque<(bool, PathBuf, CachedRoot)>,
     toggle_epoch: u64,
     last_toggled: Option<PathBuf>,
     scroll: ScrollHandle,
@@ -154,6 +169,15 @@ impl Panel {
             self.dir_truncated.remove(&path);
         }
         if self.git {
+            if page["unassociated"] == true {
+                self.unassociated = true;
+                self.repo_root = None;
+                self.branch = None;
+                self.cache.clear();
+                self.request_path = None;
+                return None;
+            }
+            self.unassociated = false;
             // Git status paths are relative to the repository root reported in `page["root"]`.
             let repo_root = page["root"]
                 .as_str()
@@ -224,8 +248,57 @@ impl Panel {
         }
     }
 
-    fn should_resync(&self, target: &Option<String>, cwd: &Option<PathBuf>) -> bool {
-        self.target != *target || self.cwd != *cwd || (self.cwd.is_none() && cwd.is_some())
+    fn stash_current_root(&mut self) {
+        let Some(cwd) = self.cwd.clone() else {
+            return;
+        };
+        if self.cache.is_empty() && !self.unassociated {
+            return;
+        }
+        let key_git = self.git;
+        self.root_lru
+            .retain(|(g, p, _)| !(*g == key_git && *p == cwd));
+        self.root_lru.push_back((
+            key_git,
+            cwd,
+            CachedRoot {
+                repo_root: self.repo_root.clone(),
+                branch: self.branch.clone(),
+                truncated: self.truncated,
+                unassociated: self.unassociated,
+                cache: self.cache.clone(),
+                dir_truncated: self.dir_truncated.clone(),
+                expanded: self.expanded.clone(),
+            },
+        ));
+        while self.root_lru.len() > MAX_ROOT_CACHE {
+            self.root_lru.pop_front();
+        }
+    }
+
+    fn restore_cached_root(&mut self, git: bool, cwd: &Path) -> bool {
+        let Some(idx) = self
+            .root_lru
+            .iter()
+            .position(|(g, p, _)| *g == git && p == cwd)
+        else {
+            return false;
+        };
+        let entry = self.root_lru.remove(idx).expect("checked index");
+        let snap = entry.2.clone();
+        self.repo_root = snap.repo_root;
+        self.branch = snap.branch;
+        self.truncated = snap.truncated;
+        self.unassociated = snap.unassociated;
+        self.cache = snap.cache;
+        self.dir_truncated = snap.dir_truncated;
+        self.expanded = snap.expanded;
+        self.root_lru.push_back(entry);
+        true
+    }
+
+    fn should_resync(&self, _target: &Option<String>, cwd: &Option<PathBuf>) -> bool {
+        self.cwd != *cwd || (self.cwd.is_none() && cwd.is_some())
     }
 }
 
@@ -258,8 +331,12 @@ impl WorkspaceView {
                 generation: self.panel.generation,
             }));
         }
+        self.panel.stash_current_root();
+        let root_lru = std::mem::take(&mut self.panel.root_lru);
+        let generation = self.panel.generation;
         self.panel = Panel {
-            generation: self.panel.generation,
+            generation,
+            root_lru,
             ..Default::default()
         };
     }
@@ -289,18 +366,22 @@ impl WorkspaceView {
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute())
         });
-        // Sync both Files and Git immediately whenever active pane OR its CWD changes.
-        if self.panel.should_resync(&target, &cwd) {
-            let git = self.panel.git;
-            self.close_panel();
-            self.show_right = true;
+        // Keep the existing tree untouched with zero reload when switching panes in the same CWD.
+        if !self.panel.should_resync(&target, &cwd) {
             self.panel.target = target;
-            self.panel.git = git;
-            self.panel.cwd = cwd.clone();
-            if let Some(path) = cwd {
-                self.panel.expanded.insert(path.clone());
-                self.fetch_dir(path, false);
-            }
+            return;
+        }
+        let git = self.panel.git;
+        self.close_panel();
+        self.show_right = true;
+        self.panel.target = target;
+        self.panel.git = git;
+        self.panel.cwd = cwd.clone();
+        if let Some(path) = cwd {
+            let _ = self.panel.restore_cached_root(git, &path);
+            self.panel.expanded.insert(path.clone());
+            // Silently refresh in background even on cache hit so changes show up promptly.
+            self.fetch_dir(path, false);
         }
     }
 
@@ -522,6 +603,21 @@ impl WorkspaceView {
         };
         let pending = !self.panel.matches(&page) || page["pending"] == true;
         let failed = !pending && !page["error"].is_null();
+        if self.panel.git
+            && (self.panel.unassociated || (!pending && page["unassociated"] == true))
+            && self.panel.cache.is_empty()
+        {
+            return wrap_right_click(
+                div()
+                    .p_3()
+                    .text_size(px(TEXT_SM))
+                    .text_color(rgb(theme.text_secondary))
+                    .child(self.tr(Key::NoRepository)),
+                root,
+                cx,
+            )
+            .into_any_element();
+        }
         if self.panel.cache.is_empty() && (pending || failed) {
             let msg = if pending {
                 self.tr(Key::Loading)
@@ -540,18 +636,6 @@ impl WorkspaceView {
                         theme.text_secondary
                     }))
                     .child(msg),
-                root,
-                cx,
-            )
-            .into_any_element();
-        }
-        if self.panel.git && page["unassociated"] == true && self.panel.cache.is_empty() {
-            return wrap_right_click(
-                div()
-                    .p_3()
-                    .text_size(px(TEXT_SM))
-                    .text_color(rgb(theme.text_secondary))
-                    .child(self.tr(Key::NoRepository)),
                 root,
                 cx,
             )
@@ -1005,5 +1089,61 @@ mod panel_tests {
         assert_eq!(git_status_color("??", t), t.state_done);
         assert_eq!(git_status_color("A", t), t.state_done);
         assert_eq!(git_status_color("M", t), t.state_blocked);
+    }
+
+    #[test]
+    fn same_cwd_pane_switch_keeps_tree_without_resync() {
+        let cwd = Some(PathBuf::from("C:/Personal folder/code/Loomterm"));
+        let p = Panel {
+            target: Some("t1".into()),
+            git: false,
+            cwd: cwd.clone(),
+            ..Default::default()
+        };
+        assert!(!p.should_resync(&Some("t2".into()), &cwd));
+        assert!(p.should_resync(&Some("t2".into()), &Some(PathBuf::from("C:/Other"))));
+    }
+
+    #[test]
+    fn root_lru_cache_restores_snapshot_and_caps_at_eight() {
+        let mut p = Panel::default();
+        for i in 0..10 {
+            let dir = PathBuf::from(format!("C:/dir_{i}"));
+            p.cwd = Some(dir.clone());
+            p.cache.clear();
+            p.cache.insert(dir.clone(), Vec::new());
+            p.expanded.clear();
+            p.expanded.insert(dir);
+            p.stash_current_root();
+        }
+        assert_eq!(p.root_lru.len(), MAX_ROOT_CACHE);
+        // Oldest two (`dir_0`, `dir_1`) evicted; `dir_2` still present.
+        assert!(!p.restore_cached_root(false, Path::new("C:/dir_0")));
+        assert!(!p.restore_cached_root(false, Path::new("C:/dir_1")));
+        assert!(p.restore_cached_root(false, Path::new("C:/dir_2")));
+        assert!(p.cache.contains_key(Path::new("C:/dir_2")));
+    }
+
+    #[test]
+    fn git_unassociated_sets_explicit_no_repo_state() {
+        let cwd = PathBuf::from("C:/home/user");
+        let mut p = Panel {
+            target: Some("t1".into()),
+            git: true,
+            cwd: Some(cwd.clone()),
+            ..Default::default()
+        };
+        let _ = p.query(cwd.clone());
+        let page = json!({
+            "generation": p.generation,
+            "path": cwd.display().to_string(),
+            "pending": false,
+            "error": null,
+            "unassociated": true,
+        });
+        assert!(p.ingest(&page).is_none());
+        assert!(p.unassociated);
+        assert!(p.cache.is_empty());
+        assert!(p.request_path.is_none());
     }
 }
