@@ -644,11 +644,44 @@ pub fn terminal_canvas(
                 },
                 move |bounds, images, window, cx| {
                     let view = input.read(cx);
+                    let dragging_this = view.ime.dragging_selection
+                        && view
+                            .ime
+                            .selection
+                            .as_ref()
+                            .is_some_and(|s| s.target == frame.target);
                     let accepts = active
                         && frame.control
                         && !view.blocked()
                         && !view.popup_open()
                         && !view.find_input_focused(window, cx);
+                    if dragging_this {
+                        // GPUI requires `window.on_mouse_event` inside `paint` (clears each frame),
+                        // matching ELYTerminal's `pointer::follow_drag`.
+                        let drag_move_view = input.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if phase != gpui::DispatchPhase::Bubble {
+                                return;
+                            }
+                            drag_move_view.update(cx, |v, cx| {
+                                if event.pressed_button == Some(MouseButton::Left) {
+                                    v.update_selection_drag(event.position, cx);
+                                } else {
+                                    v.finish_selection_drag(cx);
+                                }
+                            });
+                        });
+                        let drag_up_view = input.clone();
+                        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+                            if phase != gpui::DispatchPhase::Bubble
+                                || event.button != MouseButton::Left
+                            {
+                                return;
+                            }
+                            drag_up_view.update(cx, |v, cx| v.finish_selection_drag(cx));
+                        });
+                    }
+                    let view = input.read(cx);
                     let marked = if accepts {
                         view.ime.marked.as_str()
                     } else {

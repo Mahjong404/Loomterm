@@ -313,30 +313,6 @@ impl WorkspaceView {
             }
         })
         .detach();
-        // Window-wide mouse move/up tracking for ELYTerminal-style selection edge auto-scroll.
-        let drag_move_view = cx.weak_entity();
-        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-            if phase != gpui::DispatchPhase::Bubble {
-                return;
-            }
-            let _ = drag_move_view.update(cx, |v, cx| {
-                if !v.ime.dragging_selection {
-                    return;
-                }
-                if event.pressed_button == Some(MouseButton::Left) {
-                    v.update_selection_drag(event.position, cx);
-                } else {
-                    v.finish_selection_drag(cx);
-                }
-            });
-        });
-        let drag_up_view = cx.weak_entity();
-        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
-            if phase != gpui::DispatchPhase::Bubble || event.button != MouseButton::Left {
-                return;
-            }
-            let _ = drag_up_view.update(cx, |v, cx| v.finish_selection_drag(cx));
-        });
     }
 
     fn update_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
