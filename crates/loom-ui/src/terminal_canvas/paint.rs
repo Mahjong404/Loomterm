@@ -145,7 +145,9 @@ impl Painter<'_> {
         }
         if let Some(sel) = selection {
             for row in 0..grid.lines {
-                if let Some((s, e)) = sel.col_range_for_row(row, grid.columns) {
+                if let Some((s, e)) =
+                    sel.col_range_for_row(row, grid.lines, grid.offset, grid.columns)
+                {
                     let at = position(self.bounds.origin, cell, (s, row));
                     let w = cell.width * (e - s) as f32;
                     self.window.paint_quad(fill(

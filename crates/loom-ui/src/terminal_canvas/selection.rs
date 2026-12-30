@@ -1,11 +1,21 @@
-//! Viewport-local selection, double/triple click ranges, text extraction,
-//! and URL detection for Ctrl+Click link opening.
+//! Cross-screen selection with ELYTerminal-aligned edge auto-scroll coordinates,
+//! double/triple click ranges, text extraction, and URL detection for Ctrl+Click.
 use crate::WorkspaceView;
 use ely_gpui_component::terminal::links;
 use gpui::{ClipboardItem, Context};
 use loom_api::ViewportSnapshot;
+use std::{
+    collections::{BTreeMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+    time::Duration,
+};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+/// Matches ELYTerminal `src/term/pointer.rs`: scroll step interval while dragging past an edge.
+pub(crate) const EDGE_SCROLL_INTERVAL: Duration = Duration::from_millis(40);
+/// Caps cached scrolled rows per selection to bound memory use during huge selections.
+const MAX_CACHE_ROWS: usize = 10_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct CellPos {
@@ -13,20 +23,55 @@ pub(crate) struct CellPos {
     pub col: usize,
 }
 
-use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
-};
+/// Converts a viewport row index (`0` = top) into an offset-invariant coordinate
+/// counting upward from the live bottom line (`0` = newest row at `offset == 0`).
+pub(crate) fn row_to_from_bottom(row: usize, lines: usize, offset: usize) -> i64 {
+    offset as i64 + (lines.saturating_sub(1).saturating_sub(row)) as i64
+}
+
+/// Converts a `from_bottom` coordinate back into the current viewport row, if visible.
+pub(crate) fn from_bottom_to_row(fb: i64, lines: usize, offset: usize) -> Option<usize> {
+    if lines == 0 {
+        return None;
+    }
+    let rel = fb - offset as i64;
+    if rel < 0 || rel >= lines as i64 {
+        return None;
+    }
+    Some((lines - 1) - rel as usize)
+}
+
+/// Exact ELYTerminal `overflow()` formula for edge auto-scrolling during drag selection.
+/// Returns positive lines to scroll UP into history, negative to scroll DOWN toward tail,
+/// clamped to one viewport height per tick so row caching never skips an entire screen.
+pub(crate) fn edge_scroll_overflow(y_px: f32, cell_h: f32, lines: usize) -> i32 {
+    if cell_h <= 0.0 || lines == 0 {
+        return 0;
+    }
+    let bottom = cell_h * lines as f32;
+    let cap = lines as i32;
+    if y_px < 0.0 {
+        (1 + (-y_px / cell_h) as i32).min(cap)
+    } else if y_px >= bottom {
+        (-1 - ((y_px - bottom) / cell_h) as i32).max(-cap)
+    } else {
+        0
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Selection {
     pub target: String,
     pub anchor: CellPos,
     pub head: CellPos,
+    pub anchor_fb: i64,
+    pub head_fb: i64,
     pub revision: u64,
     pub dims: (usize, usize),
     pub offset: usize,
     pub fingerprint: u64,
+    /// Rows captured while scrolling across viewports so off-screen lines remain copyable.
+    pub row_cache: BTreeMap<i64, String>,
 }
 
 /// Computes a fast hash over the rows intersecting `anchor..=head` so benign
@@ -48,55 +93,121 @@ pub(crate) fn rows_fingerprint(grid: &ViewportSnapshot, anchor: CellPos, head: C
 }
 
 impl Selection {
-    pub fn ordered(&self) -> (CellPos, CellPos) {
-        if self.anchor <= self.head {
-            (self.anchor, self.head)
+    pub(crate) fn new(
+        target: String,
+        anchor: CellPos,
+        head: CellPos,
+        grid: &ViewportSnapshot,
+    ) -> Self {
+        let mut sel = Self {
+            target,
+            anchor,
+            head,
+            anchor_fb: row_to_from_bottom(anchor.row, grid.lines, grid.offset),
+            head_fb: row_to_from_bottom(head.row, grid.lines, grid.offset),
+            revision: grid.revision,
+            dims: (grid.columns, grid.lines),
+            offset: grid.offset,
+            fingerprint: rows_fingerprint(grid, anchor, head),
+            row_cache: BTreeMap::new(),
+        };
+        sel.sync_row_cache(grid);
+        sel
+    }
+
+    /// Returns `(start_fb, start_col, end_fb, end_col)` ordered top-to-bottom (`start_fb >= end_fb`).
+    pub fn ordered_abs(&self) -> (i64, usize, i64, usize) {
+        if self.anchor_fb > self.head_fb
+            || (self.anchor_fb == self.head_fb && self.anchor.col <= self.head.col)
+        {
+            (self.anchor_fb, self.anchor.col, self.head_fb, self.head.col)
         } else {
-            (self.head, self.anchor)
+            (self.head_fb, self.head.col, self.anchor_fb, self.anchor.col)
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.anchor == self.head
+        self.anchor_fb == self.head_fb && self.anchor.col == self.head.col
     }
 
-    pub fn col_range_for_row(&self, row: usize, cols: usize) -> Option<(usize, usize)> {
-        let (start, end) = self.ordered();
-        if row < start.row || row > end.row {
+    pub fn is_cross_screen(&self) -> bool {
+        let (start_fb, _, end_fb, _) = self.ordered_abs();
+        (start_fb - end_fb) >= self.dims.1 as i64
+            || from_bottom_to_row(start_fb, self.dims.1, self.offset).is_none()
+            || from_bottom_to_row(end_fb, self.dims.1, self.offset).is_none()
+    }
+
+    /// Updates the moving head endpoint from a cell in the given live viewport snapshot.
+    pub(crate) fn update_head(&mut self, pos: CellPos, grid: &ViewportSnapshot) {
+        self.head = pos;
+        self.head_fb = row_to_from_bottom(pos.row, grid.lines, grid.offset);
+        self.offset = grid.offset;
+        self.revision = grid.revision;
+        self.sync_row_cache(grid);
+        if !self.is_cross_screen() {
+            if let Some(a_row) = from_bottom_to_row(self.anchor_fb, grid.lines, grid.offset) {
+                self.anchor.row = a_row;
+            }
+            self.fingerprint = rows_fingerprint(grid, self.anchor, self.head);
+        }
+    }
+
+    /// Caches visible rows intersecting the current selection span (bounded by `MAX_CACHE_ROWS`).
+    pub(crate) fn sync_row_cache(&mut self, grid: &ViewportSnapshot) {
+        let (start_fb, _, end_fb, _) = self.ordered_abs();
+        for (row, line) in grid.rows.iter().enumerate() {
+            let fb = row_to_from_bottom(row, grid.lines, grid.offset);
+            if fb >= end_fb && fb <= start_fb {
+                if self.row_cache.len() >= MAX_CACHE_ROWS && !self.row_cache.contains_key(&fb) {
+                    continue;
+                }
+                self.row_cache.insert(fb, line.clone());
+            }
+        }
+    }
+
+    pub fn col_range_for_row(
+        &self,
+        row: usize,
+        lines: usize,
+        offset: usize,
+        cols: usize,
+    ) -> Option<(usize, usize)> {
+        let fb = row_to_from_bottom(row, lines, offset);
+        let (start_fb, start_col, end_fb, end_col) = self.ordered_abs();
+        if fb > start_fb || fb < end_fb {
             return None;
         }
-        let s = if row == start.row { start.col } else { 0 };
-        let e = if row == end.row { end.col } else { cols };
+        let s = if fb == start_fb { start_col } else { 0 };
+        let e = if fb == end_fb { end_col } else { cols };
         (e > s).then_some((s, e))
     }
 }
 
 pub(crate) fn selection_valid_for(sel: &Selection, target: &str, grid: &ViewportSnapshot) -> bool {
-    sel.target == target
-        && !sel.is_empty()
-        && sel.dims == (grid.columns, grid.lines)
-        && sel.offset == grid.offset
-        && (sel.revision == grid.revision
-            || sel.fingerprint == rows_fingerprint(grid, sel.anchor, sel.head))
+    if sel.target != target || sel.is_empty() || sel.dims != (grid.columns, grid.lines) {
+        return false;
+    }
+    if sel.is_cross_screen() || sel.offset != grid.offset {
+        // Cross-screen selections (or scrolled views after drag) stay valid while dims match.
+        return true;
+    }
+    sel.revision == grid.revision || sel.fingerprint == rows_fingerprint(grid, sel.anchor, sel.head)
 }
 
 /// Checks whether a selection may remain stored across `prepaint`.
-/// While a left-button drag is active, the initial `anchor == head` frame must survive
-/// so subsequent mouse-move events can expand the range instead of aborting the drag.
+/// While a left-button drag is active, both `anchor == head` and scroll-offset
+/// changes are valid so cross-screen auto-scroll dragging keeps running.
 pub(crate) fn selection_alive_for(
     sel: &Selection,
     target: &str,
     grid: &ViewportSnapshot,
     dragging: bool,
 ) -> bool {
-    if !dragging {
-        return selection_valid_for(sel, target, grid);
+    if dragging {
+        return sel.target == target && sel.dims == (grid.columns, grid.lines);
     }
-    sel.target == target
-        && sel.dims == (grid.columns, grid.lines)
-        && sel.offset == grid.offset
-        && (sel.revision == grid.revision
-            || sel.fingerprint == rows_fingerprint(grid, sel.anchor, sel.head))
+    selection_valid_for(sel, target, grid)
 }
 
 pub(crate) enum SelectionStatus {
@@ -106,14 +217,16 @@ pub(crate) enum SelectionStatus {
 }
 
 pub(crate) fn extract_text(grid: &ViewportSnapshot, sel: &Selection) -> String {
-    let (start, end) = sel.ordered();
+    let (start_fb, start_col, end_fb, end_col) = sel.ordered_abs();
     let mut lines: Vec<String> = Vec::new();
-    for (row, line) in grid.rows.iter().enumerate() {
-        if row < start.row || row > end.row {
-            continue;
-        }
-        let s_col = if row == start.row { start.col } else { 0 };
-        let e_col = if row == end.row { end.col } else { usize::MAX };
+    for fb in (end_fb..=start_fb).rev() {
+        let live_line =
+            from_bottom_to_row(fb, grid.lines, grid.offset).and_then(|r| grid.rows.get(r));
+        let line = live_line
+            .or_else(|| sel.row_cache.get(&fb))
+            .map_or("", String::as_str);
+        let s_col = if fb == start_fb { start_col } else { 0 };
+        let e_col = if fb == end_fb { end_col } else { usize::MAX };
         let mut piece = String::new();
         let mut col = 0usize;
         for grapheme in line.graphemes(true) {
@@ -218,6 +331,8 @@ impl WorkspaceView {
         if matches!(self.selection_status_for(&target), SelectionStatus::Stale) {
             self.ime.selection = None;
             self.ime.dragging_selection = false;
+            self.ime.drag_pos = None;
+            self.ime.edge_scroll_task = None;
             cx.notify();
             return true;
         }
@@ -230,6 +345,8 @@ impl WorkspaceView {
 
     pub(crate) fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.ime.dragging_selection = false;
+        self.ime.drag_pos = None;
+        self.ime.edge_scroll_task = None;
         if self.ime.selection.take().is_some() {
             cx.notify();
         }
@@ -239,6 +356,8 @@ impl WorkspaceView {
         let Some(sel) = self.valid_selection() else {
             self.ime.selection = None;
             self.ime.dragging_selection = false;
+            self.ime.drag_pos = None;
+            self.ime.edge_scroll_task = None;
             return;
         };
         let Some(frame) = self.data.frames.get(&sel.target) else {
@@ -256,6 +375,8 @@ impl WorkspaceView {
             SelectionStatus::Stale => {
                 self.ime.selection = None;
                 self.ime.dragging_selection = false;
+                self.ime.drag_pos = None;
+                self.ime.edge_scroll_task = None;
                 return;
             }
             SelectionStatus::None => return,
@@ -279,15 +400,12 @@ impl WorkspaceView {
             row: last_row,
             col: frame.grid.columns,
         };
-        self.ime.selection = Some(Selection {
-            target: frame.target.clone(),
+        self.ime.selection = Some(Selection::new(
+            frame.target.clone(),
             anchor,
             head,
-            revision: frame.grid.revision,
-            dims: (frame.grid.columns, frame.grid.lines),
-            offset: frame.grid.offset,
-            fingerprint: rows_fingerprint(&frame.grid, anchor, head),
-        });
+            &frame.grid,
+        ));
         cx.notify();
     }
 
@@ -310,17 +428,12 @@ mod tests {
             lines: 2,
             ..Default::default()
         };
-        let anchor = CellPos { row: 0, col: 6 };
-        let head = CellPos { row: 1, col: 6 };
-        let sel = Selection {
-            target: "t1".into(),
-            anchor,
-            head,
-            revision: 0,
-            dims: (20, 2),
-            offset: 0,
-            fingerprint: rows_fingerprint(&grid, anchor, head),
-        };
+        let sel = Selection::new(
+            "t1".into(),
+            CellPos { row: 0, col: 6 },
+            CellPos { row: 1, col: 6 },
+            &grid,
+        );
         assert_eq!(extract_text(&grid, &sel), "世界!\nsecond");
     }
 
@@ -343,32 +456,21 @@ mod tests {
             revision: 7,
             ..Default::default()
         };
-        let anchor = CellPos { row: 0, col: 0 };
-        let head = CellPos { row: 3, col: 3 };
-        let sel = Selection {
-            target: "t1".into(),
-            anchor,
-            head,
-            revision: 7,
-            dims: (10, 4),
-            offset: 0,
-            fingerprint: rows_fingerprint(&grid, anchor, head),
-        };
+        let sel = Selection::new(
+            "t1".into(),
+            CellPos { row: 0, col: 0 },
+            CellPos { row: 3, col: 3 },
+            &grid,
+        );
         assert_eq!(extract_text(&grid, &sel), "\n  abc\n\nend");
         assert!(selection_valid_for(&sel, "t1", &grid));
-        // Benign revision bump with identical selected row text keeps selection alive.
         let mut bumped = grid.clone();
         bumped.revision = 8;
         assert!(selection_valid_for(&sel, "t1", &bumped));
-        // Content rewrite on a selected row invalidates the selection.
         let mut rewritten = grid.clone();
         rewritten.revision = 9;
         rewritten.rows[1] = "  xyz  ".into();
         assert!(!selection_valid_for(&sel, "t1", &rewritten));
-        // Offset or dimension change invalidates the selection.
-        let mut scrolled = grid.clone();
-        scrolled.offset = 1;
-        assert!(!selection_valid_for(&sel, "t1", &scrolled));
         let mut resized = grid;
         resized.columns = 12;
         assert!(!selection_valid_for(&sel, "t1", &resized));
@@ -384,25 +486,55 @@ mod tests {
             ..Default::default()
         };
         let pos = CellPos { row: 0, col: 2 };
-        let empty = Selection {
-            target: "t1".into(),
-            anchor: pos,
-            head: pos,
-            revision: 3,
-            dims: (20, 1),
-            offset: 0,
-            fingerprint: rows_fingerprint(&grid, pos, pos),
-        };
+        let empty = Selection::new("t1".into(), pos, pos, &grid);
         assert!(!selection_valid_for(&empty, "t1", &grid));
         assert!(!selection_alive_for(&empty, "t1", &grid, false));
         assert!(selection_alive_for(&empty, "t1", &grid, true));
-        // Geometry or content change still invalidates even while dragging.
         let mut scrolled = grid.clone();
         scrolled.offset = 2;
-        assert!(!selection_alive_for(&empty, "t1", &scrolled, true));
-        let mut rewritten = grid;
-        rewritten.revision = 4;
-        rewritten.rows[0] = "changed row".into();
-        assert!(!selection_alive_for(&empty, "t1", &rewritten, true));
+        assert!(selection_alive_for(&empty, "t1", &scrolled, true));
+        let mut resized = grid;
+        resized.columns = 24;
+        assert!(!selection_alive_for(&empty, "t1", &resized, true));
+    }
+
+    #[test]
+    fn edge_scroll_overflow_matches_ely_formula() {
+        assert_eq!(edge_scroll_overflow(10.0, 20.0, 10), 0);
+        assert_eq!(edge_scroll_overflow(-1.0, 20.0, 10), 1);
+        assert_eq!(edge_scroll_overflow(-40.0, 20.0, 10), 3);
+        assert_eq!(edge_scroll_overflow(-999.0, 20.0, 10), 10);
+        assert_eq!(edge_scroll_overflow(200.0, 20.0, 10), -1);
+        assert_eq!(edge_scroll_overflow(240.0, 20.0, 10), -3);
+        assert_eq!(edge_scroll_overflow(999.0, 20.0, 10), -10);
+    }
+
+    #[test]
+    fn cross_screen_selection_extracts_cached_and_live_rows() {
+        let bottom = ViewportSnapshot {
+            rows: vec!["line 3".into(), "line 4".into()],
+            columns: 20,
+            lines: 2,
+            offset: 0,
+            revision: 1,
+            ..Default::default()
+        };
+        let mut sel = Selection::new(
+            "t1".into(),
+            CellPos { row: 1, col: 6 },
+            CellPos { row: 1, col: 6 },
+            &bottom,
+        );
+        let top = ViewportSnapshot {
+            rows: vec!["line 1".into(), "line 2".into()],
+            columns: 20,
+            lines: 2,
+            offset: 2,
+            revision: 2,
+            ..Default::default()
+        };
+        sel.update_head(CellPos { row: 0, col: 0 }, &top);
+        assert!(sel.is_cross_screen());
+        assert_eq!(extract_text(&top, &sel), "line 1\nline 2\nline 3\nline 4");
     }
 }

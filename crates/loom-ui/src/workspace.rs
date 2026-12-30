@@ -356,7 +356,7 @@ impl WorkspaceView {
             }
         }
         self.ime.selection = None;
-        self.ime.dragging_selection = false;
+        self.ime.stop_drag_selection();
         self.ime.clear_preedit();
         self.ime.hovered_url = None;
         self.pasting_target = None;

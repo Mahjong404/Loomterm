@@ -64,6 +64,9 @@ pub(crate) struct ImeState {
     caret: Option<Bounds<Pixels>>,
     pub(crate) selection: Option<Selection>,
     pub(crate) dragging_selection: bool,
+    pub(crate) drag_pos: Option<Point<Pixels>>,
+    pub(crate) edge_scroll_task: Option<gpui::Task<()>>,
+    pub(crate) last_cell_size: Size<Pixels>,
     pub(crate) hovered_url: Option<(String, usize, usize, usize, String)>,
     pub(crate) last_grid_bounds: BTreeMap<String, Bounds<Pixels>>,
     panes: BTreeMap<String, Surface>,
@@ -82,6 +85,12 @@ impl ImeState {
     pub(crate) fn clear_preedit(&mut self) {
         self.marked.clear();
         self.selected = 0..0;
+    }
+
+    pub(crate) fn stop_drag_selection(&mut self) {
+        self.dragging_selection = false;
+        self.drag_pos = None;
+        self.edge_scroll_task = None;
     }
 
     pub(crate) fn begin_frame(&mut self, window: &mut Window) {
@@ -152,6 +161,112 @@ fn position(
     (column, row): (usize, usize),
 ) -> Point<Pixels> {
     origin + point(cell.width * column as f32, cell.height * row as f32)
+}
+
+impl WorkspaceView {
+    pub(crate) fn update_selection_drag(&mut self, pos_px: Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.ime.dragging_selection {
+            return;
+        }
+        let Some(target) = self.ime.selection.as_ref().map(|s| s.target.clone()) else {
+            self.ime.stop_drag_selection();
+            return;
+        };
+        let Some(bounds) = self.ime.last_grid_bounds.get(&target).copied() else {
+            return;
+        };
+        let Some(frame) = self.data.frames.get(&target).cloned() else {
+            return;
+        };
+        let cell = self.ime.last_cell_size;
+        if cell.width <= px(0.) || cell.height <= px(0.) {
+            return;
+        }
+        self.ime.drag_pos = Some(pos_px);
+        let pos = hit_cell(pos_px, bounds, cell, frame.grid.columns, frame.grid.lines);
+        if let Some(sel) = &mut self.ime.selection
+            && sel.target == target
+        {
+            sel.update_head(pos, &frame.grid);
+        }
+        let rel_y = f32::from(pos_px.y - bounds.origin.y) - PAD_Y;
+        let overflow =
+            selection::edge_scroll_overflow(rel_y, f32::from(cell.height), frame.grid.lines);
+        if overflow != 0 && self.ime.edge_scroll_task.is_none() {
+            self.ime.edge_scroll_task = Some(cx.spawn(async move |view, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(selection::EDGE_SCROLL_INTERVAL)
+                        .await;
+                    let keep_going = view
+                        .update(cx, |v, cx| v.step_selection_edge_scroll(cx))
+                        .unwrap_or(false);
+                    if !keep_going {
+                        break;
+                    }
+                }
+            }));
+        } else if overflow == 0 {
+            self.ime.edge_scroll_task = None;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn step_selection_edge_scroll(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.ime.dragging_selection {
+            self.ime.edge_scroll_task = None;
+            return false;
+        }
+        let (Some(pos_px), Some(target)) = (
+            self.ime.drag_pos,
+            self.ime.selection.as_ref().map(|s| s.target.clone()),
+        ) else {
+            self.ime.edge_scroll_task = None;
+            return false;
+        };
+        let (Some(bounds), Some(frame)) = (
+            self.ime.last_grid_bounds.get(&target).copied(),
+            self.data.frames.get(&target).cloned(),
+        ) else {
+            self.ime.edge_scroll_task = None;
+            return false;
+        };
+        let cell = self.ime.last_cell_size;
+        let rel_y = f32::from(pos_px.y - bounds.origin.y) - PAD_Y;
+        let overflow =
+            selection::edge_scroll_overflow(rel_y, f32::from(cell.height), frame.grid.lines);
+        if overflow == 0 {
+            self.ime.edge_scroll_task = None;
+            return false;
+        }
+        self.send.send(Command::Input(
+            target.clone(),
+            TerminalInput::Scroll(overflow),
+        ));
+        let pos = hit_cell(pos_px, bounds, cell, frame.grid.columns, frame.grid.lines);
+        if let Some(sel) = &mut self.ime.selection
+            && sel.target == target
+        {
+            sel.update_head(pos, &frame.grid);
+        }
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn finish_selection_drag(&mut self, cx: &mut Context<Self>) {
+        if !self.ime.dragging_selection {
+            return;
+        }
+        self.ime.stop_drag_selection();
+        if let Some(sel) = &self.ime.selection {
+            if sel.is_empty() {
+                self.ime.selection = None;
+            } else if self.prefs.copy_on_select {
+                self.copy_active_selection(cx);
+            }
+        }
+        cx.notify();
+    }
 }
 
 fn hit_cell(
@@ -335,6 +450,8 @@ pub fn terminal_canvas(
                     return;
                 }
                 window.focus(&view.focus, cx);
+                view.ime.stop_drag_selection();
+                view.ime.last_cell_size = cell;
                 match event.click_count {
                     2 => {
                         if let Some(line) = frame_down.grid.rows.get(pos.row) {
@@ -347,20 +464,12 @@ pub fn terminal_canvas(
                                 row: pos.row,
                                 col: e,
                             };
-                            view.ime.selection = Some(Selection {
-                                target: target_down.clone(),
+                            view.ime.selection = Some(Selection::new(
+                                target_down.clone(),
                                 anchor,
                                 head,
-                                revision: frame_down.grid.revision,
-                                dims: (frame_down.grid.columns, frame_down.grid.lines),
-                                offset: frame_down.grid.offset,
-                                fingerprint: selection::rows_fingerprint(
-                                    &frame_down.grid,
-                                    anchor,
-                                    head,
-                                ),
-                            });
-                            view.ime.dragging_selection = false;
+                                &frame_down.grid,
+                            ));
                         }
                     }
                     3 => {
@@ -372,32 +481,22 @@ pub fn terminal_canvas(
                             row: pos.row,
                             col: frame_down.grid.columns,
                         };
-                        view.ime.selection = Some(Selection {
-                            target: target_down.clone(),
+                        view.ime.selection = Some(Selection::new(
+                            target_down.clone(),
                             anchor,
                             head,
-                            revision: frame_down.grid.revision,
-                            dims: (frame_down.grid.columns, frame_down.grid.lines),
-                            offset: frame_down.grid.offset,
-                            fingerprint: selection::rows_fingerprint(
-                                &frame_down.grid,
-                                anchor,
-                                head,
-                            ),
-                        });
-                        view.ime.dragging_selection = false;
+                            &frame_down.grid,
+                        ));
                     }
                     _ => {
-                        view.ime.selection = Some(Selection {
-                            target: target_down.clone(),
-                            anchor: pos,
-                            head: pos,
-                            revision: frame_down.grid.revision,
-                            dims: (frame_down.grid.columns, frame_down.grid.lines),
-                            offset: frame_down.grid.offset,
-                            fingerprint: selection::rows_fingerprint(&frame_down.grid, pos, pos),
-                        });
+                        view.ime.selection = Some(Selection::new(
+                            target_down.clone(),
+                            pos,
+                            pos,
+                            &frame_down.grid,
+                        ));
                         view.ime.dragging_selection = true;
+                        view.ime.drag_pos = Some(event.position);
                     }
                 }
                 // Select clicked pane WITHOUT wiping the brand-new selection, and stop bubbling to leaf.
@@ -422,14 +521,7 @@ pub fn terminal_canvas(
                 frame_move.grid.lines,
             );
             if view.ime.dragging_selection && event.pressed_button == Some(MouseButton::Left) {
-                if let Some(sel) = &mut view.ime.selection
-                    && sel.target == target_move
-                {
-                    sel.head = pos;
-                    sel.fingerprint =
-                        selection::rows_fingerprint(&frame_move.grid, sel.anchor, sel.head);
-                    cx.notify();
-                }
+                view.update_selection_drag(event.position, cx);
                 return;
             }
             let mod_link = if cfg!(target_os = "macos") {
@@ -450,37 +542,15 @@ pub fn terminal_canvas(
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(move |view, _, _, cx| {
-                if view.ime.dragging_selection {
-                    view.ime.dragging_selection = false;
-                    if let Some(sel) = &view.ime.selection
-                        && sel.target == target_up
-                    {
-                        if sel.is_empty() {
-                            view.ime.selection = None;
-                        } else if view.prefs.copy_on_select {
-                            view.copy_active_selection(cx);
-                        }
-                    }
-                    cx.notify();
-                }
+                let _ = &target_up;
+                view.finish_selection_drag(cx);
             }),
         )
         .on_mouse_up_out(
             MouseButton::Left,
             cx.listener(move |view, _, _, cx| {
-                if view.ime.dragging_selection {
-                    view.ime.dragging_selection = false;
-                    if let Some(sel) = &view.ime.selection
-                        && sel.target == target_out
-                    {
-                        if sel.is_empty() {
-                            view.ime.selection = None;
-                        } else if view.prefs.copy_on_select {
-                            view.copy_active_selection(cx);
-                        }
-                    }
-                    cx.notify();
-                }
+                let _ = &target_out;
+                view.finish_selection_drag(cx);
             }),
         )
         .child(
@@ -492,17 +562,22 @@ pub fn terminal_canvas(
                         view.ime
                             .last_grid_bounds
                             .insert(projection.target.clone(), bounds);
-                        if let Some(sel) = &view.ime.selection
+                        if active {
+                            view.ime.last_cell_size = cell;
+                        }
+                        if let Some(sel) = &mut view.ime.selection
                             && sel.target == projection.target
-                            && !selection::selection_alive_for(
+                        {
+                            sel.sync_row_cache(grid);
+                            if !selection::selection_alive_for(
                                 sel,
                                 &projection.target,
                                 grid,
                                 view.ime.dragging_selection,
-                            )
-                        {
-                            view.ime.selection = None;
-                            view.ime.dragging_selection = false;
+                            ) {
+                                view.ime.selection = None;
+                                view.ime.stop_drag_selection();
+                            }
                         }
                         let pane = view.ime.panes.entry(projection.target.clone()).or_default();
                         pane.seen = true;
