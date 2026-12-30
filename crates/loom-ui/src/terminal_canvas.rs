@@ -491,7 +491,12 @@ pub fn terminal_canvas(
                             .insert(projection.target.clone(), bounds);
                         if let Some(sel) = &view.ime.selection
                             && sel.target == projection.target
-                            && !selection::selection_valid_for(sel, &projection.target, grid)
+                            && !selection::selection_alive_for(
+                                sel,
+                                &projection.target,
+                                grid,
+                                view.ime.dragging_selection,
+                            )
                         {
                             view.ime.selection = None;
                             view.ime.dragging_selection = false;

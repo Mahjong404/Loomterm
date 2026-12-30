@@ -454,6 +454,8 @@ pub struct ThemeTokens {
   - **全局拖拽与窗口控制**：`.on_scroll` 仅累加缓冲并在 `prepaint` 请求帧（消除 Win32 FFI panic 与首帧双倍步进）；`NumberUnitInput` 与终端滚动条均切换为 GPUI 全局 `on_drag` + `on_drag_move`（脱离 X/Y 轴范围仍持续生效）；主/设置窗口移除 `WindowControlArea::Close` 消除 DWM 原生黄色「关闭」提示，并恢复三键统一 Ely 磨砂 Tooltip（保留 `Min`/`Max` Snap Layouts）。
   - **「运行与安全」重构与按钮语义**：重组为「运行状态（只读）」「运行模式与策略（`SegmentedControl [本地 | 服务]` + 页内内联确认条）」「控制权与服务停止」3 张卡片；明确语义——蓝色仅用于选中态/开关 ON/焦点环/唯一主操作，`检查更新`/`交还控制权`/`等待结束并停止` 等为中性次要按钮，破坏性操作为红色。
   - **Agent 图标描边动画与「文件」面板提速**：按标签记录状态切换时刻，为 `Glyphs`/`Lattice`/`Matrix`/`PulseBars`/`StatusRail`（`3px`）补齐描边绘制、点阵弹出与柱条升起动画，并在设置页提供可重放实时预览条；`probes.rs` 跳过交互式 `FilesList`/`GitStatus` 的 `85ms` 防抖，`disk.rs` 在 `path == root` 时复用 `canonicalize`，同 `cwd` 切 pane 保留当前树零刷新，新增 8 目录 LRU 缓存与静默刷新，非 Git 仓库明确显示「不是 Git 仓库」。
+- **v0.2.11 交互语义与配置补齐**：
+  - **终端拖拽选区生命周期**：`prepaint` 阶段通过 `selection_alive_for()` 在左键拖拽进行中保留初始 `anchor == head` 选区（仅在几何尺寸、滚动偏移或选中行内容变化时失效），修复第 0 帧即清空拖拽态导致无法拖选文字的问题。
 - **只读 Files / Git 面板（P0 边界）**：目录浏览（自主导航不被 Shell CWD 抢走）+ 仓库分支与 `git status` 列表 + 复制路径/定位；所有查询带超时、并发上限与取消机制，完成时复核目标，绝不因终端输出中的远端/网络路径触发未授权外部访问。
 
 ### 8.2 Agent 四级信号管线与防迟到乱序仲裁

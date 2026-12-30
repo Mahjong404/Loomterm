@@ -80,6 +80,25 @@ pub(crate) fn selection_valid_for(sel: &Selection, target: &str, grid: &Viewport
             || sel.fingerprint == rows_fingerprint(grid, sel.anchor, sel.head))
 }
 
+/// Checks whether a selection may remain stored across `prepaint`.
+/// While a left-button drag is active, the initial `anchor == head` frame must survive
+/// so subsequent mouse-move events can expand the range instead of aborting the drag.
+pub(crate) fn selection_alive_for(
+    sel: &Selection,
+    target: &str,
+    grid: &ViewportSnapshot,
+    dragging: bool,
+) -> bool {
+    if !dragging {
+        return selection_valid_for(sel, target, grid);
+    }
+    sel.target == target
+        && sel.dims == (grid.columns, grid.lines)
+        && sel.offset == grid.offset
+        && (sel.revision == grid.revision
+            || sel.fingerprint == rows_fingerprint(grid, sel.anchor, sel.head))
+}
+
 pub(crate) enum SelectionStatus {
     None,
     Valid(Selection),
@@ -353,5 +372,37 @@ mod tests {
         let mut resized = grid;
         resized.columns = 12;
         assert!(!selection_valid_for(&sel, "t1", &resized));
+    }
+
+    #[test]
+    fn empty_selection_survives_prepaint_only_while_dragging() {
+        let grid = ViewportSnapshot {
+            rows: vec!["hello world".into()],
+            columns: 20,
+            lines: 1,
+            revision: 3,
+            ..Default::default()
+        };
+        let pos = CellPos { row: 0, col: 2 };
+        let empty = Selection {
+            target: "t1".into(),
+            anchor: pos,
+            head: pos,
+            revision: 3,
+            dims: (20, 1),
+            offset: 0,
+            fingerprint: rows_fingerprint(&grid, pos, pos),
+        };
+        assert!(!selection_valid_for(&empty, "t1", &grid));
+        assert!(!selection_alive_for(&empty, "t1", &grid, false));
+        assert!(selection_alive_for(&empty, "t1", &grid, true));
+        // Geometry or content change still invalidates even while dragging.
+        let mut scrolled = grid.clone();
+        scrolled.offset = 2;
+        assert!(!selection_alive_for(&empty, "t1", &scrolled, true));
+        let mut rewritten = grid;
+        rewritten.revision = 4;
+        rewritten.rows[0] = "changed row".into();
+        assert!(!selection_alive_for(&empty, "t1", &rewritten, true));
     }
 }
