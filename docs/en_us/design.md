@@ -401,7 +401,7 @@ Hierarchy: `Workspace → optional Group → Tab → SplitLayout → Pane → Te
   - Halt ticks on blur, hidden tabs, or reduced motion.
 - **Selectable Agent status styles (5 options, no right-side pills) & light-mode calibration**:
   - Replace the bulky `28×28` monogram badge and right-side status pills with compact tinted timestamps (`Blocked`/`Error`, plus `Done` for Status Rail) and an optional compact branch tag.
-  - Five animated styles selectable in Settings: **`Glyphs` (default, `18px` bold rounded geometric strokes: spinning C-arc, nudging enter-arrow, halo check, dashed-ring cross, dashed idle ring)**, **`Lattice` (3×3, `12px`)**, **`Matrix` (5×5, `16px` crisp `?` / `✓` / `✕`)**, **`PulseBars` (original 3-bar EQ)**, and **`StatusRail` (`3.5px` left flowing rail)**.
+  - Five animated styles selectable in Settings: **`Glyphs` (default, `18px` bold rounded geometric strokes: spinning C-arc, nudging enter-arrow, halo check, dashed-ring cross, dashed idle ring)**, **`Lattice` (3×3, `12px`)**, **`Matrix` (5×5, `16px` crisp `?` / `✓` / `✕`)**, **`PulseBars` (original 3-bar EQ)**, and **`StatusRail` (`3px` left flowing rail)**.
   - High-contrast light-mode status tokens separating red and amber: `state_working = 0x1D4ED8`, `state_blocked = 0xD97706`, `state_error = 0xDC2626`, `state_done = 0x059669`, `text_secondary = 0x64748B`.
 - **Motion Tokens**: `press 100ms` / `popover 180ms` / `page 210ms` / `rail 220ms` / `segmented 240ms` / `status_swap 180ms`; halt animation ticks on blur, hidden tabs, or reduced motion.
 - **v0.2.2 Desktop Polish & Interaction Unification**:

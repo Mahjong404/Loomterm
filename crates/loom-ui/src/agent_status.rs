@@ -74,7 +74,7 @@ pub(crate) fn indicator_for_fact(
 }
 
 /// Renders the left-side indicator element (returns empty for `StatusRail`,
-/// which paints a 3.5px vertical rail via `status_rail`).
+/// which paints a 3px vertical rail via `status_rail`).
 pub fn indicator(
     style: AgentStatusStyle,
     record: Option<&AgentStateRecord>,
@@ -177,7 +177,7 @@ fn status_rail_preview(
         .into_any_element()
 }
 
-/// Renders the 3.5px vertical status rail for `AgentStatusStyle::StatusRail`.
+/// Renders the 3px vertical status rail for `AgentStatusStyle::StatusRail`.
 pub fn status_rail(
     record: Option<&AgentStateRecord>,
     theme: ThemeTokens,
@@ -194,7 +194,7 @@ pub fn status_rail(
         .left(px(3.0))
         .top(px(6.0))
         .bottom(px(6.0))
-        .w(px(3.5))
+        .w(px(3.0))
         .rounded_full()
         .overflow_hidden()
         .child(
