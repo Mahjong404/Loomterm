@@ -4,10 +4,16 @@
 //! single spurious line while already at live tail).
 use crate::{Command, TerminalInput, ThemeTokens, theme::with_alpha};
 use gpui::{
-    AnyElement, Bounds, Context, ElementId, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Styled, Window, canvas, div, px,
-    relative,
+    AnyElement, AppContext, Bounds, Context, DragMoveEvent, ElementId, EmptyView, EntityId,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement,
+    Pixels, StatefulInteractiveElement, Styled, Window, canvas, div, px, relative,
 };
+use std::{cell::Cell, rc::Rc};
+
+struct ScrollbarDrag {
+    owner: EntityId,
+    grab_offset_px: Rc<Cell<Option<f32>>>,
+}
 
 const PAD_V: f32 = 8.0;
 
@@ -91,8 +97,9 @@ pub(super) fn scrollbar(
     let track_bounds = window.use_keyed_state((key.clone(), "bounds"), cx, |_, _| {
         Bounds::<Pixels>::default()
     });
-    // Store grab offset inside the thumb (`Some(px)`) while dragging; `None` at rest.
-    let drag_grab = window.use_keyed_state((key.clone(), "drag"), cx, |_, _| Option::<f32>::None);
+    let drag_owner = window
+        .use_keyed_state((key.clone(), "drag-owner"), cx, |_, _| ())
+        .entity_id();
     let hover_state = window.use_keyed_state((key.clone(), "hover"), cx, |_, _| false);
     let hover_anim = window.use_keyed_state((key.clone(), "anim"), cx, |_, _| {
         crate::ui_tokens::AnimatedToggle::new(false, 130)
@@ -100,13 +107,9 @@ pub(super) fn scrollbar(
 
     let b_canvas = track_bounds.clone();
     let b_down = track_bounds.clone();
-    let b_move = track_bounds;
-    let d_down = drag_grab.clone();
-    let d_move = drag_grab.clone();
-    let d_up = drag_grab.clone();
-    let d_out = drag_grab;
+    let b_drag = track_bounds;
     let h_set = hover_state.clone();
-    let is_dragging = d_down.read(cx).is_some();
+    let is_dragging = cx.has_active_drag();
     let is_hovered = *hover_state.read(cx);
     let animate = !cx.reduce_motion() && window.is_window_active();
     let (expand_p, animating) = hover_anim.update(cx, |a, _| {
@@ -118,9 +121,9 @@ pub(super) fn scrollbar(
     }
 
     let t_down = target.clone();
-    let t_move = target.clone();
+    let t_drag = target;
     let s_down = send.clone();
-    let s_move = send;
+    let s_drag = send;
 
     let thumb_w = 2.0 + 4.0 * expand_p;
     let thumb_alpha = 0.22 + 0.34 * expand_p;
@@ -144,7 +147,6 @@ pub(super) fn scrollbar(
                 let track_h = f32::from(b.size.height).max(1.0);
                 let py = f32::from(e.position.y);
                 let grab = initial_grab_offset(py, track_top, track_h, top_frac, thumb_frac);
-                d_down.update(cx, |slot, _| *slot = Some(grab));
                 let next_offset =
                     offset_from_pointer(py, track_top, track_h, thumb_frac, grab, history_size);
                 s_down.send(Command::Input(
@@ -153,35 +155,36 @@ pub(super) fn scrollbar(
                 ));
                 cx.stop_propagation();
             })
-            .on_mouse_move(move |e: &MouseMoveEvent, _, cx| {
-                let Some(grab) = *d_move.read(cx) else {
-                    return;
-                };
-                if e.pressed_button != Some(MouseButton::Left) {
-                    d_move.update(cx, |slot, _| *slot = None);
+            .on_drag(
+                ScrollbarDrag {
+                    owner: drag_owner,
+                    grab_offset_px: Rc::new(Cell::new(None)),
+                },
+                |drag, _, _, cx| {
+                    drag.grab_offset_px.set(None);
+                    cx.new(|_| EmptyView)
+                },
+            )
+            .on_drag_move::<ScrollbarDrag>(move |event: &DragMoveEvent<ScrollbarDrag>, _, cx| {
+                let drag = event.drag(cx);
+                if drag.owner != drag_owner {
                     return;
                 }
-                let b = *b_move.read(cx);
+                let b = *b_drag.read(cx);
                 let track_top = f32::from(b.origin.y);
                 let track_h = f32::from(b.size.height).max(1.0);
-                let next_offset = offset_from_pointer(
-                    f32::from(e.position.y),
-                    track_top,
-                    track_h,
-                    thumb_frac,
-                    grab,
-                    history_size,
-                );
-                s_move.send(Command::Input(
-                    t_move.clone(),
+                let py = f32::from(event.event.position.y);
+                let grab = drag.grab_offset_px.get().unwrap_or_else(|| {
+                    let initial = initial_grab_offset(py, track_top, track_h, top_frac, thumb_frac);
+                    drag.grab_offset_px.set(Some(initial));
+                    initial
+                });
+                let next_offset =
+                    offset_from_pointer(py, track_top, track_h, thumb_frac, grab, history_size);
+                s_drag.send(Command::Input(
+                    t_drag.clone(),
                     TerminalInput::ScrollAbsolute(next_offset),
                 ));
-            })
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                d_up.update(cx, |slot, _| *slot = None);
-            })
-            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-                d_out.update(cx, |slot, _| *slot = None);
             })
             .child(
                 canvas(
