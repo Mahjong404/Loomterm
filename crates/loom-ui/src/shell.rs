@@ -95,6 +95,7 @@ pub(crate) struct Shell {
     selected: String,
     flash: Option<Instant>,
     pub(crate) toast: Option<(String, Instant)>,
+    pill_wake_for: Option<Instant>,
     confirm: Option<Confirm>,
     was_blocked: bool,
     sidebar_anim: AnimatedToggle,
@@ -123,6 +124,7 @@ impl Default for Shell {
             selected: String::new(),
             flash: None,
             toast: None,
+            pill_wake_for: None,
             confirm: None,
             was_blocked: false,
             sidebar_anim: AnimatedToggle::new(true, RAIL_MS),
@@ -325,7 +327,9 @@ impl WorkspaceView {
         } else if self.find.open {
             self.close_find_bar(window, cx);
         } else if self.shell.zoom.is_some() {
-            self.shell.zoom = None;
+            let animated =
+                !self.prefs.reduced_motion && !cx.reduce_motion() && window.is_window_active();
+            self.shell.start_zoom(None, animated);
         } else if self.show_right {
             self.close_panel();
         } else if self.shell.breaks.sidebar_overlay && self.show_sidebar {
@@ -531,34 +535,49 @@ impl WorkspaceView {
         row
     }
 
-    fn resize_pill_view(&self, window: &mut Window) -> Option<AnyElement> {
+    fn resize_pill_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (label, started, is_toast) = if let Some((msg, t)) = self.shell.toast.as_ref() {
             if t.elapsed() <= Duration::from_millis(2800) {
-                (msg, t, true)
+                (msg.clone(), *t, true)
             } else if !self.show_status {
                 let (m, s) = self.resize_pill.as_ref()?;
-                (m, s, false)
+                (m.clone(), *s, false)
             } else {
                 return None;
             }
         } else if !self.show_status {
             let (m, s) = self.resize_pill.as_ref()?;
-            (m, s, false)
+            (m.clone(), *s, false)
         } else {
             return None;
         };
-        let elapsed = started.elapsed();
+        let elapsed_s = started.elapsed().as_secs_f32();
         let total = if is_toast { 2.8 } else { 1.2 };
         let fade_start = total - 0.3;
-        if elapsed.as_secs_f32() > total {
+        if elapsed_s > total {
             return None;
         }
-        let alpha = if elapsed.as_secs_f32() > fade_start {
-            1.0 - (elapsed.as_secs_f32() - fade_start) / 0.3
+        let alpha = if elapsed_s > fade_start {
+            window.request_animation_frame();
+            1.0 - (elapsed_s - fade_start) / 0.3
         } else {
+            // Avoid continuous per-frame polling during the solid display phase.
+            if self.shell.pill_wake_for != Some(started) {
+                self.shell.pill_wake_for = Some(started);
+                let wait = Duration::from_secs_f32((fade_start - elapsed_s).max(0.01));
+                let entity = cx.weak_entity();
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = entity.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
             1.0
         };
-        window.request_animation_frame();
         let glass = self.glass();
         Some(
             popover_surface(self.theme, glass)
@@ -575,7 +594,7 @@ impl WorkspaceView {
                 .text_size(px(TEXT_SM))
                 .when(is_toast, |d| d.text_color(rgb(self.theme.state_blocked)))
                 .opacity(alpha.clamp(0.0, 1.0))
-                .child(label.clone())
+                .child(label)
                 .into_any_element(),
         )
     }
@@ -599,6 +618,7 @@ impl Render for WorkspaceView {
             }
             if self.shell.zoom.as_ref().is_some_and(|p| p != &self.pane) {
                 self.shell.zoom = None;
+                self.shell.zoom_anim = None;
             }
         }
         let metrics = self.shell.requested.fitted(area);
@@ -696,7 +716,7 @@ impl Render for WorkspaceView {
                         )
                     }),
             );
-        if let Some(pill) = self.resize_pill_view(window) {
+        if let Some(pill) = self.resize_pill_view(window, cx) {
             body = body.child(pill);
         }
         if any_menu {

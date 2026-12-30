@@ -477,6 +477,7 @@ impl WorkspaceView {
             let old_find_target = self.find.target.take();
             if self.find.open || old_find_target.is_some() {
                 self.find.open = false;
+                self.find.opened_at = None;
                 self.find.index = 0;
                 if let Some(target) = old_find_target {
                     self.send.send(Command::Search {
@@ -516,11 +517,12 @@ impl WorkspaceView {
             let running = meta["running"] == true;
             let revision = self.data.workspace.layout_rev;
             if running {
-                let title = meta["title"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(target.as_str())
-                    .to_owned();
+                let title = crate::sidebar::resolve_display_title(
+                    meta["title"].as_str(),
+                    meta["cwd"].as_str(),
+                    target,
+                )
+                .unwrap_or_default();
                 let cwd = meta["cwd"].as_str().unwrap_or("").to_owned();
                 self.shell
                     .confirm_pane_named(p.id.clone(), revision, title, cwd);

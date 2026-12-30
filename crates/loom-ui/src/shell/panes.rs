@@ -444,11 +444,12 @@ impl WorkspaceView {
         let menu_layout_rev = self.data.workspace.layout_rev;
         let menu_meta = &self.data.metadata[target.as_str()];
         let menu_running = menu_meta["running"] == true;
-        let menu_title = menu_meta["title"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(target.as_str())
-            .to_owned();
+        let menu_title = crate::sidebar::resolve_display_title(
+            menu_meta["title"].as_str(),
+            menu_meta["cwd"].as_str(),
+            target,
+        )
+        .unwrap_or_default();
         let menu_cwd = menu_meta["cwd"].as_str().unwrap_or("").to_owned();
         let drop_pane_id = id.clone();
         let drop_target = target.clone();
@@ -673,11 +674,12 @@ impl WorkspaceView {
         let target = terminal(p);
         let find_target = target.clone();
         let meta = &self.data.metadata[target.as_str()];
-        let close_title = meta["title"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(target.as_str())
-            .to_owned();
+        let close_title = crate::sidebar::resolve_display_title(
+            meta["title"].as_str(),
+            meta["cwd"].as_str(),
+            target,
+        )
+        .unwrap_or_default();
         let close_cwd = meta["cwd"].as_str().unwrap_or("").to_owned();
         let layout_rev = self.data.workspace.layout_rev;
         let running = meta["running"] == true;

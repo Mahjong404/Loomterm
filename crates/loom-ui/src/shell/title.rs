@@ -409,11 +409,16 @@ impl WorkspaceView {
                     .child(format!("{mode} · {state}")),
             );
         if let Some(target) = self.active_target() {
-            let title = self.data.metadata[&target]["title"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&target);
-            bar = bar.child(div().flex_1().truncate().child(title.to_owned()));
+            let meta = &self.data.metadata[&target];
+            if let Some(title) = crate::sidebar::resolve_display_title(
+                meta["title"].as_str(),
+                meta["cwd"].as_str(),
+                &target,
+            ) {
+                bar = bar.child(div().flex_1().truncate().child(title));
+            } else {
+                bar = bar.child(div().flex_1());
+            }
             if let Some(frame) = self.data.frames.get(&target) {
                 let g = &frame.grid;
                 if !frame.control {
