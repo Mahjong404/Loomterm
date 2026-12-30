@@ -26,6 +26,15 @@ pub(crate) fn find_step_delta(key: &str, shift: bool, ctrl_or_cmd: bool) -> Opti
 }
 
 impl WorkspaceView {
+    pub(crate) fn find_input_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.find.open
+            && self
+                .find
+                .input
+                .as_ref()
+                .is_some_and(|ti| ti.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     pub(crate) fn open_find_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.find.open {
             self.find.opened_at = Some(Instant::now());
@@ -123,6 +132,7 @@ impl WorkspaceView {
         let m = k.modifiers;
         let key = k.key.to_ascii_lowercase();
         if (m.control || m.platform) && key == "f" {
+            self.open_find_bar(window, cx);
             cx.stop_propagation();
             window.prevent_default();
             return;

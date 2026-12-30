@@ -573,7 +573,7 @@ pub fn terminal_canvas(
                         && frame.control
                         && !view.blocked()
                         && !view.popup_open()
-                        && !view.find.open;
+                        && !view.find_input_focused(window, cx);
                     let marked = if accepts {
                         view.ime.marked.as_str()
                     } else {

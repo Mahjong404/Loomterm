@@ -102,10 +102,10 @@ fn prefix(s: &str, utf16: usize) -> &str {
 }
 
 impl EntityInputHandler for WorkspaceView {
-    fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
+    fn accepts_text_input(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         !self.blocked()
             && !self.popup_open()
-            && !self.find.open
+            && !self.find_input_focused(window, cx)
             && self.focus.is_focused(window)
             && self
                 .active_frame()

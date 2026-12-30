@@ -388,7 +388,7 @@ impl WorkspaceView {
             cx.notify();
             return;
         }
-        if self.find.open {
+        if self.find_input_focused(window, cx) {
             self.handle_find_key(event, window, cx);
             return;
         }
