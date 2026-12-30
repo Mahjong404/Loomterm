@@ -219,6 +219,88 @@ pub(crate) fn resolve_control_summary(
     }
 }
 
+/// Generates evenly ordered perimeter points tracing a rounded rectangle clockwise,
+/// used to stroke a seamless flowing rainbow border inside a `12px` rounded pane.
+pub(crate) fn rounded_rect_perimeter_points(
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+    radius: f32,
+    corner_steps: usize,
+) -> Vec<(f32, f32)> {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let r = radius.min(width * 0.5).min(height * 0.5).max(0.0);
+    let steps = corner_steps.max(2);
+    let right = left + width;
+    let bottom = top + height;
+    let mut pts = Vec::with_capacity((steps + 1) * 4 + 4 * 4);
+    let push_edge = |out: &mut Vec<(f32, f32)>, (x0, y0): (f32, f32), (x1, y1): (f32, f32)| {
+        for i in 0..4 {
+            let t = i as f32 / 4.0;
+            out.push((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+        }
+    };
+    let push_arc = |out: &mut Vec<(f32, f32)>, cx: f32, cy: f32, start: f32| {
+        for i in 0..=steps {
+            let a = start + FRAC_PI_2 * (i as f32 / steps as f32);
+            out.push((cx + r * a.cos(), cy + r * a.sin()));
+        }
+    };
+    push_edge(&mut pts, (left + r, top), (right - r, top));
+    push_arc(&mut pts, right - r, top + r, -FRAC_PI_2);
+    push_edge(&mut pts, (right, top + r), (right, bottom - r));
+    push_arc(&mut pts, right - r, bottom - r, 0.0);
+    push_edge(&mut pts, (right - r, bottom), (left + r, bottom));
+    push_arc(&mut pts, left + r, bottom - r, FRAC_PI_2);
+    push_edge(&mut pts, (left, bottom - r), (left, top + r));
+    push_arc(&mut pts, left + r, top + r, PI);
+    pts
+}
+
+fn rainbow_agent_border(is_dark: bool, animating: bool, started: Instant) -> AnyElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            let active = animating && !cx.reduce_motion();
+            let phase = if active {
+                window.request_animation_frame();
+                (started.elapsed().as_secs_f32() * 0.28) % 1.0
+            } else {
+                0.0
+            };
+            let w = (f32::from(bounds.size.width) - 2.0).max(2.0);
+            let h = (f32::from(bounds.size.height) - 2.0).max(2.0);
+            let pts = rounded_rect_perimeter_points(
+                f32::from(bounds.origin.x) + 1.0,
+                f32::from(bounds.origin.y) + 1.0,
+                w,
+                h,
+                11.0,
+                5,
+            );
+            let total = pts.len().max(1);
+            let sat = if is_dark { 0.58 } else { 0.55 };
+            let light = if is_dark { 0.68 } else { 0.52 };
+            for i in 0..total {
+                let (x0, y0) = pts[i];
+                let (x1, y1) = pts[(i + 1) % total];
+                let hue = (i as f32 / total as f32 + phase).rem_euclid(1.0);
+                let color = gpui::hsla(hue, sat, light, 0.72);
+                let mut path = gpui::PathBuilder::stroke(px(2.0));
+                path.move_to(gpui::point(px(x0), px(y0)));
+                path.line_to(gpui::point(px(x1), px(y1)));
+                if let Ok(built) = path.build() {
+                    window.paint_path(built, color);
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
 pub(crate) fn clamp_split_ratio(ratio: f32) -> f32 {
     ratio.clamp(0.15, 0.85)
 }
@@ -693,116 +775,6 @@ impl WorkspaceView {
             &self.data.access,
             &self.data.agents,
         );
-        if matches!(
-            control_summary.owner,
-            ControlOwner::Agent { .. } | ControlOwner::WaitingForAgent
-        ) {
-            let take_target = target.clone();
-            let revoke_id = control_summary.revoke_trust_id.clone();
-            let status_text = match &control_summary.owner {
-                ControlOwner::Agent { label } => {
-                    format!("{label} · {}", self.tr(crate::i18n::Key::AgentHeld))
-                }
-                ControlOwner::WaitingForAgent => {
-                    self.tr(crate::i18n::Key::WaitingForAgent).to_owned()
-                }
-                ControlOwner::LocalOnly | ControlOwner::UserLocked => unreachable!(),
-            };
-            let take_label = self.tr(crate::i18n::Key::TakeOver);
-            let revoke_label = self.tr(crate::i18n::Key::RevokeAgent);
-            let revoke_tip = self.tr(crate::i18n::Key::RevokeAgentTip);
-            let ctrl_bar = div()
-                .flex_none()
-                .w_full()
-                .h(px(32.))
-                .px_2p5()
-                .border_b_1()
-                .border_color(glass.border_subtle(colors))
-                .bg(glass.hover_overlay(colors))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .min_w_0()
-                        .flex_1()
-                        .child(
-                            Icon::new(IconName::Bot)
-                                .size(IconSize::Xs)
-                                .color(rgb(colors.text_secondary)),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(12.))
-                                .text_color(rgb(colors.text_secondary))
-                                .child(status_text),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .id(format!("pane-takeover-{id}"))
-                                .cursor_pointer()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded(px(crate::ui_tokens::RADIUS_BADGE))
-                                .border_1()
-                                .border_color(glass.border_strong(colors))
-                                .bg(glass.card_bg(colors))
-                                .text_size(px(11.5))
-                                .text_color(rgb(colors.text_primary))
-                                .hover(move |s| s.bg(glass.hover_overlay(colors)))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |v, _, _, cx| {
-                                    v.send.send(Command::TakeControl(take_target.clone()));
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }))
-                                .child(take_label),
-                        )
-                        .when_some(revoke_id, |row, trust_id| {
-                            row.child(
-                                div()
-                                    .id(format!("pane-revoke-{id}"))
-                                    .cursor_pointer()
-                                    .px_2()
-                                    .py(px(2.))
-                                    .rounded(px(crate::ui_tokens::RADIUS_BADGE))
-                                    .border_1()
-                                    .border_color(crate::theme::with_alpha(
-                                        colors.state_error,
-                                        0.38,
-                                    ))
-                                    .bg(crate::theme::with_alpha(colors.state_error, 0.14))
-                                    .text_size(px(11.5))
-                                    .text_color(rgb(colors.state_error))
-                                    .tooltip(Tooltip::text(revoke_tip))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .on_click(cx.listener(move |v, _, _, cx| {
-                                        v.send.send(Command::Action(Action::AccessRevoke {
-                                            target: trust_id.clone(),
-                                        }));
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }))
-                                    .child(revoke_label),
-                            )
-                        }),
-                );
-            leaf = leaf.child(ctrl_bar);
-        }
         let content = div().flex_1().min_h_0().w_full().overflow_hidden();
         if let Some(frame) = self.data.frames.get(target) {
             let search = self
@@ -861,6 +833,108 @@ impl WorkspaceView {
         }
         let animate =
             !self.prefs.reduced_motion && !cx.reduce_motion() && window.is_window_active();
+        if matches!(control_summary.owner, ControlOwner::Agent { .. }) {
+            leaf = leaf.child(rainbow_agent_border(colors.is_dark, animate, self.started));
+        }
+        if matches!(
+            control_summary.owner,
+            ControlOwner::Agent { .. } | ControlOwner::WaitingForAgent
+        ) {
+            let take_target = target.clone();
+            let revoke_id = control_summary.revoke_trust_id.clone();
+            let status_text = match &control_summary.owner {
+                ControlOwner::Agent { label } => {
+                    format!("{label} · {}", self.tr(crate::i18n::Key::AgentHeld))
+                }
+                ControlOwner::WaitingForAgent => {
+                    self.tr(crate::i18n::Key::WaitingForAgent).to_owned()
+                }
+                ControlOwner::LocalOnly | ControlOwner::UserLocked => unreachable!(),
+            };
+            let take_label = self.tr(crate::i18n::Key::TakeOver);
+            let revoke_label = self.tr(crate::i18n::Key::RevokeAgent);
+            let revoke_tip = self.tr(crate::i18n::Key::RevokeAgentTip);
+            let pill = crate::ui_tokens::popover_surface(colors, glass)
+                .id(format!("pane-ctrl-pill-{id}"))
+                .occlude()
+                .rounded_full()
+                .border_1()
+                .border_color(glass.border_strong(colors))
+                .shadow_md()
+                .px_3()
+                .py(px(5.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Icon::new(IconName::Bot)
+                        .size(IconSize::Xs)
+                        .color(rgb(colors.accent_primary)),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(colors.text_secondary))
+                        .child(status_text),
+                )
+                .child(
+                    div()
+                        .id(format!("pane-takeover-{id}"))
+                        .cursor_pointer()
+                        .px_2p5()
+                        .py(px(2.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(glass.border_strong(colors))
+                        .bg(glass.card_bg(colors))
+                        .text_size(px(11.5))
+                        .text_color(rgb(colors.text_primary))
+                        .hover(move |s| s.bg(glass.hover_overlay(colors)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.send.send(Command::TakeControl(take_target.clone()));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }))
+                        .child(take_label),
+                )
+                .when_some(revoke_id, |row, trust_id| {
+                    row.child(
+                        div()
+                            .id(format!("pane-revoke-{id}"))
+                            .cursor_pointer()
+                            .px_2p5()
+                            .py(px(2.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(crate::theme::with_alpha(colors.state_error, 0.38))
+                            .bg(crate::theme::with_alpha(colors.state_error, 0.14))
+                            .text_size(px(11.5))
+                            .text_color(rgb(colors.state_error))
+                            .tooltip(Tooltip::text(revoke_tip))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                v.send.send(Command::Action(Action::AccessRevoke {
+                                    target: trust_id.clone(),
+                                }));
+                                cx.stop_propagation();
+                                cx.notify();
+                            }))
+                            .child(revoke_label),
+                    )
+                });
+            leaf = leaf.child(
+                div()
+                    .absolute()
+                    .bottom(px(12.))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(pill),
+            );
+        }
         let find_p = if active {
             self.shell.find_morph.sample(animate).0
         } else {
@@ -1291,6 +1365,18 @@ mod tests {
                 revoke_trust_id: Some("tr_1".into())
             }
         );
+    }
+
+    #[test]
+    fn rounded_rect_perimeter_stays_within_bounds_and_rounds_corners() {
+        let pts = rounded_rect_perimeter_points(1.0, 1.0, 100.0, 60.0, 11.0, 4);
+        assert!(pts.len() >= 32);
+        for &(x, y) in &pts {
+            assert!((1.0..=101.0).contains(&x));
+            assert!((1.0..=61.0).contains(&y));
+        }
+        // Top-left corner square (1,1) must be excluded by the 11px corner arc.
+        assert!(pts.iter().all(|&(x, y)| (x - 1.0) + (y - 1.0) >= 2.0));
     }
 
     #[test]
