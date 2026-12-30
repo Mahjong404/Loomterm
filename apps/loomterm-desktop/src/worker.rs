@@ -17,12 +17,30 @@ struct Binding {
     epoch: u64,
     size: Option<(u16, u16)>,
 }
+fn is_retryable_resize_error(code: ErrorCode) -> bool {
+    matches!(code, ErrorCode::Busy | ErrorCode::WaitTimeout)
+}
+
+fn queue_resize(
+    pending: &mut BTreeMap<String, (u16, u16)>,
+    id: String,
+    current: Option<(u16, u16)>,
+    next: (u16, u16),
+) {
+    if current == Some(next) {
+        pending.remove(&id);
+    } else {
+        pending.insert(id, next);
+    }
+}
+
 struct Worker {
     host: Backend,
     root: PathBuf,
     bindings: BTreeMap<String, Binding>,
     visible: Vec<String>,
     dirty: BTreeSet<String>,
+    pending_resize: BTreeMap<String, (u16, u16)>,
     state: DesktopState,
     panel: Option<Action>,
     serial: u64,
@@ -41,6 +59,7 @@ impl Worker {
             bindings: Default::default(),
             visible: vec![],
             dirty: Default::default(),
+            pending_resize: Default::default(),
             state: DesktopState {
                 gui_lease_id,
                 ..Default::default()
@@ -79,6 +98,7 @@ impl Worker {
             if b.control && s.metadata[id]["desktop_control"] != true {
                 b.control = false;
                 b.size = None;
+                self.pending_resize.remove(id);
                 s.frames.remove(id);
                 self.dirty.insert(id.clone());
             }
@@ -104,6 +124,7 @@ impl Worker {
             self.state.frames.remove(&t);
             self.state.search.remove(&t);
             self.dirty.remove(&t);
+            self.pending_resize.remove(&t);
             self.bindings.remove(&t);
         }
         for id in &self.visible {
@@ -222,6 +243,7 @@ impl Worker {
                 {
                     b.control = false;
                     b.size = None;
+                    self.pending_resize.remove(&target);
                     self.state.frames.remove(&target);
                     self.changed = true;
                     self.dirty.insert(target);
@@ -249,11 +271,14 @@ impl Worker {
                 let mut view = self.host.view(&b.key);
                 match input {
                     TerminalInput::Resize { columns, rows } => {
-                        if b.size == Some((columns, rows)) {
-                            return Ok(());
-                        }
-                        view.resize(columns, rows)?;
-                        b.size = Some((columns, rows));
+                        queue_resize(
+                            &mut self.pending_resize,
+                            id.clone(),
+                            b.size,
+                            (columns, rows),
+                        );
+                        self.flush_pending_resizes();
+                        return Ok(());
                     }
                     TerminalInput::Scroll(d) => view.scroll(if d == 0 {
                         ScrollAnchor::Tail
@@ -318,6 +343,46 @@ impl Worker {
         }
         Ok(())
     }
+    fn flush_pending_resizes(&mut self) {
+        let targets = self.pending_resize.keys().cloned().collect::<Vec<_>>();
+        for id in targets {
+            let Some(&next) = self.pending_resize.get(&id) else {
+                continue;
+            };
+            let Some(b) = self.bindings.get_mut(&id) else {
+                self.pending_resize.remove(&id);
+                continue;
+            };
+            if !self.visible.contains(&id) || !b.control {
+                self.pending_resize.remove(&id);
+                continue;
+            }
+            if b.size == Some(next) {
+                self.pending_resize.remove(&id);
+                continue;
+            }
+            let mut view = self.host.view(&b.key);
+            match view.resize(next.0, next.1) {
+                Ok(()) => {
+                    b.size = Some(next);
+                    self.pending_resize.remove(&id);
+                    self.dirty.insert(id);
+                }
+                Err(e) if is_retryable_resize_error(e.code) => {
+                    // Keep latest desired size so ConPTY receives it once the prior resize settles.
+                }
+                Err(e) => {
+                    self.pending_resize.remove(&id);
+                    self.refresh |= matches!(
+                        e.code,
+                        ErrorCode::Conflict | ErrorCode::ControlRevoked | ErrorCode::AccessDenied
+                    );
+                    self.error(e);
+                }
+            }
+        }
+    }
+
     fn event(&mut self, page: Value) {
         for e in page["events"].as_array().into_iter().flatten() {
             let target = e["terminal_id"].as_str().unwrap_or_default();
@@ -471,6 +536,7 @@ impl Worker {
                     self.refresh = false;
                     self.error(e);
                 }
+                self.flush_pending_resizes();
                 for id in std::mem::take(&mut self.dirty) {
                     if let Err(e) = self.paint(id) {
                         if e.code == ErrorCode::ControlRevoked || e.code == ErrorCode::NotFound {
@@ -484,7 +550,14 @@ impl Worker {
                 }
                 self.changed = false;
                 if remote {
-                    pending = rx.recv_timeout(Duration::from_millis(750)).ok();
+                    let wait = if self.pending_resize.is_empty() {
+                        Duration::from_millis(750)
+                    } else {
+                        Duration::from_millis(25)
+                    };
+                    pending = rx.recv_timeout(wait).ok();
+                } else if !self.pending_resize.is_empty() {
+                    pending = rx.recv_timeout(Duration::from_millis(25)).ok();
                 }
             }
             // An external stop may win the race with a Local close prompt.
@@ -528,5 +601,24 @@ pub fn run(
             ..Default::default()
         };
         let _ = out.force_send(Arc::new(state));
+    }
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use super::*;
+
+    #[test]
+    fn pending_resize_coalesces_to_latest_size_and_clears_matching() {
+        let mut pending = BTreeMap::new();
+        queue_resize(&mut pending, "t1".into(), Some((80, 24)), (90, 24));
+        queue_resize(&mut pending, "t1".into(), Some((80, 24)), (100, 30));
+        assert_eq!(pending.get("t1"), Some(&(100, 30)));
+        // Returning to current acknowledged size cancels redundant resize.
+        queue_resize(&mut pending, "t1".into(), Some((80, 24)), (80, 24));
+        assert!(!pending.contains_key("t1"));
+        assert!(is_retryable_resize_error(ErrorCode::Busy));
+        assert!(is_retryable_resize_error(ErrorCode::WaitTimeout));
+        assert!(!is_retryable_resize_error(ErrorCode::NotFound));
     }
 }
