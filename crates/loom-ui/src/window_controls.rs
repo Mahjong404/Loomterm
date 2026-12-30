@@ -12,7 +12,7 @@ use ely_gpui_component::{
 use gpui::{
     App, Bounds, DispatchPhase, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
     ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, WindowControlArea, canvas,
-    div, fill, point, px, rgb,
+    div, fill, point, prelude::FluentBuilder, px, rgb,
 };
 use std::{
     rc::Rc,
@@ -61,6 +61,7 @@ fn edge_area(
     area: WindowControlArea,
     is_close: bool,
     hover_bg: gpui::Rgba,
+    on_close: CloseHandler,
 ) -> impl IntoElement {
     canvas(
         move |bounds, window, _| {
@@ -91,11 +92,16 @@ fn edge_area(
             if in_edge {
                 window.paint_quad(fill(button, hover_bg).corner_radii(px(RADIUS_CTRL)));
             }
-            window.insert_window_control_hitbox(area, hitbox.clone());
+            // Omit WindowControlArea::Close so WM_NCHITTEST never returns HTCLOSE
+            // (suppressing DWM's native yellow "关闭" tooltip); keep Min/Max for Snap Layouts.
+            if !is_close {
+                window.insert_window_control_hitbox(area, hitbox.clone());
+            }
+            let hitbox_move = hitbox.clone();
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, _| {
                 if phase == DispatchPhase::Bubble {
-                    let now_edge =
-                        hitbox.is_hovered(window) && !button.contains(&window.mouse_position());
+                    let now_edge = hitbox_move.is_hovered(window)
+                        && !button.contains(&window.mouse_position());
                     if now_edge != in_edge {
                         if is_close {
                             close_edge_flag(id_prefix).store(now_edge, Ordering::Relaxed);
@@ -104,6 +110,18 @@ fn edge_area(
                     }
                 }
             });
+            if is_close {
+                let close_edge = on_close.clone();
+                window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble
+                        && e.button == MouseButton::Left
+                        && hitbox.is_hovered(window)
+                        && !button.contains(&e.position)
+                    {
+                        close_edge(window, cx);
+                    }
+                });
+            }
         },
     )
     .absolute()
@@ -153,6 +171,7 @@ pub fn window_controls(
             } else {
                 theme.text_secondary
             };
+            let close_edge_cb = on_close.clone();
             div()
                 .id(btn_id)
                 .group(grp_name.clone())
@@ -164,7 +183,7 @@ pub fn window_controls(
                 .justify_center()
                 .rounded(px(RADIUS_CTRL))
                 .cursor_pointer()
-                .window_control_area(area)
+                .when(!is_close, |d| d.window_control_area(area))
                 .hover(move |s| s.bg(hover_bg))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(move |_, window, cx| match area {
@@ -173,7 +192,13 @@ pub fn window_controls(
                     WindowControlArea::Close => close_cb(window, cx),
                     WindowControlArea::Drag => {}
                 })
-                .child(edge_area(id_prefix, area, is_close, hover_bg))
+                .child(edge_area(
+                    id_prefix,
+                    area,
+                    is_close,
+                    hover_bg,
+                    close_edge_cb,
+                ))
                 .child(
                     Icon::new(icon)
                         .size(IconSize::Sm)
