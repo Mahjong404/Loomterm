@@ -622,11 +622,19 @@ impl WorkspaceView {
                     .child(label),
             );
         }
-        if show_pill && !self.find.open {
-            leaf = leaf.child(self.floating_pane_pill(p, is_multi, is_zoomed, cx));
+        let animate =
+            !self.prefs.reduced_motion && !cx.reduce_motion() && window.is_window_active();
+        let find_p = if active {
+            self.shell.find_morph.sample(animate).0
+        } else {
+            0.0
+        };
+        let pill_fade = if active { 1.0 - find_p } else { 1.0 };
+        if show_pill && pill_fade > 0.01 {
+            leaf = leaf.child(self.floating_pane_pill(p, is_multi, is_zoomed, pill_fade, cx));
         }
-        if self.find.open && active {
-            leaf = leaf.child(self.find_bar_overlay(window, cx));
+        if active && find_p > 0.01 {
+            leaf = leaf.child(self.find_bar_overlay(find_p, window, cx));
         }
         if active
             && !self.prefs.reduced_motion
@@ -658,6 +666,7 @@ impl WorkspaceView {
         p: &Pane,
         is_multi: bool,
         is_zoomed: bool,
+        visibility: f32,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = &p.id;
@@ -719,7 +728,7 @@ impl WorkspaceView {
             .flex()
             .items_start()
             .justify_end()
-            .pt(px(8.))
+            .pt(px(8. - 4. * (1. - visibility)))
             .pr(px(10.))
             .pl(px(22.))
             .child(
@@ -733,8 +742,12 @@ impl WorkspaceView {
                     .border_color(glass.border_strong(t))
                     .bg(pill_bg)
                     .shadow_md()
-                    .opacity(if always_visible { 0.94 } else { 0.0 })
-                    .group_hover(zone_grp, |s| s.opacity(1.0))
+                    .opacity(if always_visible {
+                        0.94 * visibility
+                    } else {
+                        0.0
+                    })
+                    .group_hover(zone_grp, move |s| s.opacity(visibility))
                     .child(
                         pill_btn(
                             format!("fp-split-r-{id}"),

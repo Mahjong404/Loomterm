@@ -7,7 +7,8 @@ use crate::{
     layout::{Breakpoints, ColumnMetrics, Side},
     shortcuts::match_shortcut,
     ui_tokens::{
-        AnimatedToggle, RADIUS_CARD, RADIUS_CTRL, RAIL_MS, TEXT_BASE, TEXT_SM, popover_surface,
+        AnimatedToggle, POPOVER_MS, RADIUS_CARD, RADIUS_CTRL, RAIL_MS, TEXT_BASE, TEXT_SM,
+        popover_surface,
     },
 };
 use ely_gpui_component::shell::ResizeBorder;
@@ -100,6 +101,7 @@ pub(crate) struct Shell {
     sidebar_anim: AnimatedToggle,
     right_anim: AnimatedToggle,
     status_anim: AnimatedToggle,
+    find_morph: AnimatedToggle,
     status_anim_running: bool,
     was_resize_deferred: bool,
 }
@@ -130,6 +132,7 @@ impl Default for Shell {
             sidebar_anim: AnimatedToggle::new(true, RAIL_MS),
             right_anim: AnimatedToggle::new(false, RAIL_MS),
             status_anim: AnimatedToggle::new(false, RAIL_MS),
+            find_morph: AnimatedToggle::new(false, POPOVER_MS),
             status_anim_running: false,
             was_resize_deferred: false,
         }
@@ -654,6 +657,11 @@ impl Render for WorkspaceView {
                 self.shell.zoom_anim = None;
                 let _ = p;
             }
+        }
+        self.shell.find_morph.set(self.find.open, animate_status);
+        let (_, find_running) = self.shell.find_morph.sample(animate_status);
+        if find_running {
+            window.request_animation_frame();
         }
         self.shell.status_anim.set(self.show_status, animate_status);
         let (status_p, status_running) = self.shell.status_anim.sample(animate_status);

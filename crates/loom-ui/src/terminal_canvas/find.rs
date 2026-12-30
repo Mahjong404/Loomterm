@@ -5,9 +5,7 @@ use crate::{
     Command, WorkspaceView,
     i18n::Key,
     theme::with_alpha,
-    ui_tokens::{
-        POPOVER_MS, RADIUS_BADGE, RADIUS_CTRL, TEXT_MD, TEXT_SM, popover_surface, spring_soft,
-    },
+    ui_tokens::{RADIUS_BADGE, RADIUS_CTRL, TEXT_MD, TEXT_SM, popover_surface},
 };
 use ely_gpui_component::{
     forms::TextInput,
@@ -134,6 +132,7 @@ impl WorkspaceView {
 
     pub(crate) fn find_bar_overlay(
         &self,
+        morph_p: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -143,21 +142,10 @@ impl WorkspaceView {
             return div().into_any_element();
         };
         let input_focused = input_entity.read(cx).focus_handle(cx).is_focused(window);
-        // One-shot entrance driven by `opened_at` so window blur/refocus never resets opacity to 0.
-        let (bar_opacity, bar_top) =
-            if self.prefs.reduced_motion || cx.reduce_motion() || !window.is_window_active() {
-                (1.0, 10.0)
-            } else if let Some(started) = self.find.opened_at {
-                let p =
-                    (started.elapsed().as_secs_f32() * 1000.0 / POPOVER_MS as f32).clamp(0.0, 1.0);
-                if p < 1.0 {
-                    window.request_animation_frame();
-                }
-                let s = spring_soft(p);
-                (p, 10.0 - 8.0 * (1.0 - s))
-            } else {
-                (1.0, 10.0)
-            };
+        // Smooth interruptible cross-fade driven by `shell.find_morph` so blur/refocus never resets opacity.
+        let p = morph_p.clamp(0.0, 1.0);
+        let bar_opacity = p;
+        let bar_top = 10.0 - 4.0 * (1.0 - p);
         let input_bg = if t.is_dark {
             with_alpha(t.bg_terminal, 0.92)
         } else {
