@@ -25,23 +25,12 @@ pub const TEXT_BASE: f32 = 13.0;
 // Spring-damped motion personality (Option B: 180–240ms subtle overshoot).
 pub const POPOVER_MS: u64 = 180;
 pub const RAIL_MS: u64 = 220;
-pub const STATUS_BAR_MS: u64 = 240;
 pub const STATUS_SWAP_MS: u64 = 180;
 
 /// Fast settle curve without bounce (good for opacity & layout fade).
 pub fn ease_out_cubic(t: f32) -> f32 {
     let u = 1.0 - t.clamp(0.0, 1.0);
     1.0 - u * u * u
-}
-
-/// Smooth accelerate/decelerate curve for bottom status bar slide transitions.
-pub fn ease_in_out_cubic(t: f32) -> f32 {
-    let x = t.clamp(0.0, 1.0);
-    if x < 0.5 {
-        4.0 * x * x * x
-    } else {
-        1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
-    }
 }
 
 /// Smooth spring-damped curve with a subtle ~4% overshoot (Option B).
@@ -66,7 +55,6 @@ pub struct AnimatedToggle {
     from: f32,
     since: Instant,
     duration: Duration,
-    ease_in_out: bool,
 }
 
 impl AnimatedToggle {
@@ -76,20 +64,6 @@ impl AnimatedToggle {
             from: f32::from(open),
             since: Instant::now() - Duration::from_millis(duration_ms),
             duration: Duration::from_millis(duration_ms),
-            ease_in_out: false,
-        }
-    }
-
-    pub fn with_ease_in_out(mut self) -> Self {
-        self.ease_in_out = true;
-        self
-    }
-
-    fn curve(&self, t: f32) -> f32 {
-        if self.ease_in_out {
-            ease_in_out_cubic(t)
-        } else {
-            ease_out_cubic(t)
         }
     }
 
@@ -115,7 +89,7 @@ impl AnimatedToggle {
         let t = (self.since.elapsed().as_secs_f32() / self.duration.as_secs_f32().max(0.001))
             .clamp(0.0, 1.0);
         let goal = f32::from(self.target);
-        self.from + (goal - self.from) * self.curve(t)
+        self.from + (goal - self.from) * ease_out_cubic(t)
     }
 
     /// Returns `(interpolated_progress_0_to_1, still_animating)`.
@@ -128,7 +102,7 @@ impl AnimatedToggle {
             (f32::from(self.target), false)
         } else {
             let goal = f32::from(self.target);
-            let p = (self.from + (goal - self.from) * self.curve(t)).clamp(0.0, 1.0);
+            let p = (self.from + (goal - self.from) * ease_out_cubic(t)).clamp(0.0, 1.0);
             (p, true)
         }
     }
@@ -291,24 +265,9 @@ mod tests {
     fn curves_settle_at_endpoints_and_spring_has_subtle_overshoot() {
         assert_eq!(ease_out_cubic(0.0), 0.0);
         assert_eq!(ease_out_cubic(1.0), 1.0);
-        assert_eq!(ease_in_out_cubic(0.0), 0.0);
-        assert!((ease_in_out_cubic(0.5) - 0.5).abs() < 1e-5);
-        assert_eq!(ease_in_out_cubic(1.0), 1.0);
         assert_eq!(spring_soft(0.0), 0.0);
         assert_eq!(spring_soft(1.0), 1.0);
         assert!(spring_soft(0.75) > 1.0);
-    }
-
-    #[test]
-    fn ease_in_out_toggle_reverses_smoothly() {
-        let mut toggle = AnimatedToggle::new(false, STATUS_BAR_MS).with_ease_in_out();
-        assert_eq!(toggle.sample(true).0, 0.0);
-        toggle.set(true, true);
-        let (mid, running) = toggle.sample(true);
-        assert!(running && (0.0..=1.0).contains(&mid));
-        toggle.set(false, true);
-        let (rev, rev_running) = toggle.sample(true);
-        assert!(rev_running && (0.0..=1.0).contains(&rev));
     }
 
     #[test]
