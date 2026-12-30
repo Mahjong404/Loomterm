@@ -21,6 +21,14 @@ fn is_retryable_resize_error(code: ErrorCode) -> bool {
     matches!(code, ErrorCode::Busy | ErrorCode::WaitTimeout)
 }
 
+fn is_transient_binding_error(code: ErrorCode) -> bool {
+    matches!(code, ErrorCode::ControlRevoked | ErrorCode::NotFound)
+}
+
+fn is_transient_error_text(msg: &str) -> bool {
+    msg.starts_with("ControlRevoked") || msg.starts_with("NotFound")
+}
+
 fn queue_resize(
     pending: &mut BTreeMap<String, (u16, u16)>,
     id: String,
@@ -102,6 +110,9 @@ impl Worker {
                 s.frames.remove(id);
                 self.dirty.insert(id.clone());
             }
+        }
+        if s.error.as_deref().is_some_and(is_transient_error_text) {
+            s.error = None;
         }
         self.last = Instant::now();
         self.refresh = false;
@@ -371,12 +382,14 @@ impl Worker {
                 Err(e) if is_retryable_resize_error(e.code) => {
                     // Keep latest desired size so ConPTY receives it once the prior resize settles.
                 }
+                Err(e) if is_transient_binding_error(e.code) => {
+                    // Closing/revoked panes are cleaned up by refresh/reconcile without a stale banner.
+                    self.pending_resize.remove(&id);
+                    self.refresh = true;
+                }
                 Err(e) => {
                     self.pending_resize.remove(&id);
-                    self.refresh |= matches!(
-                        e.code,
-                        ErrorCode::Conflict | ErrorCode::ControlRevoked | ErrorCode::AccessDenied
-                    );
+                    self.refresh |= matches!(e.code, ErrorCode::Conflict | ErrorCode::AccessDenied);
                     self.error(e);
                 }
             }
@@ -539,10 +552,11 @@ impl Worker {
                 self.flush_pending_resizes();
                 for id in std::mem::take(&mut self.dirty) {
                     if let Err(e) = self.paint(id) {
-                        if e.code == ErrorCode::ControlRevoked || e.code == ErrorCode::NotFound {
+                        if is_transient_binding_error(e.code) {
                             self.refresh = true;
+                        } else {
+                            self.error(e);
                         }
-                        self.error(e)
                     }
                 }
                 if self.changed && out.force_send(Arc::new(self.state.clone())).is_err() {
@@ -620,5 +634,16 @@ mod resize_tests {
         assert!(is_retryable_resize_error(ErrorCode::Busy));
         assert!(is_retryable_resize_error(ErrorCode::WaitTimeout));
         assert!(!is_retryable_resize_error(ErrorCode::NotFound));
+    }
+
+    #[test]
+    fn transient_binding_error_is_suppressed_while_real_errors_surface() {
+        assert!(is_transient_binding_error(ErrorCode::ControlRevoked));
+        assert!(is_transient_binding_error(ErrorCode::NotFound));
+        assert!(!is_transient_binding_error(ErrorCode::AccessDenied));
+        assert!(!is_transient_binding_error(ErrorCode::StorageFault));
+        assert!(is_transient_error_text("ControlRevoked · lease_lost"));
+        assert!(is_transient_error_text("NotFound · view_not_found"));
+        assert!(!is_transient_error_text("StorageFault · disk_full"));
     }
 }
