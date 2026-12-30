@@ -2,17 +2,22 @@
 //! smooth state-to-state transitions (gated by reduced motion / window focus).
 use crate::{
     theme::{AgentStatusStyle, ThemeTokens},
-    ui_tokens::{STATUS_SWAP_MS, spring_soft},
+    ui_tokens::ease_out_cubic,
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, Bounds, Div, Hsla, IntoElement, ParentElement,
-    PathBuilder, Pixels, Point, Styled, Window, canvas, div, fill, point, px, rgb, size,
+    AnyElement, Bounds, Div, Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Point, Styled,
+    Window, canvas, div, fill, point, px, rgb, size,
 };
 use loom_core::{AgentFact, AgentStateRecord};
-use std::{
-    f32::consts::TAU,
-    time::{Duration, Instant},
-};
+use std::{f32::consts::TAU, time::Instant};
+
+/// Normalized 0..=1 eased progress for sequential geometric icon draw-in phases.
+pub(crate) fn draw_progress(elapsed_s: f32, start_s: f32, dur_s: f32) -> f32 {
+    if dur_s <= 0.0 {
+        return f32::from(elapsed_s >= start_s);
+    }
+    ease_out_cubic(((elapsed_s - start_s) / dur_s).clamp(0.0, 1.0))
+}
 
 pub fn fact_color(fact: AgentFact, theme: ThemeTokens) -> u32 {
     match fact {
@@ -24,6 +29,50 @@ pub fn fact_color(fact: AgentFact, theme: ThemeTokens) -> u32 {
     }
 }
 
+/// Renders a style icon directly from `(fact, state_since, continuous_started)`.
+/// Used by both sidebar rows and the Settings live preview bar.
+pub(crate) fn indicator_for_fact(
+    style: AgentStatusStyle,
+    fact: AgentFact,
+    theme: ThemeTokens,
+    animating: bool,
+    state_since: Instant,
+    continuous_started: Instant,
+) -> AnyElement {
+    let color: Hsla = rgb(fact_color(fact, theme)).into();
+    match style {
+        AgentStatusStyle::Glyphs => {
+            glyphs(fact, color, animating, state_since, continuous_started).into_any_element()
+        }
+        AgentStatusStyle::Lattice => dot_matrix(
+            3,
+            12.0,
+            1.5,
+            fact,
+            color,
+            animating,
+            (state_since, continuous_started),
+        )
+        .into_any_element(),
+        AgentStatusStyle::Matrix => dot_matrix(
+            5,
+            16.0,
+            0.9,
+            fact,
+            color,
+            animating,
+            (state_since, continuous_started),
+        )
+        .into_any_element(),
+        AgentStatusStyle::PulseBars => {
+            pulse_bars(fact, color, animating, state_since, continuous_started).into_any_element()
+        }
+        AgentStatusStyle::StatusRail => {
+            status_rail_preview(fact, color, animating, state_since, continuous_started)
+        }
+    }
+}
+
 /// Renders the left-side indicator element (returns empty for `StatusRail`,
 /// which paints a 3.5px vertical rail via `status_rail`).
 pub fn indicator(
@@ -31,55 +80,101 @@ pub fn indicator(
     record: Option<&AgentStateRecord>,
     theme: ThemeTokens,
     animating: bool,
+    state_since: Instant,
     started: Instant,
 ) -> Option<AnyElement> {
     if style == AgentStatusStyle::StatusRail {
         return None;
     }
     let fact = record.map_or(AgentFact::Idle, |r| r.fact);
-    let color: Hsla = rgb(fact_color(fact, theme)).into();
-    let key = record.map_or_else(
-        || format!("idle-{style:?}"),
-        |r| {
-            format!(
-                "{style:?}-{}-{}-{}",
-                r.session_id, r.published_epoch, fact as u8
-            )
-        },
-    );
-    let el = match style {
-        AgentStatusStyle::Glyphs => glyphs(fact, color, animating, started),
-        AgentStatusStyle::Lattice => dot_matrix(3, 12.0, 1.5, fact, color, animating, started),
-        AgentStatusStyle::Matrix => dot_matrix(5, 16.0, 0.9, fact, color, animating, started),
-        AgentStatusStyle::PulseBars => pulse_bars(fact, color, animating, started),
-        AgentStatusStyle::StatusRail => unreachable!(),
-    };
-    let wrapped = if animating && record.is_some() {
+    Some(
         div()
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .child(el)
-            .with_animation(
-                key,
-                Animation::new(Duration::from_millis(STATUS_SWAP_MS)),
-                |d, t| {
-                    let s = 0.78 + 0.22 * spring_soft(t);
-                    d.opacity(t.clamp(0.0, 1.0)).mt(px(3.0 * (1.0 - s)))
+            .child(indicator_for_fact(
+                style,
+                fact,
+                theme,
+                animating,
+                state_since,
+                started,
+            ))
+            .into_any_element(),
+    )
+}
+
+fn status_rail_preview(
+    fact: AgentFact,
+    color: Hsla,
+    animating: bool,
+    state_since: Instant,
+    started: Instant,
+) -> AnyElement {
+    div()
+        .w(px(6.))
+        .h(px(18.))
+        .rounded_full()
+        .overflow_hidden()
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, cx| {
+                    let active = animating && !cx.reduce_motion();
+                    let age = state_since.elapsed().as_secs_f32();
+                    let enter = if active {
+                        draw_progress(age, 0.0, 0.28)
+                    } else {
+                        1.0
+                    };
+                    if fact == AgentFact::Working {
+                        window.paint_quad(fill(bounds, color.opacity(0.28)).corner_radii(px(3.)));
+                        let phase = if active {
+                            window.request_animation_frame();
+                            (started.elapsed().as_secs_f32() % 1.35) / 1.35
+                        } else {
+                            0.35
+                        };
+                        let seg_h = bounds.size.height * 0.48 * enter;
+                        let y = bounds.top() + (bounds.size.height - seg_h) * phase;
+                        window.paint_quad(
+                            fill(
+                                Bounds::new(
+                                    point(bounds.left(), y),
+                                    size(bounds.size.width, seg_h),
+                                ),
+                                color,
+                            )
+                            .corner_radii(px(3.)),
+                        );
+                    } else if fact == AgentFact::Blocked {
+                        let pulse = if active {
+                            window.request_animation_frame();
+                            0.45 + 0.55 * (started.elapsed().as_secs_f32() * 4.2).cos().abs()
+                        } else {
+                            1.0
+                        };
+                        window.paint_quad(fill(bounds, color.opacity(pulse)).corner_radii(px(3.)));
+                    } else {
+                        if active && age < 0.3 {
+                            window.request_animation_frame();
+                        }
+                        let h = bounds.size.height * enter;
+                        let y = bounds.bottom() - h;
+                        window.paint_quad(
+                            fill(
+                                Bounds::new(point(bounds.left(), y), size(bounds.size.width, h)),
+                                color,
+                            )
+                            .corner_radii(px(3.)),
+                        );
+                    }
                 },
             )
-            .into_any_element()
-    } else {
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(el)
-            .into_any_element()
-    };
-    Some(wrapped)
+            .size_full(),
+        )
+        .into_any_element()
 }
 
 /// Renders the 3.5px vertical status rail for `AgentStatusStyle::StatusRail`.
@@ -185,74 +280,137 @@ fn stroke_line(
     }
 }
 
-/// Default 18px bold rounded geometric line glyphs inspired by the reference video.
-fn glyphs(fact: AgentFact, color: Hsla, animating: bool, started: Instant) -> Div {
+fn stroke_segment_progress(
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    progress: f32,
+    width: Pixels,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let p = progress.clamp(0.0, 1.0);
+    if p <= 0.01 {
+        return;
+    }
+    let end = point(from.x + (to.x - from.x) * p, from.y + (to.y - from.y) * p);
+    stroke_line(from, end, width, color, window);
+}
+
+/// Default 18px bold rounded geometric line glyphs with stroke-draw entrance animations.
+fn glyphs(
+    fact: AgentFact,
+    color: Hsla,
+    animating: bool,
+    state_since: Instant,
+    started: Instant,
+) -> Div {
     div().size(px(18.0)).flex_none().child(
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
                 let active = animating && !cx.reduce_motion();
+                let age = state_since.elapsed().as_secs_f32();
                 let c = bounds.center();
                 let r = px(6.2);
                 let w = px(2.0);
                 match fact {
                     AgentFact::Working => {
-                        let angle = if active {
+                        let (angle, sweep) = if active {
                             window.request_animation_frame();
-                            (started.elapsed().as_secs_f32() % 1.05) / 1.05 * TAU
+                            let enter = draw_progress(age, 0.0, 0.28);
+                            (
+                                (started.elapsed().as_secs_f32() % 1.05) / 1.05 * TAU,
+                                TAU * (0.16 + 0.56 * enter),
+                            )
                         } else {
-                            0.0
+                            (0.0, TAU * 0.72)
                         };
-                        stroke_arc(c, r, angle, TAU * 0.72, w, color, window);
+                        stroke_arc(c, r, angle, sweep, w, color, window);
                     }
                     AgentFact::Blocked => {
-                        // Open ring + subtle nudging enter-arrow ("waiting for your input")
+                        // Breathing open ring + rhythmic double-nudge arrow
                         stroke_arc(c, r, -TAU * 0.34, TAU * 0.68, px(1.9), color, window);
                         let dx = if active {
                             window.request_animation_frame();
-                            px((started.elapsed().as_secs_f32() * 5.2).sin() * 1.1)
+                            let phase = started.elapsed().as_secs_f32() * 5.6;
+                            px(phase.sin() * 1.7)
                         } else {
                             px(0.0)
                         };
                         let left = c + point(px(-6.0) + dx, px(0.0));
-                        let tip = c + point(px(1.6) + dx, px(0.0));
+                        let tip = c + point(px(1.8) + dx, px(0.0));
                         stroke_line(left, tip, px(1.9), color, window);
                         stroke_line(tip, tip + point(px(-2.8), px(-2.6)), px(1.9), color, window);
                         stroke_line(tip, tip + point(px(-2.8), px(2.6)), px(1.9), color, window);
                     }
                     AgentFact::Done => {
-                        // Halo pulse + full bold ring + crisp check
-                        let halo_alpha = if active {
+                        let (ring_p, leg1_p, leg2_p, halo_alpha) = if active {
                             window.request_animation_frame();
-                            0.10 + 0.16 * (started.elapsed().as_secs_f32() * 2.8).sin().abs()
+                            (
+                                draw_progress(age, 0.0, 0.26),
+                                draw_progress(age, 0.16, 0.15),
+                                draw_progress(age, 0.29, 0.16),
+                                0.08 + 0.18 * (started.elapsed().as_secs_f32() * 2.8).sin().abs(),
+                            )
                         } else {
-                            0.14
+                            (1.0, 1.0, 1.0, 0.14)
                         };
                         stroke_arc(
                             c,
                             px(7.8),
-                            0.0,
-                            TAU,
+                            -TAU * 0.25,
+                            TAU * ring_p,
                             px(1.5),
                             color.opacity(halo_alpha),
                             window,
                         );
-                        stroke_arc(c, r, 0.0, TAU, px(1.9), color, window);
+                        stroke_arc(c, r, -TAU * 0.25, TAU * ring_p, px(1.9), color, window);
                         let p1 = c + point(px(-2.9), px(0.2));
                         let p2 = c + point(px(-0.8), px(2.4));
                         let p3 = c + point(px(3.2), px(-2.1));
-                        stroke_line(p1, p2, px(1.95), color, window);
-                        stroke_line(p2, p3, px(1.95), color, window);
+                        stroke_segment_progress(p1, p2, leg1_p, px(1.95), color, window);
+                        stroke_segment_progress(p2, p3, leg2_p, px(1.95), color, window);
                     }
                     AgentFact::Error => {
-                        // 8-segment dashed circle + bold center X
-                        for i in 0..8 {
+                        // Dashed ring + sequential X stroke draw with damped horizontal settle shake.
+                        let (ring_p, s1_p, s2_p, shake_x) = if active {
+                            if age < 0.42 {
+                                window.request_animation_frame();
+                            }
+                            let decay = (1.0 - (age / 0.38).clamp(0.0, 1.0)).powi(2);
+                            let shake = (age * 46.0).sin() * 1.6 * decay;
+                            (
+                                draw_progress(age, 0.0, 0.18),
+                                draw_progress(age, 0.10, 0.14),
+                                draw_progress(age, 0.19, 0.14),
+                                px(shake),
+                            )
+                        } else {
+                            (1.0, 1.0, 1.0, px(0.0))
+                        };
+                        let sc = c + point(shake_x, px(0.0));
+                        let segs = (ring_p * 8.0).ceil() as usize;
+                        for i in 0..segs.min(8) {
                             let start = i as f32 * (TAU / 8.0);
-                            stroke_arc(c, r, start, TAU / 15.0, px(1.8), color, window);
+                            stroke_arc(sc, r, start, TAU / 15.0, px(1.8), color, window);
                         }
                         let d = px(2.4);
-                        stroke_line(c + point(-d, -d), c + point(d, d), px(1.95), color, window);
-                        stroke_line(c + point(d, -d), c + point(-d, d), px(1.95), color, window);
+                        stroke_segment_progress(
+                            sc + point(-d, -d),
+                            sc + point(d, d),
+                            s1_p,
+                            px(1.95),
+                            color,
+                            window,
+                        );
+                        stroke_segment_progress(
+                            sc + point(d, -d),
+                            sc + point(-d, d),
+                            s2_p,
+                            px(1.95),
+                            color,
+                            window,
+                        );
                     }
                     AgentFact::Idle | AgentFact::Unknown => {
                         // Quiet 8-segment dashed ring
@@ -339,7 +497,7 @@ fn dot_matrix(
     fact: AgentFact,
     color: Hsla,
     animating: bool,
-    started: Instant,
+    (state_since, started): (Instant, Instant),
 ) -> Div {
     let dot_px = (total_px - gap_px * (n - 1) as f32) / n as f32;
     div().size(px(total_px)).flex_none().child(
@@ -347,17 +505,32 @@ fn dot_matrix(
             |_, _, _| (),
             move |bounds, _, window, cx| {
                 let active = animating && !cx.reduce_motion();
+                let age = state_since.elapsed().as_secs_f32();
                 let t = if active && matches!(fact, AgentFact::Working | AgentFact::Blocked) {
                     window.request_animation_frame();
                     started.elapsed().as_secs_f32()
                 } else {
+                    if active && matches!(fact, AgentFact::Done | AgentFact::Error) && age < 0.42 {
+                        window.request_animation_frame();
+                    }
                     0.0
                 };
                 let ops = matrix_opacities(n, fact, t);
                 let step = dot_px + gap_px;
+                let mid = (n - 1) as f32 / 2.0;
                 for r in 0..n {
                     for c in 0..n {
-                        let op = ops[r * n + c];
+                        let mut op = ops[r * n + c];
+                        if op <= 0.01 {
+                            continue;
+                        }
+                        if active && fact == AgentFact::Done {
+                            let delay = (r + c) as f32 * 0.045;
+                            op *= draw_progress(age, delay, 0.16);
+                        } else if active && fact == AgentFact::Error {
+                            let dist = ((c as f32 - mid).powi(2) + (r as f32 - mid).powi(2)).sqrt();
+                            op *= draw_progress(age, dist * 0.055, 0.16);
+                        }
                         if op <= 0.01 {
                             continue;
                         }
@@ -377,17 +550,27 @@ fn dot_matrix(
     )
 }
 
-/// Original v1 Pulse Bars (dynamic 3-bar EQ, double pause bars, '!' bar+dot, stepped done).
-fn pulse_bars(fact: AgentFact, color: Hsla, animating: bool, started: Instant) -> Div {
+/// Original v1 Pulse Bars with staggered rise/drop entrance animations.
+fn pulse_bars(
+    fact: AgentFact,
+    color: Hsla,
+    animating: bool,
+    state_since: Instant,
+    started: Instant,
+) -> Div {
     div().w(px(14.0)).h(px(12.0)).flex_none().child(
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
                 let active = animating && !cx.reduce_motion();
+                let age = state_since.elapsed().as_secs_f32();
                 let t = if active && matches!(fact, AgentFact::Working | AgentFact::Blocked) {
                     window.request_animation_frame();
                     started.elapsed().as_secs_f32()
                 } else {
+                    if active && matches!(fact, AgentFact::Done | AgentFact::Error) && age < 0.40 {
+                        window.request_animation_frame();
+                    }
                     0.0
                 };
                 let bw = px(2.6);
@@ -424,36 +607,54 @@ fn pulse_bars(fact: AgentFact, color: Hsla, animating: bool, started: Instant) -
                         }
                     }
                     AgentFact::Error => {
-                        // Classic '!' stem + dot
+                        // Classic '!' stem drop + dot pop
+                        let stem_p = if active {
+                            draw_progress(age, 0.0, 0.18)
+                        } else {
+                            1.0
+                        };
+                        let dot_p = if active {
+                            draw_progress(age, 0.14, 0.14)
+                        } else {
+                            1.0
+                        };
                         let cx_pos = bounds.left() + px(5.6);
                         window.paint_quad(
                             fill(
                                 Bounds::new(
                                     point(cx_pos, bounds.top() + px(0.5)),
-                                    size(px(2.8), px(6.8)),
+                                    size(px(2.8), px(6.8 * stem_p)),
                                 ),
                                 color,
                             )
                             .corner_radii(px(1.4)),
                         );
-                        window.paint_quad(
-                            fill(
-                                Bounds::new(
-                                    point(cx_pos, bounds.bottom() - px(3.0)),
-                                    size(px(2.8), px(2.8)),
-                                ),
-                                color,
-                            )
-                            .corner_radii(px(1.4)),
-                        );
+                        if dot_p > 0.01 {
+                            window.paint_quad(
+                                fill(
+                                    Bounds::new(
+                                        point(cx_pos, bounds.bottom() - px(3.0)),
+                                        size(px(2.8), px(2.8)),
+                                    ),
+                                    color.opacity(dot_p),
+                                )
+                                .corner_radii(px(1.4)),
+                            );
+                        }
                     }
                     AgentFact::Done => {
-                        // Stepped ascending completion bars
+                        // Stepped ascending completion bars rising in sequence.
                         for (i, h) in [4.0_f32, 7.0, 10.5].into_iter().enumerate() {
+                            let p = if active {
+                                draw_progress(age, i as f32 * 0.08, 0.20)
+                            } else {
+                                1.0
+                            };
+                            let bar_h = h * p;
                             let x = bounds.left() + px(i as f32 * 4.8 + 0.8);
-                            let y = bounds.bottom() - px(h);
+                            let y = bounds.bottom() - px(bar_h);
                             window.paint_quad(
-                                fill(Bounds::new(point(x, y), size(bw, px(h))), color)
+                                fill(Bounds::new(point(x, y), size(bw, px(bar_h))), color)
                                     .corner_radii(px(1.3)),
                             );
                         }
@@ -494,5 +695,14 @@ mod tests {
         let lattice = matrix_opacities(3, AgentFact::Done, 0.0);
         assert_eq!(lattice.len(), 9);
         assert_eq!(lattice.iter().filter(|&&o| o > 0.5).count(), 4);
+    }
+
+    #[test]
+    fn draw_progress_clamps_and_orders_sequential_phases() {
+        assert_eq!(draw_progress(0.0, 0.16, 0.15), 0.0);
+        assert_eq!(draw_progress(1.0, 0.16, 0.15), 1.0);
+        let mid = draw_progress(0.235, 0.16, 0.15);
+        assert!(mid > 0.0 && mid < 1.0);
+        assert!(draw_progress(0.20, 0.0, 0.26) > draw_progress(0.20, 0.16, 0.15));
     }
 }

@@ -25,7 +25,6 @@ pub const TEXT_BASE: f32 = 13.0;
 // Spring-damped motion personality (Option B: 180–240ms subtle overshoot).
 pub const POPOVER_MS: u64 = 180;
 pub const RAIL_MS: u64 = 220;
-pub const STATUS_SWAP_MS: u64 = 180;
 
 /// Fast settle curve without bounce (good for opacity & layout fade).
 pub fn ease_out_cubic(t: f32) -> f32 {

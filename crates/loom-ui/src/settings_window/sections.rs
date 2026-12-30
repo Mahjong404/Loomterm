@@ -906,7 +906,7 @@ impl SettingsWindow {
             .segment("matrix", self.tr(cx, Key::StyleMatrix), None)
             .segment("pulse_bars", self.tr(cx, Key::StylePulseBars), None)
             .segment("status_rail", self.tr(cx, Key::StyleStatusRail), None)
-            .on_change(move |val, _, cx| {
+            .on_change(cx.listener(move |this, val: &gpui::SharedString, _, cx| {
                 let next = match val.as_ref() {
                     "lattice" => AgentStatusStyle::Lattice,
                     "matrix" => AgentStatusStyle::Matrix,
@@ -914,11 +914,12 @@ impl SettingsWindow {
                     "status_rail" => AgentStatusStyle::StatusRail,
                     _ => AgentStatusStyle::Glyphs,
                 };
+                this.agent_preview_since = std::time::Instant::now();
                 ws_style.update(cx, |v, cx| {
                     v.prefs.agent_status_style = next;
                     cx.notify();
                 });
-            });
+            }));
 
         let ws_lang = ws.clone();
         let lang_seg = SegmentedControl::new("seg-lang", if prefs.chinese { "zh" } else { "en" })
@@ -993,7 +994,86 @@ impl SettingsWindow {
                                             .child(self.tr(cx, Key::StatusStyleDesc)),
                                     ),
                             )
-                            .child(style_seg),
+                            .child(style_seg)
+                            .child({
+                                let (animating, started) = {
+                                    let ws_r = ws.read(cx);
+                                    (ws_r.animating || !prefs.reduced_motion, ws_r.started)
+                                };
+                                let preview_since = self.agent_preview_since;
+                                let style = prefs.agent_status_style;
+                                div()
+                                    .rounded(px(RADIUS_CTRL))
+                                    .border_1()
+                                    .border_color(glass.border_subtle(theme))
+                                    .bg(glass.bg_window(theme))
+                                    .px_3()
+                                    .py_2()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        div().flex().items_center().gap_4().children(
+                                            [
+                                                (loom_core::AgentFact::Working, Key::Working),
+                                                (loom_core::AgentFact::Blocked, Key::BlockedLabel),
+                                                (loom_core::AgentFact::Done, Key::UnreadDone),
+                                                (loom_core::AgentFact::Error, Key::Error),
+                                            ]
+                                            .into_iter()
+                                            .map(
+                                                |(fact, label_key)| {
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(
+                                                            crate::agent_status::indicator_for_fact(
+                                                                style,
+                                                                fact,
+                                                                theme,
+                                                                animating,
+                                                                preview_since,
+                                                                started,
+                                                            ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(TEXT_SM))
+                                                                .text_color(rgb(
+                                                                    theme.text_secondary
+                                                                ))
+                                                                .child(self.tr(cx, label_key)),
+                                                        )
+                                                },
+                                            ),
+                                        ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("agent-preview-replay")
+                                            .cursor_pointer()
+                                            .size(px(24.))
+                                            .rounded(px(RADIUS_BADGE))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .hover(move |s| s.bg(glass.hover_overlay(theme)))
+                                            .child(
+                                                ely_gpui_component::primitives::Icon::new(
+                                                    ely_gpui_component::primitives::IconName::RotateCcw,
+                                                )
+                                                .size(ely_gpui_component::theme::IconSize::Xs)
+                                                .color(rgb(theme.text_secondary)),
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.agent_preview_since =
+                                                    std::time::Instant::now();
+                                                cx.notify();
+                                            })),
+                                    )
+                            }),
                     )
                     .child(div().h(px(1.)).bg(glass.border_subtle(theme)))
                     .child(setting_line(

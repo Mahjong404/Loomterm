@@ -135,7 +135,7 @@ impl WorkspaceView {
     }
 
     fn tab_row(
-        &self,
+        &mut self,
         tab: String,
         pane: String,
         target: &str,
@@ -176,8 +176,27 @@ impl WorkspaceView {
             theme.text_secondary
         };
 
+        let state_sig = (fact as u8, record.map_or(0, |r| r.published_epoch));
+        let state_since = match self.agent_since.get(&tab).copied() {
+            Some((f, ep, since)) if (f, ep) == state_sig => since,
+            _ => {
+                let now = std::time::Instant::now();
+                self.agent_since
+                    .insert(tab.clone(), (state_sig.0, state_sig.1, now));
+                now
+            }
+        };
         let left_indicator = show_icon
-            .then(|| agent_status::indicator(style, record, theme, self.animating, self.started))
+            .then(|| {
+                agent_status::indicator(
+                    style,
+                    record,
+                    theme,
+                    self.animating,
+                    state_since,
+                    self.started,
+                )
+            })
             .flatten();
         let left_rail = (show_icon && is_rail)
             .then(|| agent_status::status_rail(record, theme, self.animating, self.started))
