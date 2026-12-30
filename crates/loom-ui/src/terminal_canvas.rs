@@ -198,7 +198,7 @@ pub fn terminal_canvas(
     pane_id: String,
     frame: Arc<Frame>,
     theme: ThemeTokens,
-    _glass: LayeredGlass,
+    glass: LayeredGlass,
     active: bool,
     hovering_link: bool,
     font_family: String,
@@ -236,20 +236,23 @@ pub fn terminal_canvas(
         let t_tail = target.clone();
         let s_tail = send.clone();
         let offset = frame.grid.offset;
-        div()
+        crate::ui_tokens::popover_surface(theme, glass)
             .id(format!("term-tail-{target}"))
             .absolute()
             .bottom(px(10.))
             .right(px(14.))
-            .px_2()
-            .py(px(2.))
+            .px_2p5()
+            .py(px(3.))
             .rounded_full()
             .border_1()
-            .border_color(crate::theme::with_alpha(theme.state_blocked, 0.45))
-            .bg(crate::theme::with_alpha(theme.bg_surface, 0.85))
+            .border_color(glass.border_strong(theme))
             .text_size(px(11.))
-            .text_color(gpui::rgb(theme.state_blocked))
+            .text_color(gpui::rgb(theme.text_secondary))
             .cursor_pointer()
+            .hover(move |s| {
+                s.bg(glass.hover_overlay(theme))
+                    .text_color(gpui::rgb(theme.text_primary))
+            })
             .tooltip(ely_gpui_component::primitives::Tooltip::text(
                 scroll_tail_tip,
             ))
@@ -260,7 +263,7 @@ pub fn terminal_canvas(
                 ));
                 cx.stop_propagation();
             })
-            .child(format!("↓ +{offset}"))
+            .child(format!("↓ {offset}"))
     });
     let wheel = cx.listener(move |view, event: &ScrollEvent, window, cx| {
         if view.blocked() {

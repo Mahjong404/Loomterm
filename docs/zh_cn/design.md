@@ -456,6 +456,7 @@ pub struct ThemeTokens {
   - **Agent 图标描边动画与「文件」面板提速**：按标签记录状态切换时刻，为 `Glyphs`/`Lattice`/`Matrix`/`PulseBars`/`StatusRail`（`3px`）补齐描边绘制、点阵弹出与柱条升起动画，并在设置页提供可重放实时预览条；`probes.rs` 跳过交互式 `FilesList`/`GitStatus` 的 `85ms` 防抖，`disk.rs` 在 `path == root` 时复用 `canonicalize`，同 `cwd` 切 pane 保留当前树零刷新，新增 8 目录 LRU 缓存与静默刷新，非 Git 仓库明确显示「不是 Git 仓库」。
 - **v0.2.11 交互语义与配置补齐**：
   - **终端拖拽选区生命周期**：`prepaint` 阶段通过 `selection_alive_for()` 在左键拖拽进行中保留初始 `anchor == head` 选区（仅在几何尺寸、滚动偏移或选中行内容变化时失效），修复第 0 帧即清空拖拽态导致无法拖选文字的问题。
+  - **回到底部提示胶囊颜色语义**：右下角滚动偏移提示（`↓ {offset}`）属中性导航控件，不使用 `state_blocked` 黄色警告色，改用 `popover_surface` + `border_strong` + `text_secondary`（悬停提亮至 `text_primary`）。
 - **只读 Files / Git 面板（P0 边界）**：目录浏览（自主导航不被 Shell CWD 抢走）+ 仓库分支与 `git status` 列表 + 复制路径/定位；所有查询带超时、并发上限与取消机制，完成时复核目标，绝不因终端输出中的远端/网络路径触发未授权外部访问。
 
 ### 8.2 Agent 四级信号管线与防迟到乱序仲裁
