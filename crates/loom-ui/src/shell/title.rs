@@ -220,6 +220,38 @@ impl WorkspaceView {
         row
     }
 
+    pub(super) fn choose_folder_for_new_session(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.choosing_folder {
+            return;
+        }
+        self.choosing_folder = true;
+        let prompt = self.tr(crate::i18n::Key::ChooseFolderNewSession).to_owned();
+        let selected = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = selected.await;
+            let _ = view.update_in(cx, |this, _, cx| {
+                this.choosing_folder = false;
+                if let Ok(Ok(Some(mut paths))) = result
+                    && let Some(dir) = paths.pop()
+                    && dir.is_dir()
+                {
+                    this.launch_in_dir(dir, None);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn shell_picker_dropdown(
         &self,
         window: &Window,
@@ -228,8 +260,8 @@ impl WorkspaceView {
         let t = self.theme;
         let glass = self.glass();
         let vp = window.viewport_size();
-        let menu_w = 210.0_f32;
-        let est_h = (12.0 + self.env.shells.len().max(1) as f32 * 30.0).min(360.0);
+        let menu_w = 220.0_f32;
+        let est_h = (12.0 + self.env.shells.len().max(1) as f32 * 30.0 + 38.0).min(400.0);
         let (raw_x, raw_y) = match self.shell.shell_btn_bounds {
             Some(b) => (f32::from(b.origin.x), f32::from(b.bottom()) + 4.0),
             None => (14.0, 88.0),
@@ -286,6 +318,36 @@ impl WorkspaceView {
                     })),
             );
         }
+        menu = menu
+            .child(div().my_1().h(px(1.)).bg(glass.border_subtle(t)))
+            .child(
+                div()
+                    .id("shell-opt-choose-folder")
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded(px(RADIUS_BADGE))
+                    .cursor_pointer()
+                    .text_size(px(self.prefs.ui_font_size - 1.0))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .hover(move |s| s.bg(glass.hover_overlay(t)))
+                    .child(
+                        Icon::new(IconName::FolderOpen)
+                            .size(IconSize::Xs)
+                            .color(rgb(t.text_secondary)),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .child(self.tr(crate::i18n::Key::ChooseFolderNewSession)),
+                    )
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.dismiss_popups();
+                        view.choose_folder_for_new_session(window, cx);
+                        cx.notify();
+                    })),
+            );
         menu.with_animation(
             "shell-dd-enter",
             Animation::new(Duration::from_millis(POPOVER_MS)),

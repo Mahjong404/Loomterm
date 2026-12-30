@@ -425,6 +425,7 @@ Hierarchy: `Workspace → optional Group → Tab → SplitLayout → Pane → Te
   - **Terminal drag selection lifecycle**: `prepaint` uses `selection_alive_for()` so an initial `anchor == head` selection survives while a left-button drag is active (still invalidated on dimension, scroll-offset, or selected-row content changes), fixing the frame-0 wipe that prevented drag selection.
   - **Scroll-to-bottom pill color semantics**: The bottom-right scroll-offset pill (`↓ {offset}`) is a neutral navigation affordance rather than a warning; it drops `state_blocked` amber in favor of `popover_surface` + `border_strong` + `text_secondary` (hover brightens to `text_primary`).
   - **Faster `Glyphs` draw-in**: Retains stroke-draw animation on style switch while tightening `Working`/`Done`/`Error` entrance duration from `420–450ms` down to `180–220ms` starting from `ring >= 0.25` so icons appear immediately crisp.
+  - **New session in folder**: Sidebar `+ | ⌄` dropdown appends a divider and `New session in folder…`, invoking `cx.prompt_for_paths` with a re-entrancy guard (matching ELYTerminal) to launch the default shell in the selected directory.
 - **Read-only Files/Git (P0)**: Autonomous directory browsing + repo branch/`git status` + copy/locate; queries are cancellable, timed out, concurrency-capped, and never trigger unauthorized external/network access from terminal output.
 
 ### 8.2 Agent Signal Pipeline & Anti-Late-Event Arbitration

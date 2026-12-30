@@ -119,6 +119,17 @@ pub(crate) fn clamp_split_ratio(ratio: f32) -> f32 {
 }
 
 impl WorkspaceView {
+    pub(crate) fn launch_in_dir(&mut self, cwd: std::path::PathBuf, shell_id: Option<&str>) {
+        let argv = self.resolve_shell_argv(shell_id);
+        let expected_layout_rev = self.data.workspace.layout_rev;
+        self.send.send(Command::Action(Action::New {
+            argv,
+            cwd,
+            background: false,
+            expected_layout_rev,
+        }));
+    }
+
     pub(crate) fn launch_here(&mut self, split: Option<(String, Axis)>, shell_id: Option<&str>) {
         let cwd =
             self.resolve_start_dir_for(split.as_ref().map(|(t, _)| t.as_str()), split.is_some());

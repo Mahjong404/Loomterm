@@ -297,4 +297,5 @@ catalog! {
     StyleStatusRail => ("Status rail","边轨"),
     ShowBranchTag => ("Show branch tag","显示分支标签"),
     ShowBranchTagDesc => ("Display a compact repository branch beside tab titles (shown when provider metadata includes branch).","在标签标题旁显示紧凑仓库分支标签（仅当元数据提供 branch 时显示）。"),
+    ChooseFolderNewSession => ("New session in folder…","选择文件夹新建会话…"),
 }
