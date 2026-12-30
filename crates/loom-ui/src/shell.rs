@@ -18,12 +18,21 @@ use gpui::{
 };
 use loom_protocol::Action;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
-type SplitKey = (String, String);
+/// Stable key for a split node: `(tab_id, axis_is_vertical, first_leftmost_pane, second_leftmost_pane)`.
+/// Immune to sibling splits and subtree promotion when another pane closes.
+pub(crate) type SplitKey = (String, bool, String, String);
 type SplitDrag = (SplitKey, loom_core::Axis, f32, f32, f32);
+
+#[derive(Clone, Debug)]
+pub(crate) struct PendingSplit {
+    pub tab_id: String,
+    pub parent_pane_id: String,
+    pub known_panes: BTreeSet<String>,
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct ZoomAnim {
@@ -78,7 +87,7 @@ pub(crate) struct Shell {
     pub(crate) zoom: Option<String>,
     pub(crate) zoom_anim: Option<ZoomAnim>,
     pub(crate) split_anims: BTreeMap<SplitKey, SplitAnim>,
-    pub(crate) pending_split_from: Option<(String, String)>,
+    pub(crate) pending_split: Option<PendingSplit>,
     hover: Option<String>,
     selected: String,
     flash: Option<Instant>,
@@ -103,7 +112,7 @@ impl Default for Shell {
             zoom: None,
             zoom_anim: None,
             split_anims: BTreeMap::new(),
-            pending_split_from: None,
+            pending_split: None,
             hover: None,
             selected: String::new(),
             flash: None,
@@ -194,12 +203,17 @@ impl Shell {
     }
 
     pub(crate) fn prune_tabs(&mut self, tabs: &[loom_core::Tab]) {
-        self.split_ratios
-            .retain(|(tab_id, _), _| tabs.iter().any(|t| t.id == *tab_id));
-        self.split_spans
-            .retain(|(tab_id, _), _| tabs.iter().any(|t| t.id == *tab_id));
-        self.split_anims
-            .retain(|(tab_id, _), _| tabs.iter().any(|t| t.id == *tab_id));
+        let live_keys = panes::collect_split_keys(tabs);
+        self.split_ratios.retain(|k, _| live_keys.contains(k));
+        self.split_spans.retain(|k, _| live_keys.contains(k));
+        self.split_anims.retain(|k, _| live_keys.contains(k));
+        if self
+            .pending_split
+            .as_ref()
+            .is_some_and(|p| !tabs.iter().any(|t| t.id == p.tab_id))
+        {
+            self.pending_split = None;
+        }
     }
 
     pub(crate) fn show_toast(&mut self, msg: impl Into<String>) {

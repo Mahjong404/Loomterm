@@ -25,6 +25,86 @@ fn tree_contains(tree: &SplitLayout, pane_id: &str) -> bool {
     }
 }
 
+fn leftmost_leaf_id(tree: &SplitLayout) -> &str {
+    match tree {
+        SplitLayout::Leaf(p) => p.id.as_str(),
+        SplitLayout::Split { first, .. } => leftmost_leaf_id(first),
+    }
+}
+
+pub(super) fn split_node_key(
+    tab_id: &str,
+    axis: Axis,
+    first: &SplitLayout,
+    second: &SplitLayout,
+) -> SplitKey {
+    (
+        tab_id.to_owned(),
+        axis == Axis::Vertical,
+        leftmost_leaf_id(first).to_owned(),
+        leftmost_leaf_id(second).to_owned(),
+    )
+}
+
+pub(super) fn collect_split_keys(tabs: &[loom_core::Tab]) -> BTreeSet<SplitKey> {
+    fn visit(tab_id: &str, tree: &SplitLayout, out: &mut BTreeSet<SplitKey>) {
+        if let SplitLayout::Split {
+            axis,
+            first,
+            second,
+        } = tree
+        {
+            out.insert(split_node_key(tab_id, *axis, first, second));
+            visit(tab_id, first, out);
+            visit(tab_id, second, out);
+        }
+    }
+    let mut out = BTreeSet::new();
+    for tab in tabs {
+        visit(&tab.id, &tab.layout, &mut out);
+    }
+    out
+}
+
+/// Resolves a pending split only after the newly created pane actually appears
+/// in `tab.layout`, returning `(new_split_key, starting_ratio)`.
+fn resolve_pending_split(tab: &loom_core::Tab, pending: &PendingSplit) -> Option<(SplitKey, f32)> {
+    if tab.id != pending.tab_id {
+        return None;
+    }
+    let new_pane = panes(tab)
+        .into_iter()
+        .find(|p| !pending.known_panes.contains(&p.id))?;
+    fn find_split(
+        tab_id: &str,
+        tree: &SplitLayout,
+        parent_id: &str,
+        new_id: &str,
+    ) -> Option<(SplitKey, f32)> {
+        let SplitLayout::Split {
+            axis,
+            first,
+            second,
+        } = tree
+        else {
+            return None;
+        };
+        let is_pair = |a: &SplitLayout, b: &SplitLayout, id_a: &str, id_b: &str| {
+            matches!(a, SplitLayout::Leaf(l) if l.id == id_a)
+                && matches!(b, SplitLayout::Leaf(l) if l.id == id_b)
+        };
+        if is_pair(first, second, parent_id, new_id) {
+            return Some((split_node_key(tab_id, *axis, first, second), 1.0));
+        }
+        if is_pair(first, second, new_id, parent_id) {
+            return Some((split_node_key(tab_id, *axis, first, second), 0.0));
+        }
+        find_split(tab_id, first, parent_id, new_id)
+            .or_else(|| find_split(tab_id, second, parent_id, new_id))
+    }
+    find_split(&tab.id, &tab.layout, &pending.parent_pane_id, &new_pane.id)
+}
+
 pub(crate) fn interpolate_zoom_ratio(
     base_ratio: f32,
     target_in_first: bool,
@@ -52,7 +132,19 @@ impl WorkspaceView {
                 expected_layout_rev,
             },
             Some((target, axis)) => {
-                self.shell.pending_split_from = Some((self.tab.clone(), target.clone()));
+                let known_panes = self
+                    .data
+                    .workspace
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == self.tab)
+                    .map(|t| panes(t).into_iter().map(|p| p.id.clone()).collect())
+                    .unwrap_or_default();
+                self.shell.pending_split = Some(PendingSplit {
+                    tab_id: self.tab.clone(),
+                    parent_pane_id: target.clone(),
+                    known_panes,
+                });
                 Action::PaneSplit {
                     target,
                     axis,
@@ -99,43 +191,19 @@ impl WorkspaceView {
             {
                 return area.child(self.leaf(leaf_p, false, true, window, cx));
             }
-            // Start smooth expand animation if a newly split pane just appeared.
-            if let Some((pending_tab, pending_parent)) = self.shell.pending_split_from.clone()
-                && pending_tab == self.tab
-                && list.len() > 1
+            // Start expand animation only once the new pane actually arrives from the Daemon.
+            if let Some(pending) = self.shell.pending_split.clone()
+                && pending.tab_id == self.tab
+                && let Some((key, from_ratio)) = resolve_pending_split(&tab, &pending)
             {
-                let mut found_key = None;
-                fn find_parent_split(
-                    tree: &SplitLayout,
-                    path: String,
-                    parent_id: &str,
-                    out: &mut Option<String>,
-                ) {
-                    if out.is_some() {
-                        return;
-                    }
-                    if let SplitLayout::Split { first, second, .. } = tree {
-                        if matches!(first.as_ref(), SplitLayout::Leaf(l) if l.id == parent_id) {
-                            *out = Some(path);
-                            return;
-                        }
-                        find_parent_split(first, format!("{path}0"), parent_id, out);
-                        find_parent_split(second, format!("{path}1"), parent_id, out);
-                    }
-                }
-                find_parent_split(&tab.layout, "r".into(), &pending_parent, &mut found_key);
-                if let Some(path) = found_key {
-                    self.shell.pending_split_from = None;
-                    if animate {
-                        self.shell
-                            .record_new_split((self.tab.clone(), path), 1.0, 0.5);
-                        window.request_animation_frame();
-                    }
+                self.shell.pending_split = None;
+                if animate {
+                    self.shell.record_new_split(key, from_ratio, 0.5);
+                    window.request_animation_frame();
                 }
             }
             return area.child(self.split_tree(
                 &tab.layout,
-                "r".into(),
                 vertical,
                 is_multi,
                 zoom_state.as_ref().map(|(id, p)| (id.as_str(), *p)),
@@ -168,7 +236,6 @@ impl WorkspaceView {
     fn split_tree(
         &mut self,
         tree: &SplitLayout,
-        path: String,
         vertical: bool,
         is_multi: bool,
         zoom_interp: Option<(&str, f32)>,
@@ -186,7 +253,7 @@ impl WorkspaceView {
                 second,
             } => {
                 let stacked = vertical || *axis == Axis::Vertical;
-                let ratio_key = (self.tab.clone(), path.clone());
+                let ratio_key = split_node_key(&self.tab, *axis, first, second);
                 let animate =
                     !self.prefs.reduced_motion && !cx.reduce_motion() && window.is_window_active();
                 let mut base_ratio = clamp_split_ratio(
@@ -216,11 +283,15 @@ impl WorkspaceView {
                 } else {
                     base_ratio
                 };
-                let first_path = format!("{path}0");
-                let second_path = format!("{path}1");
                 let drag_key = ratio_key.clone();
                 let reset_key = ratio_key.clone();
                 let span_key = ratio_key.clone();
+                let div_id = format!(
+                    "split-div-{}-{}-{}",
+                    u8::from(ratio_key.1),
+                    ratio_key.2,
+                    ratio_key.3
+                );
                 let drag_axis = if stacked {
                     Axis::Vertical
                 } else {
@@ -243,7 +314,7 @@ impl WorkspaceView {
                         } else {
                             f32::from(bounds.size.width)
                         };
-                        if span > 1.0 {
+                        if span > 1.0 && measured_span.is_none_or(|p| (p - span).abs() > 0.5) {
                             span_entity.update(cx, |v, _| {
                                 v.shell.split_spans.insert(span_key.clone(), span);
                             });
@@ -254,7 +325,7 @@ impl WorkspaceView {
                 .absolute()
                 .inset_0();
                 let divider = div()
-                    .id(format!("split-div-{}", path))
+                    .id(div_id)
                     .flex_none()
                     .flex()
                     .items_center()
@@ -321,7 +392,6 @@ impl WorkspaceView {
                             .flex_basis(px(0.0))
                             .child(self.split_tree(
                                 first,
-                                first_path,
                                 vertical,
                                 is_multi,
                                 zoom_interp,
@@ -340,7 +410,6 @@ impl WorkspaceView {
                             .flex_basis(px(0.0))
                             .child(self.split_tree(
                                 second,
-                                second_path,
                                 vertical,
                                 is_multi,
                                 zoom_interp,
@@ -792,6 +861,101 @@ pub(crate) fn format_dropped_path(path: &std::path::Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn leaf(id: &str) -> SplitLayout {
+        SplitLayout::Leaf(Pane {
+            id: id.into(),
+            content: loom_core::ContentRef::Terminal(loom_core::TerminalRef {
+                terminal_id: format!("t_{id}"),
+            }),
+        })
+    }
+
+    fn tab_with(id: &str, layout: SplitLayout) -> loom_core::Tab {
+        loom_core::Tab {
+            id: id.into(),
+            group_id: None,
+            layout,
+        }
+    }
+
+    #[test]
+    fn pending_split_waits_for_new_pane_and_targets_only_new_node() {
+        let ab = tab_with(
+            "tab1",
+            SplitLayout::Split {
+                axis: Axis::Horizontal,
+                first: Box::new(leaf("A")),
+                second: Box::new(leaf("B")),
+            },
+        );
+        let pending = PendingSplit {
+            tab_id: "tab1".into(),
+            parent_pane_id: "B".into(),
+            known_panes: BTreeSet::from(["A".into(), "B".into()]),
+        };
+        // Before Daemon adds C, existing A|B must NOT trigger a replay animation.
+        assert!(resolve_pending_split(&ab, &pending).is_none());
+
+        let abc = tab_with(
+            "tab1",
+            SplitLayout::Split {
+                axis: Axis::Horizontal,
+                first: Box::new(leaf("A")),
+                second: Box::new(SplitLayout::Split {
+                    axis: Axis::Vertical,
+                    first: Box::new(leaf("B")),
+                    second: Box::new(leaf("C")),
+                }),
+            },
+        );
+        let (key, from_ratio) = resolve_pending_split(&abc, &pending).expect("should match B/C");
+        assert_eq!(key, ("tab1".into(), true, "B".into(), "C".into()));
+        assert_eq!(from_ratio, 1.0);
+    }
+
+    #[test]
+    fn split_node_key_survives_sibling_split_and_close() {
+        let ab = tab_with(
+            "tab1",
+            SplitLayout::Split {
+                axis: Axis::Horizontal,
+                first: Box::new(leaf("A")),
+                second: Box::new(leaf("B")),
+            },
+        );
+        let ac_b = tab_with(
+            "tab1",
+            SplitLayout::Split {
+                axis: Axis::Horizontal,
+                first: Box::new(SplitLayout::Split {
+                    axis: Axis::Vertical,
+                    first: Box::new(leaf("A")),
+                    second: Box::new(leaf("C")),
+                }),
+                second: Box::new(leaf("B")),
+            },
+        );
+        let keys_ab = collect_split_keys(&[ab]);
+        let keys_acb = collect_split_keys(&[ac_b]);
+        assert!(keys_ab.contains(&("tab1".into(), false, "A".into(), "B".into())));
+        assert!(keys_acb.contains(&("tab1".into(), false, "A".into(), "B".into())));
+        assert!(keys_acb.contains(&("tab1".into(), true, "A".into(), "C".into())));
+
+        let bc_after_close_a = tab_with(
+            "tab1",
+            SplitLayout::Split {
+                axis: Axis::Vertical,
+                first: Box::new(leaf("B")),
+                second: Box::new(leaf("C")),
+            },
+        );
+        let keys_bc = collect_split_keys(&[bc_after_close_a]);
+        assert_eq!(
+            keys_bc,
+            BTreeSet::from([("tab1".into(), true, "B".into(), "C".into())])
+        );
+    }
 
     #[test]
     fn dropped_path_quotes_spaces_and_rejects_unsafe_chars() {
