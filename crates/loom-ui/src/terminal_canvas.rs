@@ -282,26 +282,9 @@ pub fn terminal_canvas(
                     .send(Command::Input(target.clone(), TerminalInput::Scroll(delta)));
             }
         } else {
-            // Smoothly distribute incoming wheel delta across frames (~140ms easing).
+            // Queue delta here; prepaint drains smoothly and schedules frames in a valid phase.
             pane.wheel_pending = (pane.wheel_pending + lines).clamp(-120.0, 120.0);
-            let step = pane.wheel_pending * 0.42;
-            pane.wheel += if pane.wheel_pending.abs() < 0.65 {
-                let rest = pane.wheel_pending;
-                pane.wheel_pending = 0.0;
-                rest
-            } else {
-                pane.wheel_pending -= step;
-                step
-            };
-            let delta = pane.wheel.trunc() as i32;
-            pane.wheel -= delta as f32;
-            if delta != 0 {
-                view.send
-                    .send(Command::Input(target.clone(), TerminalInput::Scroll(delta)));
-            }
-            if pane.wheel_pending.abs() > 0.05 {
-                window.request_animation_frame();
-            }
+            cx.notify();
         }
         cx.stop_propagation();
     });
