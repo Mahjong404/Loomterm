@@ -1,7 +1,10 @@
 //! Approval targets are immutable IDs from AccessStatus. No modal action
 //! consults the current selection or directly resubmits a business request.
 use crate::{Command, WorkspaceView};
-use gpui::{AnyElement, Context, ParentElement, Styled, div, rgb};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, px, rgb,
+};
 use loom_protocol::Action;
 use serde_json::Value;
 
@@ -36,12 +39,29 @@ impl WorkspaceView {
 
     pub(crate) fn security_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let data = &self.data;
-        let close = self.sheet_button(
-            "security-close",
-            self.tr(crate::i18n::Key::Close),
-            cx,
-            |this, _| this.security_open = false,
-        );
+        let glass = self.glass();
+        let theme = self.theme;
+        let close = div()
+            .id("security-close")
+            .size(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(crate::ui_tokens::RADIUS_CTRL))
+            .cursor_pointer()
+            .hover(move |s| s.bg(glass.hover_overlay(theme)))
+            .child(
+                ely_gpui_component::primitives::Icon::new(
+                    ely_gpui_component::primitives::IconName::X,
+                )
+                .size(ely_gpui_component::theme::IconSize::Sm)
+                .color(rgb(theme.text_secondary)),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.security_open = false;
+                cx.notify();
+            }))
+            .into_any_element();
         let mut body = div().flex().flex_col().gap_2();
         let mut count = 0;
         let mut approvals = self
@@ -127,13 +147,14 @@ impl WorkspaceView {
             }
             locked = true;
             let id = target.clone();
+            let label = crate::workspace::format_lock_label(target, entry);
             locks = locks.child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().truncate().child(id.clone()))
+                    .child(div().flex_1().min_w_0().truncate().child(label))
                     .child(self.sheet_button(
                         format!("handback-{id}"),
                         self.tr(crate::i18n::Key::HandBack),

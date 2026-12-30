@@ -1,14 +1,18 @@
 use super::*;
-use crate::ui_tokens::{
-    POPOVER_MS, RADIUS_BADGE, RADIUS_CARD, RADIUS_CTRL, TEXT_MD, TEXT_SM, modal_scrim,
-    popover_surface, spring_soft,
+use crate::{
+    ui_tokens::{
+        POPOVER_MS, RADIUS_BADGE, RADIUS_CARD, RADIUS_CTRL, TEXT_MD, TEXT_SM, modal_scrim,
+        popover_surface, spring_soft,
+    },
+    window_controls::{TITLEBAR_BTN, TITLEBAR_H, window_controls},
 };
 use ely_gpui_component::{
     primitives::{Icon, IconName, Tooltip},
-    shell::{WindowControls, drag_region},
+    shell::drag_region,
     theme::IconSize,
 };
 use gpui::{Animation, AnimationExt, ElementId, Stateful};
+use std::rc::Rc;
 
 impl WorkspaceView {
     pub(super) fn tool(
@@ -22,14 +26,18 @@ impl WorkspaceView {
         let glass = self.glass();
         div()
             .id(id)
-            .w(px(if self.shell.narrow() { 26. } else { 30. }))
-            .h(px(28.))
+            .w(px(if self.shell.narrow() {
+                28.
+            } else {
+                TITLEBAR_BTN
+            }))
+            .h(px(TITLEBAR_BTN))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .rounded(px(7.))
+            .rounded(px(RADIUS_CTRL))
             .tooltip(Tooltip::text(name))
             .when(selected, |s| s.bg(glass.selected_fill(t)))
             .hover(move |s| s.bg(glass.hover_overlay(t)))
@@ -61,11 +69,12 @@ impl WorkspaceView {
         let t = self.theme;
         let glass = self.glass();
         let mut row = div()
-            .h(px(40.))
+            .h(px(TITLEBAR_H))
             .w_full()
             .flex_none()
             .flex()
             .items_center()
+            .px(px(8.))
             .gap(px(2.))
             .when(cfg!(target_os = "macos"), |s| s.pl(px(74.)))
             .child(
@@ -83,102 +92,48 @@ impl WorkspaceView {
                     cx.notify();
                 })),
             )
-            // Split button: "+" launches default shell, "⌄" opens detected shell picker.
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .rounded(px(7.))
-                    .child(
-                        div()
-                            .id("new-tab")
-                            .h(px(28.))
-                            .w(px(28.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .rounded_l(px(7.))
-                            .tooltip(Tooltip::text(self.tr(crate::i18n::Key::NewTerminalLabel)))
-                            .hover(move |s| s.bg(glass.hover_overlay(t)))
-                            .child(
-                                Icon::new(IconName::Plus)
-                                    .size(IconSize::Sm)
-                                    .color(rgb(t.text_primary)),
-                            )
-                            .on_click(cx.listener(|view, _, _, _| view.launch_here(None, None))),
-                    )
-                    .child(
-                        div()
-                            .id("shell-picker")
-                            .h(px(28.))
-                            .w(px(18.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .rounded_r(px(7.))
-                            .tooltip(Tooltip::text(self.tr(crate::i18n::Key::SelectShell)))
-                            .when(self.shell_menu_open, |s| s.bg(glass.selected_fill(t)))
-                            .hover(move |s| s.bg(glass.hover_overlay(t)))
-                            .child(
-                                Icon::new(IconName::ChevronDown)
-                                    .size(IconSize::Xs)
-                                    .color(rgb(t.text_secondary)),
-                            )
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                let open = !view.shell_menu_open;
-                                view.dismiss_popups();
-                                view.shell_menu_open = open;
-                                cx.stop_propagation();
-                                cx.notify();
-                            })),
-                    ),
-            )
-            // Drag region occupies free space only.
+            // Drag region occupies free space only (SplitButton moved to sidebar top).
             .child(
                 drag_region("title-drag", window, cx)
                     .h_full()
                     .flex_1()
                     .min_w(px(10.)),
             )
-            // Permanent security entrypoint: quiet icon when 0/0, badge when active.
-            .child(
-                div()
-                    .id("security")
-                    .flex()
-                    .gap_1()
-                    .h(px(28.))
-                    .px(px(if active_security { 7. } else { 6. }))
-                    .items_center()
-                    .cursor_pointer()
-                    .rounded(px(7.))
-                    .text_size(px(11.))
-                    .tooltip(Tooltip::text(sec_tip))
-                    .when(active_security, |d| {
-                        d.bg(if pending > 0 {
+            // Security shield appears only when trusts or pending approvals exist (0/0 stays hidden).
+            .when(active_security, |r| {
+                r.child(
+                    div()
+                        .id("security")
+                        .flex()
+                        .gap_1()
+                        .h(px(TITLEBAR_BTN))
+                        .when(pending == 0 && trusts == 0, |d| d.w(px(TITLEBAR_BTN)))
+                        .px(px(8.))
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .rounded(px(RADIUS_CTRL))
+                        .text_size(px(11.))
+                        .tooltip(Tooltip::text(sec_tip))
+                        .bg(if pending > 0 {
                             crate::theme::with_alpha(t.state_blocked, 0.18)
                         } else {
                             glass.selected_fill(t)
                         })
-                    })
-                    .hover(move |s| s.bg(glass.hover_overlay(t)))
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.dismiss_popups();
-                        view.security_open = true;
-                        cx.notify();
-                    }))
-                    .child(Icon::new(IconName::Shield).size(IconSize::Sm).color(rgb(
-                        if pending > 0 {
-                            t.state_blocked
-                        } else if trusts > 0 {
-                            t.accent_primary
-                        } else {
-                            t.text_secondary
-                        },
-                    )))
-                    .when(active_security, |d| {
-                        d.child(
+                        .hover(move |s| s.bg(glass.hover_overlay(t)))
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.dismiss_popups();
+                            view.security_open = true;
+                            cx.notify();
+                        }))
+                        .child(Icon::new(IconName::Shield).size(IconSize::Sm).color(rgb(
+                            if pending > 0 {
+                                t.state_blocked
+                            } else {
+                                t.accent_primary
+                            },
+                        )))
+                        .child(
                             div()
                                 .text_color(rgb(if pending > 0 {
                                     t.state_blocked
@@ -190,9 +145,9 @@ impl WorkspaceView {
                                 } else {
                                     format!("{trusts}")
                                 }),
-                        )
-                    }),
-            );
+                        ),
+                )
+            });
         for (git, icon, tip) in [
             (false, IconName::Folder, self.tr(crate::i18n::Key::Files)),
             (
@@ -229,16 +184,38 @@ impl WorkspaceView {
         );
         if !cfg!(target_os = "macos") {
             let view = cx.weak_entity();
-            row = row.child(
-                WindowControls::new("window-controls").on_close(move |window, cx| {
-                    if view
-                        .update(cx, |view, cx| view.may_close(cx))
-                        .unwrap_or(true)
-                    {
-                        window.remove_window();
-                    }
-                }),
-            );
+            let max_label = if window.is_maximized() {
+                self.tr(crate::i18n::Key::RestoreWindow)
+            } else {
+                self.tr(crate::i18n::Key::MaximizeWindow)
+            };
+            row = row
+                .child(
+                    div()
+                        .mx(px(4.))
+                        .w(px(1.))
+                        .h(px(16.))
+                        .bg(glass.border_subtle(t)),
+                )
+                .child(window_controls(
+                    "window-controls",
+                    t,
+                    glass,
+                    window.is_maximized(),
+                    [
+                        self.tr(crate::i18n::Key::MinimizeWindow),
+                        max_label,
+                        self.tr(crate::i18n::Key::Close),
+                    ],
+                    Rc::new(move |window, cx| {
+                        if view
+                            .update(cx, |view, cx| view.may_close(cx))
+                            .unwrap_or(true)
+                        {
+                            window.remove_window();
+                        }
+                    }),
+                ));
         }
         row
     }
@@ -249,37 +226,14 @@ impl WorkspaceView {
         let mut menu = popover_surface(t, glass)
             .id("shell-dropdown")
             .absolute()
-            .left(px(40.))
-            .top(px(40.))
-            .w(px(220.))
+            .left(px(14.))
+            .top(px(88.))
+            .w(px(210.))
             .p_1p5()
             .flex()
             .flex_col()
             .gap(px(2.))
-            .occlude()
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_size(px(TEXT_SM))
-                    .text_color(rgb(t.text_secondary))
-                    .child(self.tr(crate::i18n::Key::SelectShell)),
-            );
-        let default_row = div()
-            .id("shell-opt-default")
-            .px_2()
-            .py_1p5()
-            .rounded(px(RADIUS_BADGE))
-            .cursor_pointer()
-            .text_size(px(TEXT_MD))
-            .hover(move |s| s.bg(glass.hover_overlay(t)))
-            .child(self.tr(crate::i18n::Key::NewTabInHome))
-            .on_click(cx.listener(|view, _, _, cx| {
-                view.dismiss_popups();
-                view.launch_here(None, None);
-                cx.notify();
-            }));
-        menu = menu.child(default_row);
+            .occlude();
         for shell in &self.env.shells {
             let id = shell.id.clone();
             let name = shell.name.clone();
@@ -287,11 +241,11 @@ impl WorkspaceView {
             menu = menu.child(
                 div()
                     .id(format!("shell-opt-{id}"))
-                    .px_2()
+                    .px_2p5()
                     .py_1p5()
                     .rounded(px(RADIUS_BADGE))
                     .cursor_pointer()
-                    .text_size(px(TEXT_MD))
+                    .text_size(px(self.prefs.ui_font_size - 1.0))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -318,7 +272,7 @@ impl WorkspaceView {
             Animation::new(Duration::from_millis(POPOVER_MS)),
             |d, prog| {
                 let s = spring_soft(prog);
-                d.opacity(prog.clamp(0.0, 1.0)).top(px(40. - 6. * (1. - s)))
+                d.opacity(prog.clamp(0.0, 1.0)).top(px(88. - 6. * (1. - s)))
             },
         )
         .into_any_element()
@@ -371,14 +325,24 @@ impl WorkspaceView {
                     },
                 ));
         } else if let Some(error) = &self.data.error {
+            let show_retry = self.prefs_save_failed || error.contains("desktop_preferences");
             bar = bar
                 .bg(crate::theme::with_alpha(self.theme.state_error, 0.14))
                 .child(
                     div()
+                        .flex_1()
                         .truncate()
                         .text_color(rgb(self.theme.state_error))
                         .child(error.clone()),
-                );
+                )
+                .when(show_retry, |d| {
+                    d.child(self.sheet_button(
+                        "retry-save-prefs",
+                        self.tr(crate::i18n::Key::Retry),
+                        cx,
+                        |view, _| view.retry_save_prefs(),
+                    ))
+                });
         } else {
             return None;
         }
@@ -443,9 +407,18 @@ impl WorkspaceView {
 
     pub(super) fn confirm_dialog(&self, cx: &mut Context<Self>) -> AnyElement {
         use crate::i18n::Key;
-        let (warning, accept) = match self.shell.confirm.as_ref() {
-            Some(Confirm::Window) => (Key::CloseLoomtermAndEndAll, Key::Terminate),
-            Some(Confirm::Pane { .. }) => (Key::TerminateTheTerminalInThis, Key::Terminate),
+        let (warning, accept, detail) = match self.shell.confirm.as_ref() {
+            Some(Confirm::Window) => (Key::CloseLoomtermAndEndAll, Key::Terminate, None),
+            Some(Confirm::Pane { title, cwd, .. }) => {
+                let info = if !title.is_empty() && !cwd.is_empty() {
+                    Some(format!("{title} · {cwd}"))
+                } else if !title.is_empty() {
+                    Some(title.clone())
+                } else {
+                    None
+                };
+                (Key::TerminateTheTerminalInThis, Key::Terminate, info)
+            }
             Some(Confirm::Mode { policy, .. }) => {
                 let message = if self.data.status["provider_mode"] == "local"
                     && policy.provider.mode == loom_core::ProviderMode::Service
@@ -454,7 +427,7 @@ impl WorkspaceView {
                 } else {
                     Key::StartupModeSwitchWarning
                 };
-                (message, Key::SaveStartupMode)
+                (message, Key::SaveStartupMode, None)
             }
             None => return div().into_any_element(),
         };
@@ -472,12 +445,25 @@ impl WorkspaceView {
             .child(
                 popover_surface(t, glass)
                     .rounded(px(RADIUS_CARD))
-                    .w(px(360.))
+                    .w(px(380.))
                     .p_4()
                     .flex()
                     .flex_col()
                     .gap_3()
                     .child(self.tr(warning))
+                    .when_some(detail, |d, info| {
+                        d.child(
+                            div()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded(px(RADIUS_BADGE))
+                                .bg(glass.hover_overlay(t))
+                                .text_size(px(TEXT_SM))
+                                .text_color(rgb(t.text_secondary))
+                                .truncate()
+                                .child(info),
+                        )
+                    })
                     .child(
                         div()
                             .flex()
@@ -511,13 +497,13 @@ impl WorkspaceView {
                                                     policy,
                                                 }))
                                             }
-                                            Some(Confirm::Pane { target, revision }) => {
-                                                v.send.send(Command::Action(Action::PaneClose {
-                                                    target,
-                                                    terminate: true,
-                                                    expected_layout_rev: revision,
-                                                }))
-                                            }
+                                            Some(Confirm::Pane {
+                                                target, revision, ..
+                                            }) => v.send.send(Command::Action(Action::PaneClose {
+                                                target,
+                                                terminate: true,
+                                                expected_layout_rev: revision,
+                                            })),
                                             None => {}
                                         }
                                         cx.stop_propagation();

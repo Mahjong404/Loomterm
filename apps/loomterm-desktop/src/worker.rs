@@ -102,6 +102,7 @@ impl Worker {
                 continue;
             }
             self.state.frames.remove(&t);
+            self.state.search.remove(&t);
             self.dirty.remove(&t);
             self.bindings.remove(&t);
         }
@@ -277,11 +278,17 @@ impl Worker {
                     if query.is_empty() {
                         self.state.search.remove(&target);
                     } else {
-                        let result = self
-                            .host
-                            .view(&b.key)
-                            .search(query, case_sensitive, index)?;
-                        self.state.search.insert(target.clone(), result);
+                        match self.host.view(&b.key).search(query, case_sensitive, index) {
+                            Ok(result) => {
+                                self.state.search.insert(target.clone(), result);
+                            }
+                            Err(e) => {
+                                self.state.search.remove(&target);
+                                self.dirty.insert(target);
+                                self.changed = true;
+                                return Err(e);
+                            }
+                        }
                     }
                     self.dirty.insert(target);
                     self.changed = true;

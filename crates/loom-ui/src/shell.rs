@@ -17,21 +17,77 @@ use gpui::{
     Styled, Window, WindowAppearance, div, prelude::FluentBuilder, px, rgb, rgba,
 };
 use loom_protocol::Action;
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+
+type SplitKey = (String, String);
+type SplitDrag = (SplitKey, loom_core::Axis, f32, f32, f32);
+
+#[derive(Clone, Debug)]
+pub(crate) struct ZoomAnim {
+    pub pane: String,
+    pub expanding: bool,
+    pub started: Instant,
+    pub duration_ms: u64,
+}
+
+impl ZoomAnim {
+    /// Returns `(current_progress, still_running)` in `0.0..=1.0`.
+    pub(crate) fn sample(&self, animated: bool) -> (f32, bool) {
+        if !animated {
+            return (if self.expanding { 1.0 } else { 0.0 }, false);
+        }
+        let t = (self.started.elapsed().as_secs_f32() * 1000.0 / self.duration_ms.max(1) as f32)
+            .clamp(0.0, 1.0);
+        let eased = crate::ui_tokens::ease_out_cubic(t);
+        let p = if self.expanding { eased } else { 1.0 - eased };
+        (p, t < 1.0)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SplitAnim {
+    pub started: Instant,
+    pub from: f32,
+    pub to: f32,
+    pub duration_ms: u64,
+}
+
+impl SplitAnim {
+    pub(crate) fn sample(&self, animated: bool) -> (f32, bool) {
+        if !animated {
+            return (self.to, false);
+        }
+        let t = (self.started.elapsed().as_secs_f32() * 1000.0 / self.duration_ms.max(1) as f32)
+            .clamp(0.0, 1.0);
+        let eased = crate::ui_tokens::ease_out_cubic(t);
+        (self.from + (self.to - self.from) * eased, t < 1.0)
+    }
+}
 
 pub(crate) struct Shell {
     requested: ColumnMetrics,
     fitted: ColumnMetrics,
     breaks: Breakpoints,
     drag: Option<(Side, f32, f32)>,
+    split_ratios: BTreeMap<SplitKey, f32>,
+    split_spans: BTreeMap<SplitKey, f32>,
+    split_drag: Option<SplitDrag>,
     pub(crate) zoom: Option<String>,
+    pub(crate) zoom_anim: Option<ZoomAnim>,
+    pub(crate) split_anims: BTreeMap<SplitKey, SplitAnim>,
+    pub(crate) pending_split_from: Option<(String, String)>,
     hover: Option<String>,
     selected: String,
     flash: Option<Instant>,
+    pub(crate) toast: Option<(String, Instant)>,
     confirm: Option<Confirm>,
     was_blocked: bool,
     sidebar_anim: AnimatedToggle,
     right_anim: AnimatedToggle,
+    status_anim: AnimatedToggle,
 }
 
 impl Default for Shell {
@@ -41,14 +97,22 @@ impl Default for Shell {
             fitted: Default::default(),
             breaks: Default::default(),
             drag: None,
+            split_ratios: BTreeMap::new(),
+            split_spans: BTreeMap::new(),
+            split_drag: None,
             zoom: None,
+            zoom_anim: None,
+            split_anims: BTreeMap::new(),
+            pending_split_from: None,
             hover: None,
             selected: String::new(),
             flash: None,
+            toast: None,
             confirm: None,
             was_blocked: false,
             sidebar_anim: AnimatedToggle::new(true, RAIL_MS),
             right_anim: AnimatedToggle::new(false, RAIL_MS),
+            status_anim: AnimatedToggle::new(false, RAIL_MS),
         }
     }
 }
@@ -58,6 +122,8 @@ enum Confirm {
     Pane {
         target: String,
         revision: u64,
+        title: String,
+        cwd: String,
     },
     Mode {
         revision: u64,
@@ -69,8 +135,80 @@ impl Shell {
     pub(crate) fn narrow(&self) -> bool {
         self.breaks.sidebar_overlay
     }
-    pub(crate) fn confirm_pane(&mut self, target: String, revision: u64) {
-        self.confirm = Some(Confirm::Pane { target, revision });
+    pub(crate) fn has_confirm(&self) -> bool {
+        self.confirm.is_some()
+    }
+    pub(crate) fn confirm_pane_named(
+        &mut self,
+        target: String,
+        revision: u64,
+        title: String,
+        cwd: String,
+    ) {
+        self.confirm = Some(Confirm::Pane {
+            target,
+            revision,
+            title,
+            cwd,
+        });
+    }
+
+    pub(crate) fn start_zoom(&mut self, pane: Option<String>, animated: bool) {
+        match pane {
+            Some(target) => {
+                self.zoom = Some(target.clone());
+                self.zoom_anim = animated.then(|| ZoomAnim {
+                    pane: target,
+                    expanding: true,
+                    started: Instant::now(),
+                    duration_ms: 180,
+                });
+            }
+            None => {
+                let prev = self.zoom.clone();
+                if animated && let Some(pane) = prev {
+                    self.zoom_anim = Some(ZoomAnim {
+                        pane,
+                        expanding: false,
+                        started: Instant::now(),
+                        duration_ms: 180,
+                    });
+                } else {
+                    self.zoom = None;
+                    self.zoom_anim = None;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn record_new_split(&mut self, key: SplitKey, from: f32, to: f32) {
+        self.split_anims.insert(
+            key,
+            SplitAnim {
+                started: Instant::now(),
+                from,
+                to,
+                duration_ms: 200,
+            },
+        );
+    }
+
+    pub(crate) fn prune_tabs(&mut self, tabs: &[loom_core::Tab]) {
+        self.split_ratios
+            .retain(|(tab_id, _), _| tabs.iter().any(|t| t.id == *tab_id));
+        self.split_spans
+            .retain(|(tab_id, _), _| tabs.iter().any(|t| t.id == *tab_id));
+        self.split_anims
+            .retain(|(tab_id, _), _| tabs.iter().any(|t| t.id == *tab_id));
+    }
+
+    pub(crate) fn show_toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), Instant::now()));
+    }
+
+    pub(crate) fn clear_drags(&mut self) {
+        self.drag = None;
+        self.split_drag = None;
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent) {
@@ -95,6 +233,7 @@ impl WorkspaceView {
     }
 
     pub(crate) fn init_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::apply_window_chrome(window);
         self.update_appearance(window, cx);
         cx.observe_window_appearance(window, Self::update_appearance)
             .detach();
@@ -156,6 +295,7 @@ impl WorkspaceView {
             || self.filter_menu_open
             || self.tab_menu.is_some()
             || self.term_menu.is_some()
+            || self.file_menu.is_some()
         {
             self.dismiss_popups();
         } else if self.find.open {
@@ -179,7 +319,7 @@ impl WorkspaceView {
             cx.notify();
             return;
         }
-        if self.blocked() {
+        if self.blocked() || self.popup_open() {
             cx.stop_propagation();
             window.prevent_default();
             cx.notify();
@@ -187,6 +327,21 @@ impl WorkspaceView {
         }
         if self.find.open {
             self.handle_find_key(event, window, cx);
+            return;
+        }
+        // If smart Ctrl+C hits a stale selection, clear it and consume this single press
+        // instead of silently degrading into an interrupt signal.
+        if self.prefs.smart_ctrl_c
+            && !cfg!(target_os = "macos")
+            && event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.shift
+            && !event.keystroke.modifiers.alt
+            && !event.keystroke.modifiers.platform
+            && event.keystroke.key.eq_ignore_ascii_case("c")
+            && self.consume_stale_selection(cx)
+        {
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         if let Some(cmd) =
@@ -353,16 +508,29 @@ impl WorkspaceView {
     }
 
     fn resize_pill_view(&self, window: &mut Window) -> Option<AnyElement> {
-        if self.show_status {
+        let (label, started, is_toast) = if let Some((msg, t)) = self.shell.toast.as_ref() {
+            if t.elapsed() <= Duration::from_millis(2800) {
+                (msg, t, true)
+            } else if !self.show_status {
+                let (m, s) = self.resize_pill.as_ref()?;
+                (m, s, false)
+            } else {
+                return None;
+            }
+        } else if !self.show_status {
+            let (m, s) = self.resize_pill.as_ref()?;
+            (m, s, false)
+        } else {
             return None;
-        }
-        let (label, started) = self.resize_pill.as_ref()?;
+        };
         let elapsed = started.elapsed();
-        if elapsed > Duration::from_millis(1200) {
+        let total = if is_toast { 2.8 } else { 1.2 };
+        let fade_start = total - 0.3;
+        if elapsed.as_secs_f32() > total {
             return None;
         }
-        let alpha = if elapsed > Duration::from_millis(900) {
-            1.0 - (elapsed.as_secs_f32() - 0.9) / 0.3
+        let alpha = if elapsed.as_secs_f32() > fade_start {
+            1.0 - (elapsed.as_secs_f32() - fade_start) / 0.3
         } else {
             1.0
         };
@@ -372,11 +540,16 @@ impl WorkspaceView {
             popover_surface(self.theme, glass)
                 .absolute()
                 .right(px(16.))
-                .bottom(px(14.))
+                .bottom(px(if is_toast && self.show_status {
+                    34.
+                } else {
+                    14.
+                }))
                 .px_2p5()
                 .py_1()
                 .rounded(px(RADIUS_CTRL))
                 .text_size(px(TEXT_SM))
+                .when(is_toast, |d| d.text_color(rgb(self.theme.state_blocked)))
                 .opacity(alpha.clamp(0.0, 1.0))
                 .child(label.clone())
                 .into_any_element(),
@@ -418,7 +591,27 @@ impl Render for WorkspaceView {
         let any_menu = self.shell_menu_open
             || self.filter_menu_open
             || self.tab_menu.is_some()
-            || self.term_menu.is_some();
+            || self.term_menu.is_some()
+            || self.file_menu.is_some();
+        let animate_status =
+            !self.prefs.reduced_motion && !cx.reduce_motion() && window.is_window_active();
+        if let Some(za) = self.shell.zoom_anim.clone() {
+            let (p, running) = za.sample(animate_status);
+            if running {
+                window.request_animation_frame();
+            } else {
+                if !za.expanding && self.shell.zoom.as_deref() == Some(za.pane.as_str()) {
+                    self.shell.zoom = None;
+                }
+                self.shell.zoom_anim = None;
+                let _ = p;
+            }
+        }
+        self.shell.status_anim.set(self.show_status, animate_status);
+        let (status_p, status_running) = self.shell.status_anim.sample(animate_status);
+        if status_running {
+            window.request_animation_frame();
+        }
         let mut body = div()
             .id("desktop")
             .track_focus(&self.focus)
@@ -427,21 +620,43 @@ impl Render for WorkspaceView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .px(px(6.))
-            .pb(px(6.))
-            .rounded(px(if window.is_maximized() { 4. } else { 16. }))
-            .border_1()
-            .border_color(glass.border_strong(self.theme))
+            .rounded(px(if window.is_maximized() {
+                0.
+            } else if cfg!(target_os = "windows") {
+                8.
+            } else {
+                16.
+            }))
+            .when(!cfg!(target_os = "windows"), |d| {
+                d.border_1().border_color(glass.border_strong(self.theme))
+            })
             .text_size(px(TEXT_BASE))
             .text_color(rgb(self.theme.text_primary))
             .bg(glass.bg_window(self.theme))
             .on_key_down(cx.listener(Self::shell_key))
             .child(self.title_bar(window, cx))
-            .children(self.banner(cx))
-            .child(self.surfaces(center, window, cx));
-        if self.show_status {
-            body = body.child(self.status_bar());
-        }
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .px(px(6.))
+                    .pb(px(6.))
+                    .flex()
+                    .flex_col()
+                    .children(self.banner(cx))
+                    .child(self.surfaces(center, window, cx))
+                    .when(status_p > 0.01, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .overflow_hidden()
+                                .h(px(26.0 * status_p))
+                                .opacity(status_p)
+                                .child(self.status_bar()),
+                        )
+                    }),
+            );
         if let Some(pill) = self.resize_pill_view(window) {
             body = body.child(pill);
         }
@@ -474,10 +689,13 @@ impl Render for WorkspaceView {
             body = body.child(self.filter_dropdown(cx));
         }
         if let Some(menu) = self.tab_menu.clone() {
-            body = body.child(self.tab_context_menu(menu, cx));
+            body = body.child(self.tab_context_menu(menu, window, cx));
         }
         if let Some(menu) = self.term_menu.clone() {
             body = body.child(self.terminal_context_menu(menu, window, cx));
+        }
+        if let Some(menu) = self.file_menu.clone() {
+            body = body.child(self.file_context_menu(menu, window, cx));
         }
         if self.shell.drag.is_some() {
             body = body.child(
@@ -502,6 +720,54 @@ impl Render for WorkspaceView {
                         MouseButton::Left,
                         cx.listener(|view, _, _, cx| {
                             view.shell.drag = None;
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+        if self.shell.split_drag.is_some() {
+            let cursor = match self.shell.split_drag.as_ref().map(|d| d.1) {
+                Some(loom_core::Axis::Vertical) => CursorStyle::ResizeUpDown,
+                _ => CursorStyle::ResizeLeftRight,
+            };
+            body = body.child(
+                div()
+                    .id("split-ratio-drag")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .cursor(cursor)
+                    .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {
+                        let Some((key, axis, start_pos, start_ratio, span)) =
+                            view.shell.split_drag.clone()
+                        else {
+                            return;
+                        };
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            view.shell.split_drag = None;
+                            return;
+                        }
+                        let cur = if axis == loom_core::Axis::Vertical {
+                            f32::from(event.position.y)
+                        } else {
+                            f32::from(event.position.x)
+                        };
+                        let delta = (cur - start_pos) / span.max(120.0);
+                        let next = (start_ratio + delta).clamp(0.15, 0.85);
+                        view.shell.split_ratios.insert(key, next);
+                        cx.notify();
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|view, _, _, cx| {
+                            view.shell.split_drag = None;
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|view, _, _, cx| {
+                            view.shell.split_drag = None;
                             cx.notify();
                         }),
                     ),

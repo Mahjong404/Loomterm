@@ -40,6 +40,16 @@ fn application() -> gpui::Application {
     gpui_platform::application()
 }
 
+#[cfg(windows)]
+fn apply_platform_chrome(window: &mut gpui::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(handle) = HasWindowHandle::window_handle(window)
+        && let RawWindowHandle::Win32(win32) = handle.as_raw()
+    {
+        let _ = loom_platform::backdrop::apply_win11_frameless_chrome(win32.hwnd.get());
+    }
+}
+
 fn main() {
     #[cfg(windows)]
     if std::env::args_os()
@@ -99,6 +109,8 @@ fn main() {
         .run(move |cx: &mut App| {
             loom_ui::init_components(cx).expect("initialize Ely components");
             loom_ui::register_fonts(cx);
+            #[cfg(windows)]
+            loom_ui::set_window_chrome_hook(apply_platform_chrome);
             cx.on_system_notification_response(|response, cx| {
                 for handle in cx
                     .windows()

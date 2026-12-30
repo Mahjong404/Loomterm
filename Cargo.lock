@@ -4077,6 +4077,7 @@ dependencies = [
  "loom-protocol",
  "loom-provider",
  "loom-ui",
+ "raw-window-handle",
  "serde_json",
  "tempfile",
 ]

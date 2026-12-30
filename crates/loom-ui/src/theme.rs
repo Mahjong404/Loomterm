@@ -144,7 +144,7 @@ impl ThemeTokens {
             state_done: 0x34D399,
             state_error: 0xF87171,
             cursor: 0x6E9BF2,
-            selection_bg: 0x2D3C58,
+            selection_bg: 0x3B5B8F,
             ansi: [
                 0x1B1D23, 0xE06C75, 0x7EC699, 0xE5C07B, 0x6E9BF2, 0xC678DD, 0x56B6C2, 0xC8CCD4,
                 0x5C6370, 0xF87171, 0x98DCA8, 0xFBBF24, 0x88B2FA, 0xD898EB, 0x74CBD6, 0xECEEF2,
@@ -167,10 +167,9 @@ pub struct LayeredGlass {
 }
 
 impl LayeredGlass {
-    /// Computes linked layered alphas:
-    /// `window` (most translucent) → `rail` (medium) → `terminal` (densest for text contrast).
-    /// At `opacity >= 0.995` all surfaces degrade cleanly to opaque Winc cards.
-    pub fn from_opacity(opacity: f32) -> Self {
+    /// Computes linked layered alphas with a readability floor for light themes
+    /// so bright surfaces never wash out over dark desktop wallpapers.
+    pub fn from_opacity_for(opacity: f32, is_dark: bool) -> Self {
         let clamped = opacity.clamp(0.40, 1.0);
         if clamped >= 0.995 {
             return Self {
@@ -180,12 +179,29 @@ impl LayeredGlass {
                 terminal_alpha: 1.0,
             };
         }
-        Self {
-            opaque: false,
-            window_alpha: (clamped - 0.14).max(0.28),
-            rail_alpha: (clamped - 0.05).max(0.38),
-            terminal_alpha: (clamped + 0.06).min(0.97),
+        if is_dark {
+            Self {
+                opaque: false,
+                window_alpha: (clamped - 0.14).max(0.28),
+                rail_alpha: (clamped - 0.05).max(0.38),
+                terminal_alpha: (clamped + 0.06).min(0.97),
+            }
+        } else {
+            // Light mode keeps strong white-surface backing for crisp dark text.
+            let t = (clamped - 0.40) / 0.60;
+            Self {
+                opaque: false,
+                window_alpha: 0.72 + 0.28 * t,
+                rail_alpha: 0.82 + 0.18 * t,
+                terminal_alpha: 0.88 + 0.12 * t,
+            }
         }
+    }
+
+    /// Computes linked layered alphas assuming dark mode defaults.
+    #[cfg(test)]
+    pub fn from_opacity(opacity: f32) -> Self {
+        Self::from_opacity_for(opacity, true)
     }
 
     pub fn bg_window(self, tokens: ThemeTokens) -> Rgba {
@@ -200,12 +216,15 @@ impl LayeredGlass {
         with_alpha(tokens.bg_terminal, self.terminal_alpha)
     }
 
-    /// Unified 88% frosted overlay surface (opaque when opacity == 100%).
+    /// High-density opaque-tinted popover surface (GPUI 0.3 has no per-element
+    /// backdrop blur, so popovers over text must stay 97% solid to stay legible).
     pub fn bg_popover(self, tokens: ThemeTokens) -> Rgba {
         if self.opaque {
             rgb(tokens.bg_surface)
+        } else if tokens.is_dark {
+            with_alpha(0x1E2027, 0.97)
         } else {
-            with_alpha(tokens.bg_surface, 0.88)
+            with_alpha(0xFAFBFD, 0.98)
         }
     }
 
@@ -337,6 +356,18 @@ pub fn resolve_tokens(
         })
 }
 
+/// Keeps `ely_gpui_component`'s built-in messages (e.g. `Browse...` / `浏览...`)
+/// synchronized with Loomterm's language setting.
+pub fn sync_ely_locale(chinese: bool, cx: &mut App) {
+    use ely_gpui_component::i18n::I18n;
+    let tag = if chinese { "zh-CN" } else { "en-US" };
+    if !cx.has_global::<I18n>() {
+        cx.set_global(I18n::new(tag).catalog("zh-CN", &[]).catalog("en-US", &[]));
+    } else if cx.global::<I18n>().locale().tag != tag {
+        I18n::set_locale(tag, cx);
+    }
+}
+
 /// Pushes resolved tokens and glass alpha into `ely_gpui_component`'s global Theme.
 pub fn sync_ely_theme(tokens: ThemeTokens, glass: LayeredGlass, cx: &mut App) {
     let mode = if tokens.is_dark {
@@ -356,15 +387,35 @@ pub fn sync_ely_theme(tokens: ThemeTokens, glass: LayeredGlass, cx: &mut App) {
     let tint = |s: f32| bg.mix(&fg, s);
     let wash = |c: Hsla| bg.mix(&c, 0.16);
     let ansi = tokens.ansi.map(hsla);
+    // Elevate `surface` above translucent glass cards and recess `sunken` tracks
+    // so SegmentedControl thumbs and Slider knobs never suffer figure-ground inversion.
+    let (sunken, surface, border, border_strong, tooltip_bg) = if tokens.is_dark {
+        (
+            bg.mix(&hsla(0x000000), 0.42),
+            bg.mix(&fg, 0.12),
+            tint(0.13),
+            tint(0.24),
+            bg.mix(&fg, 0.12)
+                .alpha(if glass.opaque { 1.0 } else { 0.94 }),
+        )
+    } else {
+        (
+            bg.mix(&fg, 0.08),
+            hsla(0xFFFFFF),
+            tint(0.13),
+            tint(0.26),
+            hsla(0xFFFFFF).alpha(if glass.opaque { 1.0 } else { 0.96 }),
+        )
+    };
     let palette = Palette {
         bg,
-        surface: bg,
-        sunken: hsla(tokens.bg_window),
+        surface,
+        sunken,
         overlay: tint(0.06),
         hover: tint(0.08),
         active: tint(0.14),
-        border: hsla(tokens.border_subtle),
-        border_strong: hsla(tokens.border_active),
+        border,
+        border_strong,
         fg,
         fg_muted: hsla(tokens.text_secondary),
         fg_subtle: tint(0.55),
@@ -378,7 +429,7 @@ pub fn sync_ely_theme(tokens: ThemeTokens, glass: LayeredGlass, cx: &mut App) {
         },
         focus: accent,
         link: accent,
-        selection: hsla(tokens.selection_bg).alpha(0.45),
+        selection: hsla(tokens.selection_bg).alpha(0.62),
         success: hsla(tokens.state_done),
         warning: hsla(tokens.state_blocked),
         danger: hsla(tokens.state_error),
@@ -388,7 +439,7 @@ pub fn sync_ely_theme(tokens: ThemeTokens, glass: LayeredGlass, cx: &mut App) {
         danger_subtle: wash(hsla(tokens.state_error)),
         info_subtle: wash(hsla(tokens.state_working)),
         glass: bg.alpha(glass.rail_alpha),
-        tooltip_bg: tint(0.16),
+        tooltip_bg,
         tooltip_fg: fg,
         chart: [
             ansi[4], ansi[6], ansi[3], ansi[5], ansi[2], ansi[1], ansi[12], ansi[14],
@@ -447,6 +498,11 @@ mod tests {
         assert!(glass.window_alpha < glass.rail_alpha);
         assert!(glass.rail_alpha < glass.terminal_alpha);
         assert!(glass.terminal_alpha <= 0.97);
+
+        let light = LayeredGlass::from_opacity_for(0.50, false);
+        assert!(light.window_alpha >= 0.72);
+        assert!(light.rail_alpha >= 0.82);
+        assert!(light.terminal_alpha >= 0.88);
     }
 
     #[test]

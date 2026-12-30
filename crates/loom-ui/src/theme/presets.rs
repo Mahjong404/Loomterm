@@ -11,68 +11,87 @@ pub const DEFAULT_DARK_ID: &str = "loom-dark";
 pub struct ThemePreset {
     pub id: &'static str,
     pub name: &'static str,
+    pub zh_name: &'static str,
     pub tokens: ThemeTokens,
 }
 
-const GHOSTTY_FILES: [(&str, &str, &str); 12] = [
+impl ThemePreset {
+    pub fn display_name(&self, chinese: bool) -> &'static str {
+        if chinese { self.zh_name } else { self.name }
+    }
+}
+
+const GHOSTTY_FILES: [(&str, &str, &str, &str); 12] = [
     (
         "catppuccin-mocha",
         "Catppuccin Mocha",
+        "摩卡（Mocha）",
         include_str!("../../../../assets/themes/catppuccin-mocha"),
     ),
     (
         "catppuccin-macchiato",
         "Catppuccin Macchiato",
+        "玛奇朵（Macchiato）",
         include_str!("../../../../assets/themes/catppuccin-macchiato"),
     ),
     (
         "catppuccin-frappe",
         "Catppuccin Frappé",
+        "冰咖（Frappé）",
         include_str!("../../../../assets/themes/catppuccin-frappe"),
     ),
     (
         "catppuccin-latte",
         "Catppuccin Latte",
+        "拿铁（Latte）",
         include_str!("../../../../assets/themes/catppuccin-latte"),
     ),
     (
         "tokyo-night",
         "Tokyo Night",
+        "东京夜色",
         include_str!("../../../../assets/themes/tokyo-night"),
     ),
     (
         "dracula",
         "Dracula",
+        "德古拉（Dracula）",
         include_str!("../../../../assets/themes/dracula"),
     ),
     (
         "nord",
         "Nord",
+        "北欧霜蓝（Nord）",
         include_str!("../../../../assets/themes/nord"),
     ),
     (
         "gruvbox-dark",
         "Gruvbox Dark",
+        "复古暖棕（Gruvbox）",
         include_str!("../../../../assets/themes/gruvbox-dark"),
     ),
     (
         "rose-pine",
         "Rosé Pine",
+        "玫瑰松影（Rosé Pine）",
         include_str!("../../../../assets/themes/rose-pine"),
     ),
     (
         "solarized-light",
         "Solarized Light",
+        "日光琥珀（Solarized）",
         include_str!("../../../../assets/themes/solarized-light"),
     ),
     (
         "one-light",
         "One Light",
+        "素白（One Light）",
         include_str!("../../../../assets/themes/one-light"),
     ),
     (
         "kanagawa-wave",
         "Kanagawa Wave",
+        "神奈川浪（Kanagawa）",
         include_str!("../../../../assets/themes/kanagawa-wave"),
     ),
 ];
@@ -82,19 +101,38 @@ static PRESETS: LazyLock<Vec<ThemePreset>> = LazyLock::new(|| {
         ThemePreset {
             id: DEFAULT_DARK_ID,
             name: "Loom Neutral Dark",
+            zh_name: "Loom 中性深",
             tokens: ThemeTokens::dark(),
         },
         ThemePreset {
             id: DEFAULT_LIGHT_ID,
             name: "Loom Neutral Light",
+            zh_name: "Loom 中性浅",
             tokens: ThemeTokens::light(),
         },
-        ely_preset("ely-dark", "Ely Dark", Palette::dark(false), true),
-        ely_preset("ely-light", "Ely Light", Palette::light(false), false),
+        ely_preset(
+            "ely-dark",
+            "Ely Dark",
+            "Ely 深色",
+            Palette::dark(false),
+            true,
+        ),
+        ely_preset(
+            "ely-light",
+            "Ely Light",
+            "Ely 浅色",
+            Palette::light(false),
+            false,
+        ),
     ];
-    for (id, name, text) in GHOSTTY_FILES {
+    for (id, name, zh_name, text) in GHOSTTY_FILES {
         if let Some(tokens) = parse_ghostty(text) {
-            list.push(ThemePreset { id, name, tokens });
+            list.push(ThemePreset {
+                id,
+                name,
+                zh_name,
+                tokens,
+            });
         }
     }
     list
@@ -129,7 +167,13 @@ fn luminance(c: u32) -> f32 {
     0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
 }
 
-fn ely_preset(id: &'static str, name: &'static str, p: Palette, is_dark: bool) -> ThemePreset {
+fn ely_preset(
+    id: &'static str,
+    name: &'static str,
+    zh_name: &'static str,
+    p: Palette,
+    is_dark: bool,
+) -> ThemePreset {
     let bg = hsla_to_u32(p.bg);
     let fg = hsla_to_u32(p.fg);
     let accent = hsla_to_u32(p.focus);
@@ -137,6 +181,7 @@ fn ely_preset(id: &'static str, name: &'static str, p: Palette, is_dark: bool) -
     ThemePreset {
         id,
         name,
+        zh_name,
         tokens: ThemeTokens {
             is_dark,
             bg_window: mix_u32(bg, 0x000000, if is_dark { 0.25 } else { 0.06 }),
@@ -228,7 +273,8 @@ fn parse_ghostty(text: &str) -> Option<ThemeTokens> {
         border_active: mix_u32(bg_term, accent, 0.36),
         hover_bg: mix_u32(bg_term, text_primary, 0.08),
         text_primary,
-        text_secondary: mix_u32(bg_term, text_primary, 0.62),
+        // Match ELYTerminal's 0.80 contrast mix so secondary text stays crisp on light & dark.
+        text_secondary: mix_u32(bg_term, text_primary, 0.80),
         accent_primary: accent,
         accent_selected: mix_u32(bg_term, accent, 0.18),
         state_working: colors[4],
@@ -252,5 +298,10 @@ mod tests {
         assert!(find_preset("catppuccin-mocha").unwrap().tokens.is_dark);
         assert!(!find_preset("one-light").unwrap().tokens.is_dark);
         assert!(!find_preset("catppuccin-latte").unwrap().tokens.is_dark);
+        for preset in presets {
+            assert!(!preset.zh_name.trim().is_empty());
+        }
+        assert!(find_preset("loom-dark").unwrap().zh_name.contains("Loom"));
+        assert!(find_preset("loom-light").unwrap().zh_name.contains("Loom"));
     }
 }

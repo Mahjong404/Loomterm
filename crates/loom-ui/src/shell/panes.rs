@@ -4,21 +4,44 @@ use crate::{
     theme::{MotionTokens, PaneHeaderMode},
     workspace::{TermMenu, panes, terminal},
 };
-use ely_gpui_component::primitives::IconName;
+use ely_gpui_component::primitives::{Icon, IconName};
 use loom_core::{Axis, Pane, SplitLayout};
 use std::time::Duration;
 
-fn should_show_header(mode: PaneHeaderMode, is_multi: bool) -> bool {
-    matches!(mode, PaneHeaderMode::Always) || (mode == PaneHeaderMode::Auto && is_multi)
+fn should_show_floating_pill(mode: PaneHeaderMode, is_multi: bool, is_zoomed: bool) -> bool {
+    match mode {
+        PaneHeaderMode::Always | PaneHeaderMode::FloatingPill => true,
+        PaneHeaderMode::Auto => is_multi || is_zoomed,
+        PaneHeaderMode::Off => is_zoomed,
+    }
 }
 
-fn should_show_floating_pill(mode: PaneHeaderMode, is_multi: bool) -> bool {
-    matches!(mode, PaneHeaderMode::FloatingPill) || (mode == PaneHeaderMode::Auto && !is_multi)
+fn tree_contains(tree: &SplitLayout, pane_id: &str) -> bool {
+    match tree {
+        SplitLayout::Leaf(p) => p.id == pane_id,
+        SplitLayout::Split { first, second, .. } => {
+            tree_contains(first, pane_id) || tree_contains(second, pane_id)
+        }
+    }
+}
+
+pub(crate) fn interpolate_zoom_ratio(
+    base_ratio: f32,
+    target_in_first: bool,
+    zoom_progress: f32,
+) -> f32 {
+    let dest = if target_in_first { 1.0 } else { 0.0 };
+    (base_ratio + (dest - base_ratio) * zoom_progress.clamp(0.0, 1.0)).clamp(0.01, 0.99)
+}
+
+pub(crate) fn clamp_split_ratio(ratio: f32) -> f32 {
+    ratio.clamp(0.15, 0.85)
 }
 
 impl WorkspaceView {
-    pub(crate) fn launch_here(&self, split: Option<(String, Axis)>, shell_id: Option<&str>) {
-        let cwd = self.resolve_start_dir(split.is_some());
+    pub(crate) fn launch_here(&mut self, split: Option<(String, Axis)>, shell_id: Option<&str>) {
+        let cwd =
+            self.resolve_start_dir_for(split.as_ref().map(|(t, _)| t.as_str()), split.is_some());
         let argv = self.resolve_shell_argv(shell_id);
         let expected_layout_rev = self.data.workspace.layout_rev;
         let action = match split {
@@ -28,33 +51,97 @@ impl WorkspaceView {
                 background: false,
                 expected_layout_rev,
             },
-            Some((target, axis)) => Action::PaneSplit {
-                target,
-                axis,
-                argv,
-                cwd,
-                expected_layout_rev,
-            },
+            Some((target, axis)) => {
+                self.shell.pending_split_from = Some((self.tab.clone(), target.clone()));
+                Action::PaneSplit {
+                    target,
+                    axis,
+                    argv,
+                    cwd,
+                    expected_layout_rev,
+                }
+            }
         };
         self.send.send(Command::Action(action));
     }
 
     pub(super) fn work_area(
-        &self,
+        &mut self,
         vertical: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let area = div().h_full().min_w_0().flex_1().flex().overflow_hidden();
-        if let Some(tab) = self.data.workspace.tabs.iter().find(|t| t.id == self.tab) {
-            let list = panes(tab);
-            let is_multi = list.len() > 1 && self.shell.zoom.is_none();
-            if let Some(id) = &self.shell.zoom
-                && let Some(p) = list.into_iter().find(|p| p.id == *id)
+        let tab_opt = self
+            .data
+            .workspace
+            .tabs
+            .iter()
+            .find(|t| t.id == self.tab)
+            .cloned();
+        if let Some(tab) = tab_opt {
+            let list = panes(&tab);
+            let animate =
+                !self.prefs.reduced_motion && !cx.reduce_motion() && window.is_window_active();
+            let zoom_state = self.shell.zoom.clone().map(|z| {
+                let p = self
+                    .shell
+                    .zoom_anim
+                    .as_ref()
+                    .filter(|za| za.pane == z)
+                    .map_or(1.0, |za| za.sample(animate).0);
+                (z, p)
+            });
+            let is_multi = list.len() > 1;
+            if let Some((id, p)) = &zoom_state
+                && *p >= 0.999
+                && let Some(leaf_p) = list.iter().find(|x| x.id == *id)
             {
-                return area.child(self.leaf(p, false, window, cx));
+                return area.child(self.leaf(leaf_p, false, true, window, cx));
             }
-            return area.child(self.split_tree(&tab.layout, vertical, is_multi, window, cx));
+            // Start smooth expand animation if a newly split pane just appeared.
+            if let Some((pending_tab, pending_parent)) = self.shell.pending_split_from.clone()
+                && pending_tab == self.tab
+                && list.len() > 1
+            {
+                let mut found_key = None;
+                fn find_parent_split(
+                    tree: &SplitLayout,
+                    path: String,
+                    parent_id: &str,
+                    out: &mut Option<String>,
+                ) {
+                    if out.is_some() {
+                        return;
+                    }
+                    if let SplitLayout::Split { first, second, .. } = tree {
+                        if matches!(first.as_ref(), SplitLayout::Leaf(l) if l.id == parent_id) {
+                            *out = Some(path);
+                            return;
+                        }
+                        find_parent_split(first, format!("{path}0"), parent_id, out);
+                        find_parent_split(second, format!("{path}1"), parent_id, out);
+                    }
+                }
+                find_parent_split(&tab.layout, "r".into(), &pending_parent, &mut found_key);
+                if let Some(path) = found_key {
+                    self.shell.pending_split_from = None;
+                    if animate {
+                        self.shell
+                            .record_new_split((self.tab.clone(), path), 1.0, 0.5);
+                        window.request_animation_frame();
+                    }
+                }
+            }
+            return area.child(self.split_tree(
+                &tab.layout,
+                "r".into(),
+                vertical,
+                is_multi,
+                zoom_state.as_ref().map(|(id, p)| (id.as_str(), *p)),
+                window,
+                cx,
+            ));
         }
         let glass = self.glass();
         let mut empty = area
@@ -77,31 +164,192 @@ impl WorkspaceView {
         empty
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn split_tree(
-        &self,
+        &mut self,
         tree: &SplitLayout,
+        path: String,
         vertical: bool,
         is_multi: bool,
+        zoom_interp: Option<(&str, f32)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match tree {
-            SplitLayout::Leaf(p) => self.leaf(p, is_multi, window, cx),
+            SplitLayout::Leaf(p) => {
+                let is_zoomed = zoom_interp.is_some_and(|(zid, _)| zid == p.id);
+                self.leaf(p, is_multi, is_zoomed, window, cx)
+            }
             SplitLayout::Split {
                 axis,
                 first,
                 second,
-            } => div()
-                .min_w_0()
-                .min_h_0()
-                .flex_1()
-                .flex()
-                .overflow_hidden()
-                .gap(px(6.))
-                .when(vertical || *axis == Axis::Vertical, |e| e.flex_col())
-                .child(self.split_tree(first, vertical, is_multi, window, cx))
-                .child(self.split_tree(second, vertical, is_multi, window, cx))
-                .into_any_element(),
+            } => {
+                let stacked = vertical || *axis == Axis::Vertical;
+                let ratio_key = (self.tab.clone(), path.clone());
+                let animate =
+                    !self.prefs.reduced_motion && !cx.reduce_motion() && window.is_window_active();
+                let mut base_ratio = clamp_split_ratio(
+                    self.shell
+                        .split_ratios
+                        .get(&ratio_key)
+                        .copied()
+                        .unwrap_or(0.5),
+                );
+                if let Some(anim) = self.shell.split_anims.get(&ratio_key) {
+                    let (v, running) = anim.sample(animate);
+                    base_ratio = v.clamp(0.05, 0.95);
+                    if running {
+                        window.request_animation_frame();
+                    } else {
+                        self.shell.split_anims.remove(&ratio_key);
+                    }
+                }
+                let ratio = if let Some((zid, zp)) = zoom_interp {
+                    let in_first = tree_contains(first, zid);
+                    let in_second = tree_contains(second, zid);
+                    if in_first || in_second {
+                        interpolate_zoom_ratio(base_ratio, in_first, zp)
+                    } else {
+                        base_ratio
+                    }
+                } else {
+                    base_ratio
+                };
+                let first_path = format!("{path}0");
+                let second_path = format!("{path}1");
+                let drag_key = ratio_key.clone();
+                let reset_key = ratio_key.clone();
+                let span_key = ratio_key.clone();
+                let drag_axis = if stacked {
+                    Axis::Vertical
+                } else {
+                    Axis::Horizontal
+                };
+                let t = self.theme;
+                let measured_span = self.shell.split_spans.get(&ratio_key).copied();
+                let span_est = measured_span.unwrap_or_else(|| {
+                    if stacked {
+                        f32::from(window.viewport_size().height) * 0.85
+                    } else {
+                        f32::from(window.viewport_size().width) * 0.72
+                    }
+                });
+                let span_entity = cx.entity();
+                let span_measure = gpui::canvas(
+                    move |bounds, _, cx| {
+                        let span = if stacked {
+                            f32::from(bounds.size.height)
+                        } else {
+                            f32::from(bounds.size.width)
+                        };
+                        if span > 1.0 {
+                            span_entity.update(cx, |v, _| {
+                                v.shell.split_spans.insert(span_key.clone(), span);
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0();
+                let divider = div()
+                    .id(format!("split-div-{}", path))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .group("split-div-grp")
+                    .cursor(if stacked {
+                        CursorStyle::ResizeUpDown
+                    } else {
+                        CursorStyle::ResizeLeftRight
+                    })
+                    .when(stacked, |d| d.w_full().h(px(7.)))
+                    .when(!stacked, |d| d.h_full().w(px(7.)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |v, e: &MouseDownEvent, window, cx| {
+                            if e.click_count == 2 {
+                                v.shell.split_ratios.insert(reset_key.clone(), 0.5);
+                                cx.notify();
+                                return;
+                            }
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            let start = if drag_axis == Axis::Vertical {
+                                f32::from(e.position.y)
+                            } else {
+                                f32::from(e.position.x)
+                            };
+                            let span = v
+                                .shell
+                                .split_spans
+                                .get(&drag_key)
+                                .copied()
+                                .unwrap_or(span_est);
+                            v.shell.split_drag =
+                                Some((drag_key.clone(), drag_axis, start, base_ratio, span));
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .rounded_full()
+                            .bg(rgb(t.accent_primary))
+                            .opacity(0.0)
+                            .group_hover("split-div-grp", |s| s.opacity(0.55))
+                            .when(stacked, |d| d.h(px(3.)).w(px(36.)))
+                            .when(!stacked, |d| d.w(px(3.)).h(px(36.))),
+                    );
+                div()
+                    .relative()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex_1()
+                    .flex()
+                    .overflow_hidden()
+                    .when(stacked, |e| e.flex_col())
+                    .child(span_measure)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .min_h_0()
+                            .flex()
+                            .flex_grow(ratio)
+                            .flex_shrink(1.0)
+                            .flex_basis(px(0.0))
+                            .child(self.split_tree(
+                                first,
+                                first_path,
+                                vertical,
+                                is_multi,
+                                zoom_interp,
+                                window,
+                                cx,
+                            )),
+                    )
+                    .child(divider)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .min_h_0()
+                            .flex()
+                            .flex_grow(1.0 - ratio)
+                            .flex_shrink(1.0)
+                            .flex_basis(px(0.0))
+                            .child(self.split_tree(
+                                second,
+                                second_path,
+                                vertical,
+                                is_multi,
+                                zoom_interp,
+                                window,
+                                cx,
+                            )),
+                    )
+                    .into_any_element()
+            }
         }
     }
 
@@ -109,6 +357,7 @@ impl WorkspaceView {
         &self,
         p: &Pane,
         is_multi: bool,
+        is_zoomed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -118,13 +367,24 @@ impl WorkspaceView {
         let colors = self.theme;
         let glass = self.glass();
         let mode = self.prefs.effective_pane_header_mode();
-        let show_hdr = should_show_header(mode, is_multi);
-        let show_pill = should_show_floating_pill(mode, is_multi);
+        let show_pill = should_show_floating_pill(mode, is_multi, is_zoomed);
         let select = id.clone();
+        let menu_tab_id = self.tab.clone();
+        let menu_pane_id = id.clone();
         let menu_target = target.clone();
+        let menu_layout_rev = self.data.workspace.layout_rev;
+        let menu_meta = &self.data.metadata[target.as_str()];
+        let menu_running = menu_meta["running"] == true;
+        let menu_title = menu_meta["title"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(target.as_str())
+            .to_owned();
+        let menu_cwd = menu_meta["cwd"].as_str().unwrap_or("").to_owned();
+        let drop_pane_id = id.clone();
+        let drop_target = target.clone();
         let mut leaf = div()
             .id(format!("pane-{id}"))
-            .group("pane-card")
             .relative()
             .min_w_0()
             .min_h_0()
@@ -135,11 +395,40 @@ impl WorkspaceView {
             .rounded(px(12.))
             .border_1()
             .border_color(if active && is_multi {
-                rgb(colors.accent_primary)
+                crate::theme::with_alpha(colors.accent_primary, 0.42)
             } else {
                 glass.border_subtle(colors)
             })
             .bg(glass.bg_terminal(colors))
+            .on_drop(
+                cx.listener(move |v, drag: &crate::readonly_panel::DragPath, _, cx| {
+                    let meta = &v.data.metadata[drop_target.as_str()];
+                    let writable_local = v.pane_matches(&drop_pane_id, &drop_target)
+                        && meta["remote"] == false
+                        && v.data.frames.get(&drop_target).is_some_and(|f| f.control);
+                    if !writable_local {
+                        v.shell
+                            .show_toast(v.tr(crate::i18n::Key::DropTargetUnavailable));
+                        cx.notify();
+                        return;
+                    }
+                    if let Some(text) = format_dropped_path(&drag.0) {
+                        if let Some(frame) = v.data.frames.get(&drop_target) {
+                            v.send.send(Command::Input(
+                                drop_target.clone(),
+                                crate::TerminalInput::Paste {
+                                    revision: frame.grid.revision,
+                                    text,
+                                },
+                            ));
+                        }
+                    } else {
+                        // Never mutate clipboard silently or send unsafe metacharacters to PTY.
+                        v.shell.show_toast(v.tr(crate::i18n::Key::DropPathRejected));
+                    }
+                    cx.notify();
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |v, _, window, cx| {
@@ -157,23 +446,54 @@ impl WorkspaceView {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |v, e: &MouseDownEvent, window, cx| {
+                cx.listener(move |v, e: &MouseDownEvent, _, cx| {
                     if v.blocked() {
                         return;
                     }
                     if v.prefs.right_click_quick_action && !e.modifiers.shift {
-                        if v.has_active_selection() {
-                            v.copy_active_selection(cx);
-                            v.clear_selection(cx);
-                        } else if let Some(item) = cx.read_from_clipboard() {
-                            gpui::EntityInputHandler::paste(v, item, window, cx);
+                        if !v.find.open && v.pane_matches(&menu_pane_id, &menu_target) {
+                            match v.selection_status_for(&menu_target) {
+                                crate::terminal_canvas::selection::SelectionStatus::Valid(_) => {
+                                    v.copy_selection_for(&menu_target, cx);
+                                    v.clear_selection(cx);
+                                }
+                                crate::terminal_canvas::selection::SelectionStatus::Stale => {
+                                    v.clear_selection(cx);
+                                }
+                                crate::terminal_canvas::selection::SelectionStatus::None => {
+                                    if let Some(frame) =
+                                        v.data.frames.get(&menu_target).filter(|f| f.control)
+                                        && let Some(item) = cx.read_from_clipboard()
+                                        && let Some(text) = item.text().filter(|s| !s.is_empty())
+                                    {
+                                        v.pasting_target = Some((
+                                            menu_target.clone(),
+                                            std::time::Instant::now() + Duration::from_millis(650),
+                                        ));
+                                        v.send.send(Command::Input(
+                                            menu_target.clone(),
+                                            crate::TerminalInput::Paste {
+                                                revision: frame.grid.revision,
+                                                text,
+                                            },
+                                        ));
+                                    }
+                                }
+                            }
                         }
                         cx.stop_propagation();
+                        cx.notify();
                         return;
                     }
                     v.dismiss_popups();
                     v.term_menu = Some(TermMenu {
+                        tab_id: menu_tab_id.clone(),
+                        pane_id: menu_pane_id.clone(),
                         target: menu_target.clone(),
+                        layout_rev: menu_layout_rev,
+                        running: menu_running,
+                        title: menu_title.clone(),
+                        cwd: menu_cwd.clone(),
                         x: f32::from(e.position.x),
                         y: f32::from(e.position.y),
                     });
@@ -181,18 +501,27 @@ impl WorkspaceView {
                     cx.notify();
                 }),
             );
-        if show_hdr {
-            leaf = leaf.child(self.pane_title(p, active, cx));
-        }
         let content = div().flex_1().min_h_0().w_full().overflow_hidden();
         if let Some(frame) = self.data.frames.get(target) {
-            let search = self.data.search.get(target).cloned();
+            let search = self
+                .find
+                .open
+                .then(|| self.data.search.get(target))
+                .flatten()
+                .filter(|r| {
+                    self.find.target.as_deref() == Some(target.as_str())
+                        && !self.find.query.is_empty()
+                        && r.match_offset == Some(frame.grid.offset)
+                })
+                .cloned();
             let hovering_link = self
                 .ime
                 .hovered_url
                 .as_ref()
                 .is_some_and(|(t, ..)| t == target);
             leaf = leaf.child(content.child(terminal_canvas(
+                self.tab.clone(),
+                id.clone(),
                 frame.clone(),
                 colors,
                 glass,
@@ -203,6 +532,7 @@ impl WorkspaceView {
                 self.prefs.line_height,
                 self.effective_cursor_kind(),
                 search,
+                self.tr(crate::i18n::Key::ScrollToBottom),
                 self.send.clone(),
                 window,
                 cx,
@@ -223,10 +553,10 @@ impl WorkspaceView {
             );
         }
         if show_pill && !self.find.open {
-            leaf = leaf.child(self.floating_pane_pill(p, is_multi, cx));
+            leaf = leaf.child(self.floating_pane_pill(p, is_multi, is_zoomed, cx));
         }
         if self.find.open && active {
-            leaf = leaf.child(self.find_bar_overlay(cx));
+            leaf = leaf.child(self.find_bar_overlay(window, cx));
         }
         if active
             && !self.prefs.reduced_motion
@@ -253,203 +583,210 @@ impl WorkspaceView {
         leaf.into_any_element()
     }
 
-    fn floating_pane_pill(&self, p: &Pane, is_multi: bool, cx: &Context<Self>) -> Div {
+    fn floating_pane_pill(
+        &self,
+        p: &Pane,
+        is_multi: bool,
+        is_zoomed: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let id = &p.id;
         let t = self.theme;
         let glass = self.glass();
-        let split_id = id.clone();
+        let split_r_id = id.clone();
+        let split_d_id = id.clone();
+        let zoom_tab = self.tab.clone();
+        let zoom_id = id.clone();
+        let zoom_target = terminal(p).clone();
         let close_id = id.clone();
-        let layout_rev = self.data.workspace.layout_rev;
-        let running = self.data.metadata[terminal(p)]["running"] == true;
-        div()
-            .absolute()
-            .top(px(8.))
-            .right(px(12.))
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .px(px(4.))
-            .py(px(3.))
-            .rounded(px(crate::ui_tokens::RADIUS_CTRL))
-            .border_1()
-            .border_color(glass.border_strong(t))
-            .bg(glass.bg_popover(t))
-            .shadow_sm()
-            .opacity(0.0)
-            .group_hover("pane-card", |s| s.opacity(0.95))
-            .child(
-                self.tool(
-                    format!("fp-split-{id}"),
-                    IconName::Columns2,
-                    self.tr(crate::i18n::Key::SplitRight),
-                    false,
-                )
-                .on_click(cx.listener(move |v, _, _, _| {
-                    v.launch_here(Some((split_id.clone(), Axis::Horizontal)), None);
-                })),
-            )
-            .child(
-                self.tool(
-                    format!("fp-find-{id}"),
-                    IconName::Search,
-                    self.tr(crate::i18n::Key::Find),
-                    self.find.open,
-                )
-                .on_click(cx.listener(|v, _, window, cx| {
-                    v.open_find_bar(window, cx);
-                })),
-            )
-            .when(is_multi, |d| {
-                d.child(
-                    self.tool(
-                        format!("fp-close-{id}"),
-                        IconName::X,
-                        self.tr(crate::i18n::Key::ClosePane),
-                        false,
-                    )
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        if running {
-                            v.shell.confirm_pane(close_id.clone(), layout_rev);
-                            cx.notify();
-                        } else {
-                            v.send.send(Command::Action(Action::PaneClose {
-                                target: close_id.clone(),
-                                terminate: false,
-                                expected_layout_rev: layout_rev,
-                            }));
-                        }
-                    })),
-                )
-            })
-    }
-
-    fn pane_title(&self, p: &Pane, active: bool, cx: &Context<Self>) -> Div {
-        let id = &p.id;
-        let t = self.theme;
-        let glass = self.glass();
-        let meta = &self.data.metadata[terminal(p)];
-        let name = meta["title"]
+        let find_tab = self.tab.clone();
+        let find_pane = id.clone();
+        let target = terminal(p);
+        let find_target = target.clone();
+        let meta = &self.data.metadata[target.as_str()];
+        let close_title = meta["title"]
             .as_str()
             .filter(|s| !s.is_empty())
-            .unwrap_or(terminal(p));
-        let mut bar = div()
-            .flex_none()
-            .w_full()
-            .h(px(28.))
+            .unwrap_or(target.as_str())
+            .to_owned();
+        let close_cwd = meta["cwd"].as_str().unwrap_or("").to_owned();
+        let layout_rev = self.data.workspace.layout_rev;
+        let running = meta["running"] == true;
+        let always_visible = matches!(
+            self.prefs.effective_pane_header_mode(),
+            PaneHeaderMode::Always | PaneHeaderMode::FloatingPill
+        ) || is_zoomed;
+        let pill_btn = |btn_id: String, icon: IconName, tip: &'static str| {
+            div()
+                .id(btn_id)
+                .size(px(22.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .cursor_pointer()
+                .tooltip(ely_gpui_component::primitives::Tooltip::text(tip))
+                .hover(move |s| s.bg(glass.hover_overlay(t)))
+                .child(
+                    Icon::new(icon)
+                        .size(ely_gpui_component::theme::IconSize::Xs)
+                        .color(rgb(t.text_secondary)),
+                )
+        };
+        // Transparent no-blur pill revealed only when cursor approaches the top-right corner zone.
+        let pill_bg = if t.is_dark {
+            crate::theme::with_alpha(t.bg_terminal, 0.18)
+        } else {
+            crate::theme::with_alpha(t.bg_surface, 0.35)
+        };
+        let zone_id = format!("fp-zone-{id}");
+        let zone_grp = format!("pane-pill-zone-{id}");
+        div()
+            .id(zone_id)
+            .group(zone_grp.clone())
+            .absolute()
+            .top_0()
+            .right_0()
+            .h(px(44.))
             .flex()
-            .items_center()
-            .gap_1p5()
-            .px_2p5()
-            .border_b_1()
-            .border_color(glass.border_subtle(t))
-            .bg(glass.hover_overlay(t))
-            .text_size(px(11.))
-            .child(div().size(px(6.)).rounded_full().bg(rgb(if active {
-                t.accent_primary
-            } else {
-                t.text_secondary
-            })))
+            .items_start()
+            .justify_end()
+            .pt(px(8.))
+            .pr(px(10.))
+            .pl(px(22.))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rgb(if active {
-                        t.text_primary
-                    } else {
-                        t.text_secondary
-                    }))
-                    .child(name.to_owned()),
-            );
-        for (axis, icon, label) in [
-            (
-                Axis::Horizontal,
-                IconName::Columns2,
-                self.tr(crate::i18n::Key::SplitRight),
-            ),
-            (
-                Axis::Vertical,
-                IconName::Rows2,
-                self.tr(crate::i18n::Key::SplitBelow),
-            ),
-        ] {
-            let key = id.clone();
-            bar = bar.child(
-                self.tool(format!("split-{axis:?}-{id}"), icon, label, false)
-                    .on_click(cx.listener(move |v, _, _, _| {
-                        v.launch_here(Some((key.clone(), axis)), None)
-                    })),
-            );
-        }
-        let zoom = self.shell.zoom.as_ref() == Some(id);
-        let enlarge = id.clone();
-        let detach = id.clone();
-        let close = id.clone();
-        let expected_layout_rev = self.data.workspace.layout_rev;
-        let running = meta["running"] == true;
-        bar.child(
-            self.tool(
-                format!("find-{id}"),
-                IconName::Search,
-                self.tr(crate::i18n::Key::Find),
-                self.find.open && active,
+                    .flex()
+                    .items_center()
+                    .gap(px(1.))
+                    .p(px(2.))
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(glass.border_subtle(t))
+                    .bg(pill_bg)
+                    .opacity(if always_visible { 0.88 } else { 0.0 })
+                    .group_hover(zone_grp, |s| s.opacity(1.0))
+                    .child(
+                        pill_btn(
+                            format!("fp-split-r-{id}"),
+                            IconName::Columns2,
+                            self.tr(crate::i18n::Key::SplitRight),
+                        )
+                        .on_click(cx.listener(move |v, _, _, _| {
+                            v.launch_here(Some((split_r_id.clone(), Axis::Horizontal)), None);
+                        })),
+                    )
+                    .child(
+                        pill_btn(
+                            format!("fp-split-d-{id}"),
+                            IconName::Rows2,
+                            self.tr(crate::i18n::Key::SplitBelow),
+                        )
+                        .on_click(cx.listener(move |v, _, _, _| {
+                            v.launch_here(Some((split_d_id.clone(), Axis::Vertical)), None);
+                        })),
+                    )
+                    .when(is_multi || is_zoomed, |d| {
+                        d.child(
+                            pill_btn(
+                                format!("fp-zoom-{id}"),
+                                if is_zoomed {
+                                    IconName::Minimize2
+                                } else {
+                                    IconName::Maximize2
+                                },
+                                self.tr(if is_zoomed {
+                                    crate::i18n::Key::RestorePane
+                                } else {
+                                    crate::i18n::Key::ZoomPane
+                                }),
+                            )
+                            .on_click(cx.listener(
+                                move |v, _, window, cx| {
+                                    if v.pane_matches(&zoom_id, &zoom_target) {
+                                        let animated = !v.prefs.reduced_motion
+                                            && !cx.reduce_motion()
+                                            && window.is_window_active();
+                                        if is_zoomed {
+                                            v.shell.start_zoom(None, animated);
+                                        } else {
+                                            v.select(zoom_tab.clone(), zoom_id.clone(), cx);
+                                            v.shell.start_zoom(Some(zoom_id.clone()), animated);
+                                        }
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                        )
+                    })
+                    .child(
+                        pill_btn(
+                            format!("fp-find-{id}"),
+                            IconName::Search,
+                            self.tr(crate::i18n::Key::Find),
+                        )
+                        .on_click(cx.listener(move |v, _, window, cx| {
+                            if v.pane_matches(&find_pane, &find_target) {
+                                v.select(find_tab.clone(), find_pane.clone(), cx);
+                                v.open_find_bar(window, cx);
+                            }
+                        })),
+                    )
+                    .when(is_multi && !is_zoomed, |d| {
+                        d.child(
+                            pill_btn(
+                                format!("fp-close-{id}"),
+                                IconName::X,
+                                self.tr(crate::i18n::Key::ClosePane),
+                            )
+                            .on_click(cx.listener(
+                                move |v, _, _, cx| {
+                                    if running {
+                                        v.shell.confirm_pane_named(
+                                            close_id.clone(),
+                                            layout_rev,
+                                            close_title.clone(),
+                                            close_cwd.clone(),
+                                        );
+                                        cx.notify();
+                                    } else {
+                                        v.send.send(Command::Action(Action::PaneClose {
+                                            target: close_id.clone(),
+                                            terminate: false,
+                                            expected_layout_rev: layout_rev,
+                                        }));
+                                    }
+                                },
+                            )),
+                        )
+                    }),
             )
-            .on_click(cx.listener(|v, _, window, cx| v.open_find_bar(window, cx))),
-        )
-        .child(
-            self.tool(
-                format!("zoom-{id}"),
-                if zoom {
-                    IconName::Minimize2
-                } else {
-                    IconName::Maximize2
-                },
-                self.tr(crate::i18n::Key::ZoomOrRestorePane),
-                zoom,
-            )
-            .on_click(cx.listener(move |v, _, _, cx| {
-                v.shell.zoom = (!zoom).then(|| enlarge.clone());
-                cx.notify();
-            })),
-        )
-        .child(
-            self.tool(
-                format!("detach-{id}"),
-                IconName::ExternalLink,
-                self.tr(crate::i18n::Key::DetachPane),
-                false,
-            )
-            .on_click(cx.listener(move |v, _, _, _| {
-                v.send.send(Command::Action(Action::PaneDetach {
-                    target: detach.clone(),
-                    expected_layout_rev,
-                }));
-            })),
-        )
-        .child(
-            self.tool(
-                format!("close-{id}"),
-                IconName::X,
-                self.tr(crate::i18n::Key::ClosePane),
-                false,
-            )
-            .on_click(cx.listener(move |v, _, _, cx| {
-                if running {
-                    v.shell.confirm = Some(Confirm::Pane {
-                        target: close.clone(),
-                        revision: expected_layout_rev,
-                    });
-                    cx.notify();
-                } else {
-                    v.send.send(Command::Action(Action::PaneClose {
-                        target: close.clone(),
-                        terminate: false,
-                        expected_layout_rev,
-                    }));
-                }
-            })),
-        )
+            .into_any_element()
     }
+}
+
+/// Escapes a dragged filesystem path so pasting/dropping it into a shell
+/// yields a single literal token (adds trailing space for rapid chaining).
+/// Returns `None` if the path contains control characters or shell expansion
+/// metacharacters (`$`, `` ` ``, `"`, `%`, `!`) that cannot be safely quoted
+/// without knowing the receiving program/shell.
+pub(crate) fn format_dropped_path(path: &std::path::Path) -> Option<String> {
+    let raw = path.display().to_string();
+    if raw
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\r' | '\n' | '\0' | '$' | '`' | '"' | '%' | '!'))
+    {
+        return None;
+    }
+    let needs_quote = raw
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '&' | ';' | '\''));
+    Some(if needs_quote {
+        format!("\"{raw}\" ")
+    } else {
+        format!("{raw} ")
+    })
 }
 
 #[cfg(test)]
@@ -457,18 +794,67 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pane_header_modes_match_spec() {
-        assert!(!should_show_header(PaneHeaderMode::Auto, false));
-        assert!(should_show_floating_pill(PaneHeaderMode::Auto, false));
-        assert!(should_show_header(PaneHeaderMode::Auto, true));
-        assert!(!should_show_floating_pill(PaneHeaderMode::Auto, true));
-        assert!(should_show_header(PaneHeaderMode::Always, false));
-        assert!(!should_show_header(PaneHeaderMode::FloatingPill, true));
+    fn dropped_path_quotes_spaces_and_rejects_unsafe_chars() {
+        assert_eq!(
+            format_dropped_path(std::path::Path::new("src/main.rs")).as_deref(),
+            Some("src/main.rs ")
+        );
+        assert_eq!(
+            format_dropped_path(std::path::Path::new("C:\\My Folder\\a.txt")).as_deref(),
+            Some("\"C:\\My Folder\\a.txt\" ")
+        );
+        assert_eq!(
+            format_dropped_path(std::path::Path::new("C:\\中文目录\\测试.txt")).as_deref(),
+            Some("C:\\中文目录\\测试.txt ")
+        );
+        for bad in [
+            "bad\npath.txt",
+            "bad\rpath.txt",
+            "bad\0path.txt",
+            "C:\\test\\$HOME.txt",
+            "/tmp/a\"b",
+            "/tmp/`id`",
+            "C:\\%PATH%\\a",
+            "/tmp/foo!bar",
+        ] {
+            assert!(
+                format_dropped_path(std::path::Path::new(bad)).is_none(),
+                "expected reject for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn split_ratio_clamps_safely() {
+        assert_eq!(clamp_split_ratio(0.0), 0.15);
+        assert_eq!(clamp_split_ratio(1.0), 0.85);
+        assert!((clamp_split_ratio(0.5) - 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn pane_header_modes_and_zoom_interpolation_match_spec() {
+        assert!(!should_show_floating_pill(
+            PaneHeaderMode::Auto,
+            false,
+            false
+        ));
+        assert!(should_show_floating_pill(PaneHeaderMode::Auto, true, false));
+        assert!(should_show_floating_pill(PaneHeaderMode::Auto, false, true));
+        assert!(should_show_floating_pill(
+            PaneHeaderMode::Always,
+            false,
+            false
+        ));
         assert!(should_show_floating_pill(
             PaneHeaderMode::FloatingPill,
-            true
+            true,
+            false
         ));
-        assert!(!should_show_header(PaneHeaderMode::Off, true));
-        assert!(!should_show_floating_pill(PaneHeaderMode::Off, true));
+        assert!(!should_show_floating_pill(PaneHeaderMode::Off, true, false));
+        assert!(should_show_floating_pill(PaneHeaderMode::Off, false, true));
+        assert!((interpolate_zoom_ratio(0.5, true, 0.0) - 0.5).abs() < 1e-4);
+        assert!((interpolate_zoom_ratio(0.5, true, 1.0) - 0.99).abs() < 1e-4);
+        assert!((interpolate_zoom_ratio(0.5, false, 1.0) - 0.01).abs() < 1e-4);
+        assert!((interpolate_zoom_ratio(0.4, true, 0.5) - 0.7).abs() < 1e-4);
     }
 }

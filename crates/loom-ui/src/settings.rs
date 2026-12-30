@@ -21,6 +21,9 @@ pub(crate) use updates::Updates;
 fn default_true() -> bool {
     true
 }
+fn default_ui_font_size() -> f32 {
+    14.0
+}
 fn default_light_theme() -> String {
     "loom-light".into()
 }
@@ -69,6 +72,8 @@ pub struct Preferences {
     pub font_family: String,
     #[serde(default = "default_font_size")]
     pub font_size: f32,
+    #[serde(default = "default_ui_font_size")]
+    pub ui_font_size: f32,
     #[serde(default = "default_line_height")]
     pub line_height: f32,
     #[serde(default)]
@@ -98,7 +103,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            chinese: false,
+            chinese: true,
             reduced_motion: false,
             single_line: false,
             fields: [true; 5],
@@ -112,6 +117,7 @@ impl Default for Preferences {
             background_opacity: default_opacity(),
             font_family: default_font_family(),
             font_size: default_font_size(),
+            ui_font_size: default_ui_font_size(),
             line_height: default_line_height(),
             cursor_kind: CursorKind::Bar,
             pane_header_mode: PaneHeaderMode::Auto,
@@ -259,5 +265,25 @@ mod tests {
         assert_eq!(old.start_dir_mode, StartDirMode::Home);
         assert_eq!(old.agent_status_style, AgentStatusStyle::Glyphs);
         assert!(old.show_branch_tag);
+        assert!((old.ui_font_size - 14.0).abs() < 0.001);
+        assert!(Preferences::default().chinese);
+    }
+
+    #[test]
+    fn legacy_pinned_and_floating_pill_normalize_consistently() {
+        let mut p: Preferences =
+            serde_json::from_str(r#"{"pinned":true,"pane_header_mode":"auto"}"#).unwrap();
+        assert_eq!(p.effective_pane_header_mode(), PaneHeaderMode::Always);
+        // Selecting Auto clears the legacy pinned override.
+        p.pane_header_mode = PaneHeaderMode::Auto;
+        p.pinned = false;
+        assert_eq!(p.effective_pane_header_mode(), PaneHeaderMode::Auto);
+
+        let pill: Preferences =
+            serde_json::from_str(r#"{"pane_header_mode":"floating_pill"}"#).unwrap();
+        assert_eq!(
+            pill.effective_pane_header_mode(),
+            PaneHeaderMode::FloatingPill
+        );
     }
 }

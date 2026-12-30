@@ -1,24 +1,28 @@
 //! Settings sections using unified 12px glass cards, 11/12/13px typography,
 //! and Ely's spring-animated `SegmentedControl` slider indicators.
-use super::SettingsWindow;
+use super::{
+    SettingsWindow,
+    domain_slider::{DomainSliderConfig, domain_slider},
+    number_unit_input::{NumberUnitConfig, number_unit_input},
+};
 use crate::{
     Command,
     i18n::Key,
     shortcuts::cheatsheet,
     theme::{
         AgentStatusStyle, Backdrop, CursorKind, LayeredGlass, PaneHeaderMode, StartDirMode,
-        ThemeMode, ThemeTokens, all_presets,
+        ThemeMode, ThemePreset, ThemeTokens, all_presets,
     },
     ui_tokens::{RADIUS_BADGE, RADIUS_CTRL, TEXT_BASE, TEXT_MD, TEXT_SM, unified_card},
 };
 use ely_gpui_component::{
     buttons::SegmentedControl,
-    forms::{Slider, Switch},
+    forms::{PathInput, Switch},
     theme::ControlSize,
 };
 use gpui::{
-    Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder, px, rgb,
+    Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window,
+    div, prelude::FluentBuilder, px, rgb, rgba,
 };
 use loom_core::ProviderMode;
 use loom_protocol::Action;
@@ -75,11 +79,207 @@ fn setting_line(
         .child(control)
 }
 
+fn theme_group_grid(
+    presets: Vec<&'static ThemePreset>,
+    chinese: bool,
+    theme: ThemeTokens,
+    glass: LayeredGlass,
+    active_dark_id: &str,
+    active_light_id: &str,
+    ws: gpui::Entity<crate::WorkspaceView>,
+) -> Div {
+    let mut rows = div().flex().flex_col().gap_2();
+    for chunk in presets.chunks(3) {
+        let mut row = div().flex().w_full().gap_2();
+        for preset in chunk {
+            let id = preset.id;
+            let is_dark = preset.tokens.is_dark;
+            let is_paired = if is_dark {
+                active_dark_id == id
+            } else {
+                active_light_id == id
+            };
+            let is_active = is_paired && is_dark == theme.is_dark;
+            let is_opposite_default = is_paired && is_dark != theme.is_dark;
+            let badge_text = if is_active {
+                Some((crate::i18n::translate(chinese, Key::ThemeActive), true))
+            } else if is_opposite_default {
+                Some((
+                    crate::i18n::translate(
+                        chinese,
+                        if is_dark {
+                            Key::ThemePairedDark
+                        } else {
+                            Key::ThemePairedLight
+                        },
+                    ),
+                    false,
+                ))
+            } else {
+                None
+            };
+            let ws_click = ws.clone();
+            let preview_border = if is_dark {
+                rgba(0xFFFFFF18)
+            } else {
+                rgba(0x00000024)
+            };
+            let bar_fg = if is_dark { 0xE6E7EB } else { 0x1F232C };
+            row = row.child(
+                div()
+                    .id(format!("theme-pick-{id}"))
+                    .flex_1()
+                    .min_w_0()
+                    .p_2()
+                    .rounded(px(RADIUS_CTRL + 2.0))
+                    .border_1()
+                    .when(is_opposite_default, |d| d.border_dashed())
+                    .border_color(if is_active {
+                        rgb(theme.accent_primary)
+                    } else if is_opposite_default {
+                        glass.border_strong(theme)
+                    } else {
+                        glass.border_subtle(theme)
+                    })
+                    .bg(if is_active {
+                        glass.selected_fill(theme)
+                    } else {
+                        glass.bg_window(theme)
+                    })
+                    .cursor_pointer()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .hover(move |s| s.bg(glass.hover_overlay(theme)))
+                    // Mini multi-color terminal preview card.
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(28.))
+                            .px(px(6.))
+                            .py(px(5.))
+                            .rounded(px(RADIUS_BADGE))
+                            .border_1()
+                            .border_color(preview_border)
+                            .bg(rgb(preset.tokens.bg_terminal))
+                            .flex()
+                            .flex_col()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(3.))
+                                    .child(
+                                        div()
+                                            .size(px(5.))
+                                            .rounded_full()
+                                            .bg(rgb(preset.tokens.ansi[1])),
+                                    )
+                                    .child(
+                                        div()
+                                            .size(px(5.))
+                                            .rounded_full()
+                                            .bg(rgb(preset.tokens.ansi[3])),
+                                    )
+                                    .child(
+                                        div()
+                                            .size(px(5.))
+                                            .rounded_full()
+                                            .bg(rgb(preset.tokens.ansi[2])),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        div()
+                                            .w(px(34.))
+                                            .h(px(3.))
+                                            .rounded_full()
+                                            .bg(rgb(preset.tokens.accent_primary)),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(20.))
+                                            .h(px(3.))
+                                            .rounded_full()
+                                            .bg(rgb(bar_fg))
+                                            .opacity(0.4),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_size(px(TEXT_SM))
+                                    .text_color(rgb(theme.text_primary))
+                                    .child(preset.display_name(chinese)),
+                            )
+                            .when_some(badge_text, |d, (label, active_badge)| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .px_1()
+                                        .py(px(1.))
+                                        .rounded(px(4.))
+                                        .text_size(px(9.5))
+                                        .bg(if active_badge {
+                                            glass.selected_fill(theme)
+                                        } else {
+                                            glass.hover_overlay(theme)
+                                        })
+                                        .text_color(rgb(if active_badge {
+                                            theme.accent_primary
+                                        } else {
+                                            theme.text_secondary
+                                        }))
+                                        .child(label),
+                                )
+                            }),
+                    )
+                    .on_click(move |_, _, cx| {
+                        ws_click.update(cx, |v, cx| {
+                            if is_dark {
+                                v.prefs.dark_theme = id.into();
+                                if v.prefs.theme_mode == ThemeMode::Light {
+                                    v.prefs.theme_mode = ThemeMode::Dark;
+                                }
+                            } else {
+                                v.prefs.light_theme = id.into();
+                                if v.prefs.theme_mode == ThemeMode::Dark {
+                                    v.prefs.theme_mode = ThemeMode::Light;
+                                }
+                            }
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        // Keep trailing rows aligned to the 3-column grid.
+        for _ in chunk.len()..3 {
+            row = row.child(div().flex_1().min_w_0());
+        }
+        rows = rows.child(row);
+    }
+    rows
+}
+
 impl SettingsWindow {
     pub(super) fn appearance_page(
         &self,
         theme: ThemeTokens,
         glass: LayeredGlass,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let prefs = self.workspace.read(cx).prefs.clone();
@@ -94,11 +294,11 @@ impl SettingsWindow {
         };
         let mut bd_seg = SegmentedControl::new("seg-backdrop", selected_bd)
             .size(ControlSize::Sm)
-            .segment("acrylic", "Acrylic", None);
+            .segment("acrylic", self.tr(cx, Key::BackdropAcrylic), None);
         if supports_mica {
             bd_seg = bd_seg
-                .segment("mica", "Mica", None)
-                .segment("mica_alt", "Mica Alt", None);
+                .segment("mica", self.tr(cx, Key::BackdropMica), None)
+                .segment("mica_alt", self.tr(cx, Key::BackdropMicaAlt), None);
         }
         let ws_bd = ws.clone();
         let bd_seg = bd_seg.on_change(move |val, _, cx| {
@@ -113,31 +313,30 @@ impl SettingsWindow {
             });
         });
 
-        let pct = (prefs.background_opacity * 100.0).round() as i32;
+        let pct = (prefs.background_opacity * 100.0).round();
         let ws_op = ws.clone();
-        let op_slider = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div().w(px(140.)).child(
-                    Slider::new("win-opacity", f64::from(pct))
-                        .range(40.0, 100.0)
-                        .on_change(move |val, _, cx| {
-                            ws_op.update(cx, |v, cx| {
-                                v.prefs.background_opacity = (val as f32 / 100.0).clamp(0.40, 1.0);
-                                cx.notify();
-                            });
-                        }),
-                ),
-            )
-            .child(
-                div()
-                    .w(px(36.))
-                    .text_size(px(TEXT_SM))
-                    .text_color(rgb(theme.accent_primary))
-                    .child(format!("{pct}%")),
-            );
+        let op_slider = domain_slider(
+            DomainSliderConfig {
+                id: "win-opacity",
+                visual_min: 0.0,
+                visual_max: 100.0,
+                domain_min: 40.0,
+                domain_max: 100.0,
+                step: 1.0,
+                value: pct,
+                readout: format!("{pct:.0}%"),
+                limit_notice: Some(self.tr(cx, Key::MinOpacityReached)),
+            },
+            theme,
+            move |val, _, cx| {
+                ws_op.update(cx, |v, cx| {
+                    v.prefs.background_opacity = (val / 100.0).clamp(0.40, 1.0);
+                    cx.notify();
+                });
+            },
+            window,
+            cx,
+        );
 
         let ws_blur = ws.clone();
         let ws_reduce = ws.clone();
@@ -167,7 +366,7 @@ impl SettingsWindow {
         let material_card = section_card(theme, glass, self.tr(cx, Key::WindowMaterial))
             .child(setting_line(
                 theme,
-                self.tr(cx, Key::WindowMaterial),
+                self.tr(cx, Key::BackgroundMaterial),
                 Some(self.tr(cx, Key::WindowMaterialDesc)),
                 bd_seg,
             ))
@@ -206,67 +405,40 @@ impl SettingsWindow {
                 }),
             ));
 
-        let mut grid = div().flex().flex_wrap().gap_2();
-        for preset in all_presets() {
-            let id = preset.id;
-            let active = if preset.tokens.is_dark {
-                prefs.dark_theme == id
-            } else {
-                prefs.light_theme == id
-            };
-            let ws = ws.clone();
-            let is_dark = preset.tokens.is_dark;
-            grid = grid.child(
+        let dark_presets: Vec<_> = all_presets().iter().filter(|p| p.tokens.is_dark).collect();
+        let light_presets: Vec<_> = all_presets().iter().filter(|p| !p.tokens.is_dark).collect();
+        let themes_card = section_card(theme, glass, self.tr(cx, Key::Themes))
+            .child(
                 div()
-                    .id(format!("theme-pick-{id}"))
-                    .w(px(164.))
-                    .px_2p5()
-                    .py_2()
-                    .rounded(px(RADIUS_CTRL))
-                    .border_1()
-                    .border_color(if active {
-                        rgb(theme.accent_primary)
-                    } else {
-                        glass.border_subtle(theme)
-                    })
-                    .bg(if active {
-                        glass.floating_card_bg(theme)
-                    } else {
-                        glass.bg_window(theme)
-                    })
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .hover(move |s| s.bg(glass.hover_overlay(theme)))
-                    .child(
-                        div()
-                            .size(px(18.))
-                            .flex_none()
-                            .rounded(px(RADIUS_BADGE))
-                            .border_1()
-                            .border_color(rgb(preset.tokens.accent_primary))
-                            .bg(rgb(preset.tokens.bg_terminal)),
-                    )
-                    .child(div().truncate().text_size(px(TEXT_SM)).child(preset.name))
-                    .on_click(move |_, _, cx| {
-                        ws.update(cx, |v, cx| {
-                            if is_dark {
-                                v.prefs.dark_theme = id.into();
-                                if v.prefs.theme_mode == ThemeMode::Light {
-                                    v.prefs.theme_mode = ThemeMode::Dark;
-                                }
-                            } else {
-                                v.prefs.light_theme = id.into();
-                                if v.prefs.theme_mode == ThemeMode::Dark {
-                                    v.prefs.theme_mode = ThemeMode::Light;
-                                }
-                            }
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
+                    .text_size(px(TEXT_SM))
+                    .text_color(rgb(theme.text_secondary))
+                    .child(self.tr(cx, Key::DarkTheme)),
+            )
+            .child(theme_group_grid(
+                dark_presets,
+                prefs.chinese,
+                theme,
+                glass,
+                &prefs.dark_theme,
+                &prefs.light_theme,
+                ws.clone(),
+            ))
+            .child(div().my_1().h(px(1.)).bg(glass.border_subtle(theme)))
+            .child(
+                div()
+                    .text_size(px(TEXT_SM))
+                    .text_color(rgb(theme.text_secondary))
+                    .child(self.tr(cx, Key::LightTheme)),
+            )
+            .child(theme_group_grid(
+                light_presets,
+                prefs.chinese,
+                theme,
+                glass,
+                &prefs.dark_theme,
+                &prefs.light_theme,
+                ws,
+            ));
 
         div()
             .flex()
@@ -274,13 +446,14 @@ impl SettingsWindow {
             .gap_4()
             .child(page_title(self.tr(cx, Key::AppearanceAndMaterial)))
             .child(material_card)
-            .child(section_card(theme, glass, self.tr(cx, Key::Themes)).child(grid))
+            .child(themes_card)
     }
 
     pub(super) fn terminal_page(
         &self,
         theme: ThemeTokens,
         glass: LayeredGlass,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let (prefs, shells) = {
@@ -290,9 +463,13 @@ impl SettingsWindow {
         let ws = self.workspace.clone();
 
         let mut shell_grp = div().flex().flex_wrap().gap_1p5();
-        for shell in shells {
+        for (idx, shell) in shells.into_iter().enumerate() {
             let id = shell.id.clone();
-            let active = prefs.default_shell_id == shell.id;
+            let active = if prefs.default_shell_id.is_empty() {
+                idx == 0
+            } else {
+                prefs.default_shell_id == shell.id
+            };
             let ws = ws.clone();
             shell_grp = shell_grp.child(
                 div()
@@ -308,11 +485,16 @@ impl SettingsWindow {
                         glass.border_subtle(theme)
                     })
                     .bg(if active {
-                        glass.floating_card_bg(theme)
+                        glass.selected_fill(theme)
                     } else {
                         glass.bg_window(theme)
                     })
                     .text_size(px(TEXT_MD))
+                    .text_color(rgb(if active {
+                        theme.accent_primary
+                    } else {
+                        theme.text_primary
+                    }))
                     .child(shell.name)
                     .on_click(move |_, _, cx| {
                         let id = id.clone();
@@ -347,51 +529,208 @@ impl SettingsWindow {
                 });
             });
 
+        let custom_dir_row = (prefs.start_dir_mode == StartDirMode::Custom).then(|| {
+            let input_state = self.custom_dir_input.clone();
+            let ws_path = ws.clone();
+            // Use the cached validation result updated on input change (no per-frame disk I/O).
+            let notice = match self.custom_dir_state {
+                super::CustomDirCheck::Empty => Some(self.tr(cx, Key::CustomFolderEmpty)),
+                super::CustomDirCheck::Invalid => Some(self.tr(cx, Key::CustomFolderInvalid)),
+                super::CustomDirCheck::Valid => None,
+            };
+            div()
+                .pt_1()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    PathInput::new("custom-start-dir", &self.custom_dir_input)
+                        .directories()
+                        .on_choose(move |chosen, _, cx| {
+                            let text = chosen.display().to_string();
+                            input_state.update(cx, |ti, cx| ti.set_text(text.clone(), cx));
+                            ws_path.update(cx, |v, cx| {
+                                v.prefs.custom_start_dir = text;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .when_some(notice, |d, msg| {
+                    d.child(
+                        div()
+                            .text_size(px(TEXT_SM))
+                            .text_color(rgb(theme.state_blocked))
+                            .child(msg),
+                    )
+                })
+        });
+
         let ws_fs = ws.clone();
         let ws_lh = ws.clone();
-        let fs_ctrl = div()
+        let ws_ui = ws.clone();
+        let fs_ctrl = number_unit_input(
+            NumberUnitConfig {
+                id: "term-font-size",
+                value: f64::from(prefs.font_size),
+                min: 10.0,
+                max: 22.0,
+                step: 0.5,
+                precision: 1,
+                unit: "px",
+            },
+            theme,
+            move |val, _, cx| {
+                ws_fs.update(cx, |v, cx| {
+                    v.prefs.font_size = (val as f32).clamp(10.0, 22.0);
+                    cx.notify();
+                });
+            },
+            window,
+            cx,
+        );
+        let lh_ctrl = number_unit_input(
+            NumberUnitConfig {
+                id: "term-line-height",
+                value: f64::from(prefs.line_height),
+                min: 1.15,
+                max: 1.85,
+                step: 0.05,
+                precision: 2,
+                unit: "×",
+            },
+            theme,
+            move |val, _, cx| {
+                ws_lh.update(cx, |v, cx| {
+                    v.prefs.line_height = (val as f32).clamp(1.15, 1.85);
+                    cx.notify();
+                });
+            },
+            window,
+            cx,
+        );
+        let ui_ctrl = number_unit_input(
+            NumberUnitConfig {
+                id: "ui-font-size",
+                value: f64::from(prefs.ui_font_size),
+                min: 12.0,
+                max: 16.0,
+                step: 1.0,
+                precision: 0,
+                unit: "px",
+            },
+            theme,
+            move |val, _, cx| {
+                ws_ui.update(cx, |v, cx| {
+                    v.prefs.ui_font_size = (val as f32).clamp(12.0, 16.0);
+                    cx.notify();
+                });
+            },
+            window,
+            cx,
+        );
+
+        let reduced = prefs.reduced_motion || cx.reduce_motion() || !window.is_window_active();
+        let (focused_on, pasting_on) = if reduced {
+            (true, true)
+        } else {
+            let elapsed_ms = self.workspace.read(cx).started.elapsed().as_millis();
+            window.request_animation_frame();
+            (
+                (elapsed_ms / 530).is_multiple_of(2),
+                (elapsed_ms / 320).is_multiple_of(2),
+            )
+        };
+        let preview_cursor = |color: u32, filled: bool, visible: bool, bar_w: f32| {
+            // Unfocused state matches `paint.rs`: hollow rectangular outline across all shapes.
+            if !filled {
+                return div()
+                    .w(px((prefs.font_size * 0.6).max(6.0)))
+                    .h(px(prefs.font_size * 1.15))
+                    .border_1()
+                    .border_color(crate::theme::with_alpha(color, 0.42));
+            }
+            let inner = match prefs.cursor_kind {
+                CursorKind::Bar => div()
+                    .w(px(bar_w))
+                    .h(px(prefs.font_size * 1.15))
+                    .bg(rgb(color)),
+                CursorKind::Block => div()
+                    .w(px((prefs.font_size * 0.6).max(7.0)))
+                    .h(px(prefs.font_size * 1.15))
+                    .bg(rgb(color))
+                    .opacity(0.78),
+                CursorKind::Underline => div()
+                    .w(px((prefs.font_size * 0.65).max(8.0)))
+                    .h(px(2.5))
+                    .mt(px(prefs.font_size * 0.9))
+                    .bg(rgb(color)),
+            };
+            inner.opacity(if visible { 1.0 } else { 0.0 })
+        };
+        let preview_box = div()
+            .p_3()
+            .rounded(px(RADIUS_CTRL))
+            .border_1()
+            .border_color(glass.border_subtle(theme))
+            .bg(rgb(theme.bg_terminal))
             .flex()
-            .items_center()
-            .gap_2()
+            .flex_col()
+            .gap_1p5()
+            .text_size(px(prefs.font_size))
+            .line_height(px(prefs.font_size * prefs.line_height))
             .child(
-                div().w(px(130.)).child(
-                    Slider::new("term-font-size", f64::from(prefs.font_size))
-                        .range(10.0, 22.0)
-                        .on_change(move |val, _, cx| {
-                            ws_fs.update(cx, |v, cx| {
-                                v.prefs.font_size = ((val as f32) * 2.0).round() / 2.0;
-                                cx.notify();
-                            });
-                        }),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(TEXT_SM))
+                            .text_color(rgb(theme.state_done))
+                            .child(format!("{}: ", self.tr(cx, Key::FocusedState))),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(theme.text_primary))
+                            .child("cargo check"),
+                    )
+                    .child(preview_cursor(theme.cursor, true, focused_on, 2.0)),
             )
             .child(
                 div()
-                    .w(px(40.))
-                    .text_size(px(TEXT_SM))
-                    .child(format!("{:.1}px", prefs.font_size)),
-            );
-        let lh_ctrl = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div().w(px(130.)).child(
-                    Slider::new("term-line-height", f64::from(prefs.line_height))
-                        .range(1.15, 1.85)
-                        .on_change(move |val, _, cx| {
-                            ws_lh.update(cx, |v, cx| {
-                                v.prefs.line_height = ((val as f32) * 20.0).round() / 20.0;
-                                cx.notify();
-                            });
-                        }),
-                ),
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(TEXT_SM))
+                            .text_color(rgb(theme.text_secondary))
+                            .child(format!("{}: ", self.tr(cx, Key::UnfocusedState))),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(theme.text_secondary))
+                            .child("cargo check"),
+                    )
+                    .child(preview_cursor(theme.cursor, false, true, 2.0)),
             )
             .child(
                 div()
-                    .w(px(40.))
-                    .text_size(px(TEXT_SM))
-                    .child(format!("{:.2}×", prefs.line_height)),
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(TEXT_SM))
+                            .text_color(rgb(theme.state_blocked))
+                            .child(format!("{}: ", self.tr(cx, Key::PastingState))),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(theme.text_primary))
+                            .child("paste buffer"),
+                    )
+                    .child(preview_cursor(theme.state_blocked, true, pasting_on, 3.0)),
             );
 
         let ws_cur = ws.clone();
@@ -441,10 +780,17 @@ impl SettingsWindow {
                         self.tr(cx, Key::StartDirectory),
                         Some(self.tr(cx, Key::StartDirectoryDesc)),
                         start_seg,
-                    )),
+                    ))
+                    .children(custom_dir_row),
             )
             .child(
                 section_card(theme, glass, self.tr(cx, Key::TypographyAndCursor))
+                    .child(setting_line(
+                        theme,
+                        self.tr(cx, Key::UiFontSize),
+                        None,
+                        ui_ctrl,
+                    ))
                     .child(setting_line(
                         theme,
                         self.tr(cx, Key::FontSize),
@@ -462,7 +808,8 @@ impl SettingsWindow {
                         self.tr(cx, Key::CursorStyle),
                         None,
                         cur_seg,
-                    )),
+                    ))
+                    .child(preview_box),
             )
             .child(
                 section_card(theme, glass, self.tr(cx, Key::MouseAndClipboard))
@@ -518,27 +865,28 @@ impl SettingsWindow {
         let ws = self.workspace.clone();
 
         let ws_hdr = ws.clone();
-        let hdr_val = match prefs.pane_header_mode {
+        // Reflect effective mode (so legacy `pinned=true + Auto` displays as `Show` consistently).
+        let hdr_val = match prefs.effective_pane_header_mode() {
             PaneHeaderMode::Auto => "auto",
-            PaneHeaderMode::Always => "always",
-            PaneHeaderMode::FloatingPill => "pill",
+            PaneHeaderMode::Always | PaneHeaderMode::FloatingPill => "always",
             PaneHeaderMode::Off => "off",
         };
         let hdr_seg = SegmentedControl::new("seg-pane-header", hdr_val)
             .size(ControlSize::Sm)
             .segment("auto", self.tr(cx, Key::Auto), None)
-            .segment("always", self.tr(cx, Key::Always), None)
-            .segment("pill", self.tr(cx, Key::FloatingPill), None)
+            .segment("always", self.tr(cx, Key::Show), None)
             .segment("off", self.tr(cx, Key::Off), None)
             .on_change(move |val, _, cx| {
                 let next = match val.as_ref() {
                     "always" => PaneHeaderMode::Always,
-                    "pill" => PaneHeaderMode::FloatingPill,
                     "off" => PaneHeaderMode::Off,
                     _ => PaneHeaderMode::Auto,
                 };
                 ws_hdr.update(cx, |v, cx| {
                     v.prefs.pane_header_mode = next;
+                    if next != PaneHeaderMode::Always {
+                        v.prefs.pinned = false;
+                    }
                     cx.notify();
                 });
             });
@@ -751,13 +1099,25 @@ impl SettingsWindow {
         glass: LayeredGlass,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (policy, rev, policy_error, pending_mode) = {
+        let (policy, rev, policy_error, pending_mode, status, locked_targets, has_confirm) = {
             let ws = self.workspace.read(cx);
+            let locked: Vec<(String, String)> = ws
+                .data
+                .metadata
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(_, entry)| entry["control"]["human_override_locked"] == true)
+                .map(|(k, entry)| (k.clone(), crate::workspace::format_lock_label(k, entry)))
+                .collect();
             (
                 ws.data.policy.clone(),
                 ws.data.policy_rev,
                 ws.data.policy_error.clone(),
                 !ws.data.status["pending_mode"].is_null(),
+                ws.data.status.clone(),
+                locked,
+                ws.shell.has_confirm(),
             )
         };
         let ws = self.workspace.clone();
@@ -815,6 +1175,14 @@ impl SettingsWindow {
                     });
                 }),
         ));
+        if has_confirm {
+            card = card.child(
+                div()
+                    .text_size(px(TEXT_SM))
+                    .text_color(rgb(theme.state_blocked))
+                    .child(self.tr(cx, Key::ConfirmInMainWindow)),
+            );
+        }
 
         let ws_cli = ws.clone();
         let p_cli = policy.clone();
@@ -864,6 +1232,7 @@ impl SettingsWindow {
 
         if cfg!(windows) {
             let p_tray = policy.clone();
+            let ws_tray = ws.clone();
             card = card.child(setting_line(
                 theme,
                 self.tr(cx, Key::ServiceTrayIcon),
@@ -875,7 +1244,7 @@ impl SettingsWindow {
                         }
                         let mut next = p_tray.clone();
                         next.service_ui.show_tray_icon = on;
-                        ws.update(cx, |v, _| {
+                        ws_tray.update(cx, |v, _| {
                             v.send.send(Command::Action(Action::PolicyUpdate {
                                 expected_rev: rev,
                                 policy: next.clone(),
@@ -886,11 +1255,146 @@ impl SettingsWindow {
             ));
         }
 
+        let mut controls = section_card(theme, glass, self.tr(cx, Key::ServiceControls));
+        if locked_targets.is_empty() {
+            controls = controls.child(
+                div()
+                    .text_size(px(TEXT_SM))
+                    .text_color(rgb(theme.text_secondary))
+                    .child(self.tr(cx, Key::NoManualLocks)),
+            );
+        } else {
+            for (target, label) in locked_targets {
+                let id_click = target.clone();
+                let ws_hb = ws.clone();
+                controls = controls.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(TEXT_SM))
+                                .text_color(rgb(theme.text_primary))
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .id(format!("set-handback-{target}"))
+                                .flex_none()
+                                .cursor_pointer()
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(RADIUS_CTRL))
+                                .border_1()
+                                .border_color(glass.border_strong(theme))
+                                .bg(glass.selected_fill(theme))
+                                .text_size(px(TEXT_SM))
+                                .text_color(rgb(theme.accent_primary))
+                                .child(self.tr(cx, Key::HandBack))
+                                .on_click(move |_, _, cx| {
+                                    ws_hb.update(cx, |v, _| {
+                                        v.send.send(Command::Action(Action::AccessHandback {
+                                            target: id_click.clone(),
+                                        }));
+                                    });
+                                }),
+                        ),
+                );
+            }
+        }
+        if status["drain"] == "wait" {
+            let remaining = status["active"].as_u64().unwrap_or_default();
+            let ws_cancel = ws.clone();
+            let ws_term = ws.clone();
+            controls = controls
+                .child(div().h(px(1.)).bg(glass.border_subtle(theme)))
+                .child(
+                    div()
+                        .text_size(px(TEXT_SM))
+                        .text_color(rgb(theme.state_blocked))
+                        .child(format!(
+                            "{} · {remaining}",
+                            self.tr(cx, Key::WaitingForTerminalsToExit)
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("set-stop-cancel")
+                                .cursor_pointer()
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(RADIUS_CTRL))
+                                .border_1()
+                                .border_color(glass.border_strong(theme))
+                                .bg(glass.bg_window(theme))
+                                .text_size(px(TEXT_SM))
+                                .child(self.tr(cx, Key::CancelWait))
+                                .on_click(move |_, _, cx| {
+                                    ws_cancel.update(cx, |v, _| {
+                                        v.send.send(Command::Action(Action::StopCancel));
+                                    });
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("set-stop-terminate")
+                                .cursor_pointer()
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(RADIUS_CTRL))
+                                .border_1()
+                                .border_color(crate::theme::with_alpha(theme.state_error, 0.35))
+                                .bg(crate::theme::with_alpha(theme.state_error, 0.14))
+                                .text_size(px(TEXT_SM))
+                                .text_color(rgb(theme.state_error))
+                                .child(self.tr(cx, Key::TerminateAllWorkAndStop))
+                                .on_click(move |_, _, cx| {
+                                    ws_term.update(cx, |v, _| {
+                                        v.send.send(Command::Action(Action::StopTerminate));
+                                    });
+                                }),
+                        ),
+                );
+        } else if status["provider_mode"] == "service" && status["state"] == "ready" {
+            let ws_stop = ws.clone();
+            controls = controls
+                .child(div().h(px(1.)).bg(glass.border_subtle(theme)))
+                .child(
+                    div()
+                        .id("set-stop-wait")
+                        .cursor_pointer()
+                        .self_start()
+                        .px_2p5()
+                        .py_1()
+                        .rounded(px(RADIUS_CTRL))
+                        .border_1()
+                        .border_color(glass.border_strong(theme))
+                        .bg(glass.bg_window(theme))
+                        .text_size(px(TEXT_SM))
+                        .child(self.tr(cx, Key::StopServiceWhenWorkEnds))
+                        .on_click(move |_, _, cx| {
+                            ws_stop.update(cx, |v, _| {
+                                v.send.send(Command::Action(Action::StopWait));
+                            });
+                        }),
+                );
+        }
+
         div()
             .flex()
             .flex_col()
             .gap_4()
             .child(page_title(self.tr(cx, Key::ProviderAndSecurity)))
             .child(card)
+            .child(controls)
     }
 }

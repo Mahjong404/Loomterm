@@ -2,6 +2,13 @@
 //! shaping so fallback fonts cannot move subsequent cells.
 use super::{Metrics, ThemeTokens, pictures, position, selection::Selection};
 use crate::theme::{CursorKind, with_alpha};
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum CursorVisual {
+    Focused { visible: bool },
+    Unfocused,
+    Pasting { visible: bool },
+}
 use gpui::{
     Bounds, FontStyle, FontWeight, Pixels, Point, TextRun, Window, fill, point, px, rgb, size,
 };
@@ -143,7 +150,7 @@ impl Painter<'_> {
                     let w = cell.width * (e - s) as f32;
                     self.window.paint_quad(fill(
                         Bounds::new(at, size(w, cell.height)),
-                        with_alpha(self.theme.selection_bg, 0.65),
+                        with_alpha(self.theme.selection_bg, 0.78),
                     ));
                 }
             }
@@ -253,27 +260,53 @@ impl Painter<'_> {
         cursor: Option<(usize, usize)>,
         marked: &str,
         kind: CursorKind,
+        visual: CursorVisual,
     ) {
         let Some(cursor) = cursor else { return };
         let cell = self.metrics.cell;
         let at = position(self.bounds.origin, cell, cursor);
         if marked.is_empty() {
-            match kind {
-                CursorKind::Bar => self.window.paint_quad(fill(
-                    Bounds::new(at, size(px(2.0), cell.height)),
-                    rgb(self.theme.cursor),
-                )),
-                CursorKind::Block => self.window.paint_quad(fill(
-                    Bounds::new(at, size(cell.width, cell.height)),
-                    with_alpha(self.theme.cursor, 0.72),
-                )),
-                CursorKind::Underline => self.window.paint_quad(fill(
-                    Bounds::new(
-                        at + point(px(0.), cell.height - px(2.5)),
-                        size(cell.width, px(2.5)),
-                    ),
-                    rgb(self.theme.cursor),
-                )),
+            match visual {
+                CursorVisual::Unfocused => {
+                    // Calm hollow outline on unfocused panes so active focus stays unmistakable.
+                    self.window.paint_quad(gpui::outline(
+                        Bounds::new(at, size(cell.width.max(px(6.)), cell.height)),
+                        with_alpha(self.theme.cursor, 0.42),
+                        gpui::BorderStyle::Solid,
+                    ));
+                }
+                CursorVisual::Focused { visible } | CursorVisual::Pasting { visible } => {
+                    if !visible {
+                        return;
+                    }
+                    let base_color = if matches!(visual, CursorVisual::Pasting { .. }) {
+                        self.theme.state_blocked
+                    } else {
+                        self.theme.cursor
+                    };
+                    let width_bar = if matches!(visual, CursorVisual::Pasting { .. }) {
+                        px(3.0)
+                    } else {
+                        px(2.0)
+                    };
+                    match kind {
+                        CursorKind::Bar => self.window.paint_quad(fill(
+                            Bounds::new(at, size(width_bar, cell.height)),
+                            rgb(base_color),
+                        )),
+                        CursorKind::Block => self.window.paint_quad(fill(
+                            Bounds::new(at, size(cell.width, cell.height)),
+                            with_alpha(base_color, 0.78),
+                        )),
+                        CursorKind::Underline => self.window.paint_quad(fill(
+                            Bounds::new(
+                                at + point(px(0.), cell.height - px(2.5)),
+                                size(cell.width, px(2.5)),
+                            ),
+                            rgb(base_color),
+                        )),
+                    }
+                }
             }
         } else {
             let text = marked.replace(['\r', '\n'], " ");

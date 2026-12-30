@@ -18,7 +18,8 @@ use crate::{
 use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, ElementInputHandler, Font, FontFeatures,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement,
-    Pixels, Point, ScrollDelta, ScrollEvent, Size, Styled, Window, canvas, div, point, px, size,
+    Pixels, Point, ScrollDelta, ScrollEvent, Size, StatefulInteractiveElement, Styled, Window,
+    canvas, div, point, px, size,
 };
 use loom_api::SearchResult;
 use selection::{CellPos, Selection};
@@ -71,11 +72,17 @@ pub(crate) struct ImeState {
 struct Surface {
     seen: bool,
     wheel: f32,
+    wheel_pending: f32,
     resize: Option<(u16, u16)>,
     pictures: pictures::Pictures,
 }
 
 impl ImeState {
+    pub(crate) fn clear_preedit(&mut self) {
+        self.marked.clear();
+        self.selected = 0..0;
+    }
+
     pub(crate) fn begin_frame(&mut self, window: &mut Window) {
         self.panes.retain(|_, pane| {
             if std::mem::take(&mut pane.seen) {
@@ -186,6 +193,8 @@ impl Surface {
 
 #[allow(clippy::too_many_arguments)]
 pub fn terminal_canvas(
+    tab_id: String,
+    pane_id: String,
     frame: Arc<Frame>,
     theme: ThemeTokens,
     _glass: LayeredGlass,
@@ -196,6 +205,7 @@ pub fn terminal_canvas(
     line_height: f32,
     cursor_kind: CursorKind,
     search: Option<SearchResult>,
+    scroll_tail_tip: &'static str,
     send: Dispatch,
     window: &mut Window,
     cx: &mut Context<WorkspaceView>,
@@ -218,9 +228,40 @@ pub fn terminal_canvas(
         frame.grid.lines,
         theme,
         send.clone(),
+        window,
         cx,
     );
-    let wheel = cx.listener(move |view, event: &ScrollEvent, _, cx| {
+    let return_tail_pill = (frame.grid.offset > 0).then(|| {
+        let t_tail = target.clone();
+        let s_tail = send.clone();
+        let offset = frame.grid.offset;
+        div()
+            .id(format!("term-tail-{target}"))
+            .absolute()
+            .bottom(px(10.))
+            .right(px(14.))
+            .px_2()
+            .py(px(2.))
+            .rounded_full()
+            .border_1()
+            .border_color(crate::theme::with_alpha(theme.state_blocked, 0.45))
+            .bg(crate::theme::with_alpha(theme.bg_surface, 0.85))
+            .text_size(px(11.))
+            .text_color(gpui::rgb(theme.state_blocked))
+            .cursor_pointer()
+            .tooltip(ely_gpui_component::primitives::Tooltip::text(
+                scroll_tail_tip,
+            ))
+            .on_click(move |_, _, cx| {
+                s_tail.send(Command::Input(
+                    t_tail.clone(),
+                    TerminalInput::ScrollAbsolute(0),
+                ));
+                cx.stop_propagation();
+            })
+            .child(format!("↓ +{offset}"))
+    });
+    let wheel = cx.listener(move |view, event: &ScrollEvent, window, cx| {
         if view.blocked() {
             return;
         }
@@ -231,16 +272,43 @@ pub fn terminal_canvas(
         let Some(pane) = view.ime.panes.get_mut(&target) else {
             return;
         };
-        pane.wheel += lines;
-        let delta = pane.wheel.trunc() as i32;
-        pane.wheel -= delta as f32;
-        if delta != 0 {
-            view.send
-                .send(Command::Input(target.clone(), TerminalInput::Scroll(delta)));
+        if view.prefs.reduced_motion || cx.reduce_motion() || !window.is_window_active() {
+            pane.wheel += lines;
+            pane.wheel_pending = 0.0;
+            let delta = pane.wheel.trunc() as i32;
+            pane.wheel -= delta as f32;
+            if delta != 0 {
+                view.send
+                    .send(Command::Input(target.clone(), TerminalInput::Scroll(delta)));
+            }
+        } else {
+            // Smoothly distribute incoming wheel delta across frames (~140ms easing).
+            pane.wheel_pending = (pane.wheel_pending + lines).clamp(-120.0, 120.0);
+            let step = pane.wheel_pending * 0.42;
+            pane.wheel += if pane.wheel_pending.abs() < 0.65 {
+                let rest = pane.wheel_pending;
+                pane.wheel_pending = 0.0;
+                rest
+            } else {
+                pane.wheel_pending -= step;
+                step
+            };
+            let delta = pane.wheel.trunc() as i32;
+            pane.wheel -= delta as f32;
+            if delta != 0 {
+                view.send
+                    .send(Command::Input(target.clone(), TerminalInput::Scroll(delta)));
+            }
+            if pane.wheel_pending.abs() > 0.05 {
+                window.request_animation_frame();
+            }
         }
         cx.stop_propagation();
     });
+    let surface_id = format!("term-surface-{}", frame.target);
+    let target_out = target_up.clone();
     div()
+        .id(surface_id)
         .relative()
         .size_full()
         .overflow_hidden()
@@ -284,46 +352,75 @@ pub fn terminal_canvas(
                     2 => {
                         if let Some(line) = frame_down.grid.rows.get(pos.row) {
                             let (s, e) = selection::word_bounds_at(line, pos.col);
+                            let anchor = CellPos {
+                                row: pos.row,
+                                col: s,
+                            };
+                            let head = CellPos {
+                                row: pos.row,
+                                col: e,
+                            };
                             view.ime.selection = Some(Selection {
                                 target: target_down.clone(),
-                                anchor: CellPos {
-                                    row: pos.row,
-                                    col: s,
-                                },
-                                head: CellPos {
-                                    row: pos.row,
-                                    col: e,
-                                },
+                                anchor,
+                                head,
+                                revision: frame_down.grid.revision,
+                                dims: (frame_down.grid.columns, frame_down.grid.lines),
+                                offset: frame_down.grid.offset,
+                                fingerprint: selection::rows_fingerprint(
+                                    &frame_down.grid,
+                                    anchor,
+                                    head,
+                                ),
                             });
                             view.ime.dragging_selection = false;
-                            cx.notify();
                         }
                     }
                     3 => {
+                        let anchor = CellPos {
+                            row: pos.row,
+                            col: 0,
+                        };
+                        let head = CellPos {
+                            row: pos.row,
+                            col: frame_down.grid.columns,
+                        };
                         view.ime.selection = Some(Selection {
                             target: target_down.clone(),
-                            anchor: CellPos {
-                                row: pos.row,
-                                col: 0,
-                            },
-                            head: CellPos {
-                                row: pos.row,
-                                col: frame_down.grid.columns,
-                            },
+                            anchor,
+                            head,
+                            revision: frame_down.grid.revision,
+                            dims: (frame_down.grid.columns, frame_down.grid.lines),
+                            offset: frame_down.grid.offset,
+                            fingerprint: selection::rows_fingerprint(
+                                &frame_down.grid,
+                                anchor,
+                                head,
+                            ),
                         });
                         view.ime.dragging_selection = false;
-                        cx.notify();
                     }
                     _ => {
                         view.ime.selection = Some(Selection {
                             target: target_down.clone(),
                             anchor: pos,
                             head: pos,
+                            revision: frame_down.grid.revision,
+                            dims: (frame_down.grid.columns, frame_down.grid.lines),
+                            offset: frame_down.grid.offset,
+                            fingerprint: selection::rows_fingerprint(&frame_down.grid, pos, pos),
                         });
                         view.ime.dragging_selection = true;
-                        cx.notify();
                     }
                 }
+                // Select clicked pane WITHOUT wiping the brand-new selection, and stop bubbling to leaf.
+                view.focus_pane_for_selection(tab_id.clone(), pane_id.clone(), cx);
+                if !frame_down.control {
+                    view.send
+                        .send(Command::TakeControl(frame_down.target.clone()));
+                }
+                cx.stop_propagation();
+                cx.notify();
             }),
         )
         .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
@@ -342,6 +439,8 @@ pub fn terminal_canvas(
                     && sel.target == target_move
                 {
                     sel.head = pos;
+                    sel.fingerprint =
+                        selection::rows_fingerprint(&frame_move.grid, sel.anchor, sel.head);
                     cx.notify();
                 }
                 return;
@@ -379,17 +478,67 @@ pub fn terminal_canvas(
                 }
             }),
         )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(move |view, _, _, cx| {
+                if view.ime.dragging_selection {
+                    view.ime.dragging_selection = false;
+                    if let Some(sel) = &view.ime.selection
+                        && sel.target == target_out
+                    {
+                        if sel.is_empty() {
+                            view.ime.selection = None;
+                        } else if view.prefs.copy_on_select {
+                            view.copy_active_selection(cx);
+                        }
+                    }
+                    cx.notify();
+                }
+            }),
+        )
         .child(
             canvas(
                 move |bounds, window, cx| {
                     fit.update(cx, |view, _| {
                         let grid = &projection.grid;
-                        let blocked = view.blocked();
+                        let blocked = view.blocked() || view.popup_open();
                         view.ime
                             .last_grid_bounds
                             .insert(projection.target.clone(), bounds);
+                        if let Some(sel) = &view.ime.selection
+                            && sel.target == projection.target
+                            && !selection::selection_valid_for(sel, &projection.target, grid)
+                        {
+                            view.ime.selection = None;
+                            view.ime.dragging_selection = false;
+                        }
                         let pane = view.ime.panes.entry(projection.target.clone()).or_default();
                         pane.seen = true;
+                        if pane.wheel_pending.abs() > 0.05 {
+                            if view.prefs.reduced_motion || !window.is_window_active() {
+                                pane.wheel += pane.wheel_pending;
+                                pane.wheel_pending = 0.0;
+                            } else {
+                                let step = pane.wheel_pending * 0.42;
+                                pane.wheel += if pane.wheel_pending.abs() < 0.65 {
+                                    let rest = pane.wheel_pending;
+                                    pane.wheel_pending = 0.0;
+                                    rest
+                                } else {
+                                    pane.wheel_pending -= step;
+                                    step
+                                };
+                                window.request_animation_frame();
+                            }
+                            let delta = pane.wheel.trunc() as i32;
+                            pane.wheel -= delta as f32;
+                            if delta != 0 {
+                                send.send(Command::Input(
+                                    projection.target.clone(),
+                                    TerminalInput::Scroll(delta),
+                                ));
+                            }
+                        }
                         let next_ext = extent(bounds.size, cell);
                         if let Some(resize) =
                             pane.resize(projection.control, next_ext, (grid.columns, grid.lines))
@@ -424,17 +573,20 @@ pub fn terminal_canvas(
                 },
                 move |bounds, images, window, cx| {
                     let view = input.read(cx);
-                    let accepts = active && frame.control && !view.blocked() && !view.find.open;
+                    let accepts = active
+                        && frame.control
+                        && !view.blocked()
+                        && !view.popup_open()
+                        && !view.find.open;
                     let marked = if accepts {
                         view.ime.marked.as_str()
                     } else {
                         ""
                     };
-                    let sel = view
-                        .ime
-                        .selection
-                        .as_ref()
-                        .filter(|s| s.target == frame.target && !s.is_empty());
+                    let sel =
+                        view.ime.selection.as_ref().filter(|s| {
+                            selection::selection_valid_for(s, &frame.target, &frame.grid)
+                        });
                     let hover_url = view
                         .ime
                         .hovered_url
@@ -465,6 +617,39 @@ pub fn terminal_canvas(
                             (bounds.size.height - px(PAD_Y * 2.0)).max(px(1.0)),
                         ),
                     );
+                    let cursor_visual = if !accepts || !window.is_window_active() {
+                        paint::CursorVisual::Unfocused
+                    } else if frame.grid.cursor.is_none()
+                        || view.prefs.reduced_motion
+                        || cx.reduce_motion()
+                        || !window.is_visible()
+                    {
+                        paint::CursorVisual::Focused { visible: true }
+                    } else {
+                        let now = std::time::Instant::now();
+                        let is_pasting = view
+                            .pasting_target
+                            .as_ref()
+                            .is_some_and(|(t, until)| *t == frame.target && *until > now);
+                        let idle = now.saturating_duration_since(view.last_keystroke);
+                        if is_pasting {
+                            window.request_animation_frame();
+                            let phase_ms = (now.duration_since(view.started).as_millis() / 320) % 2;
+                            paint::CursorVisual::Pasting {
+                                visible: phase_ms == 0,
+                            }
+                        } else if idle < std::time::Duration::from_millis(500) {
+                            window.request_animation_frame();
+                            paint::CursorVisual::Focused { visible: true }
+                        } else {
+                            // Crisp native terminal blink (530ms on / 530ms off).
+                            window.request_animation_frame();
+                            let elapsed_ms = idle.as_millis().saturating_sub(500);
+                            paint::CursorVisual::Focused {
+                                visible: (elapsed_ms / 530).is_multiple_of(2),
+                            }
+                        }
+                    };
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         let mut painter = paint::Painter {
                             metrics: &metrics,
@@ -473,19 +658,16 @@ pub fn terminal_canvas(
                             window,
                         };
                         painter.draw(&frame.grid, &images, sel, search.as_ref(), hover_url);
-                        if accepts {
-                            painter.cursor(frame.grid.cursor, marked, cursor_kind);
-                        }
+                        painter.cursor(frame.grid.cursor, marked, cursor_kind, cursor_visual);
                         if let Some(warning) = warning {
                             painter.warning(warning);
-                        } else if frame.grid.offset > 0 {
-                            painter.warning(&format!("↑ {}", frame.grid.offset));
                         }
                     });
                 },
             )
             .size_full(),
         )
+        .children(return_tail_pill)
         .children(scroll_bar)
 }
 

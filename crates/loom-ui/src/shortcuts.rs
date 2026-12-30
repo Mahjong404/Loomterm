@@ -179,11 +179,14 @@ impl WorkspaceView {
             ShortcutCommand::PrevPane => self.step_pane(false, cx),
             ShortcutCommand::ZoomPane => {
                 if !self.pane.is_empty() {
-                    self.shell.zoom = if self.shell.zoom.as_ref() == Some(&self.pane) {
-                        None
+                    let animated = !self.prefs.reduced_motion
+                        && !cx.reduce_motion()
+                        && window.is_window_active();
+                    if self.shell.zoom.as_ref() == Some(&self.pane) {
+                        self.shell.start_zoom(None, animated);
                     } else {
-                        Some(self.pane.clone())
-                    };
+                        self.shell.start_zoom(Some(self.pane.clone()), animated);
+                    }
                     cx.notify();
                 }
             }
@@ -205,11 +208,11 @@ impl WorkspaceView {
             ShortcutCommand::OpenSettings => self.open_settings_window(cx),
             ShortcutCommand::Find => self.open_find_bar(window, cx),
             ShortcutCommand::ZoomIn => {
-                self.prefs.font_size = (self.prefs.font_size + 1.0).min(24.0);
+                self.prefs.font_size = (self.prefs.font_size + 1.0).min(22.0);
                 cx.notify();
             }
             ShortcutCommand::ZoomOut => {
-                self.prefs.font_size = (self.prefs.font_size - 1.0).max(9.0);
+                self.prefs.font_size = (self.prefs.font_size - 1.0).max(10.0);
                 cx.notify();
             }
             ShortcutCommand::ZoomReset => {
@@ -251,7 +254,20 @@ impl WorkspaceView {
             .active_target()
             .is_some_and(|t| self.data.metadata[t]["running"] == true);
         if running {
-            self.shell.confirm_pane(target, revision);
+            let (title, cwd) = self
+                .active_target()
+                .map(|tid| {
+                    let meta = &self.data.metadata[tid.as_str()];
+                    let title = meta["title"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(tid.as_str())
+                        .to_owned();
+                    let cwd = meta["cwd"].as_str().unwrap_or("").to_owned();
+                    (title, cwd)
+                })
+                .unwrap_or_default();
+            self.shell.confirm_pane_named(target, revision, title, cwd);
             cx.notify();
         } else {
             self.send.send(Command::Action(Action::PaneClose {

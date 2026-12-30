@@ -1,26 +1,62 @@
 //! Floating Ctrl+Shift+F / Cmd+F terminal find bar inside the active pane.
-//! Consumes keystrokes strictly while open so nothing leaks into the shell.
+//! Uses Ely's `TextInput` for full Chinese IME, selection, and paste support,
+//! and displays `2048+` when search hits reach the projection cap.
 use crate::{
     Command, WorkspaceView,
     i18n::Key,
-    ui_tokens::{POPOVER_MS, RADIUS_BADGE, TEXT_MD, TEXT_SM, popover_surface, spring_soft},
+    theme::with_alpha,
+    ui_tokens::{
+        POPOVER_MS, RADIUS_BADGE, RADIUS_CTRL, TEXT_MD, TEXT_SM, popover_surface, spring_soft,
+    },
 };
 use ely_gpui_component::{
+    forms::TextInput,
     primitives::{Icon, IconName},
     theme::IconSize,
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px, rgb,
+    AnyElement, AppContext, Context, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, Window, div, linear_color_stop,
+    linear_gradient, prelude::FluentBuilder, px, rgb,
 };
-use std::time::Duration;
+use std::time::Instant;
+
+const SEARCH_CAP: usize = 2048;
 
 impl WorkspaceView {
-    pub(crate) fn open_find_bar(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_find_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.find.open {
+            self.find.opened_at = Some(Instant::now());
+        }
         self.find.open = true;
         self.find.target = self.active_target();
         self.find.index = 0;
+        let initial = self.find.query.clone();
+        let placeholder = self.tr(Key::FindPlaceholder);
+        if self.find.input.is_none() {
+            let ti = cx.new(|cx| {
+                let mut input = TextInput::new(window, cx).placeholder(placeholder);
+                if !initial.is_empty() {
+                    input.set_text(initial, cx);
+                }
+                input
+            });
+            cx.observe(&ti, |v, state, cx| {
+                let next = state.read(cx).text().to_owned();
+                if v.find.open && v.find.query != next {
+                    v.find.query = next;
+                    v.find.index = 0;
+                    v.dispatch_search();
+                    cx.notify();
+                }
+            })
+            .detach();
+            self.find.input = Some(ti);
+        }
+        if let Some(ti) = &self.find.input {
+            let fh = ti.read(cx).focus_handle(cx);
+            window.focus(&fh, cx);
+        }
         if !self.find.query.is_empty() {
             self.dispatch_search();
         }
@@ -28,9 +64,14 @@ impl WorkspaceView {
     }
 
     pub(crate) fn close_find_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let old_target = self.find.target.take().or_else(|| self.active_target());
         self.find.open = false;
-        self.find.target = None;
-        if let Some(target) = self.active_target() {
+        self.find.opened_at = None;
+        self.find.index = 0;
+        if let Some(target) = old_target {
+            std::sync::Arc::make_mut(&mut self.data)
+                .search
+                .remove(&target);
             self.send.send(Command::Search {
                 target,
                 query: String::new(),
@@ -43,7 +84,7 @@ impl WorkspaceView {
     }
 
     fn dispatch_search(&self) {
-        let Some(target) = self.find.target.clone().or_else(|| self.active_target()) else {
+        let Some(target) = self.find.target.clone() else {
             return;
         };
         let index = (!self.find.query.is_empty()).then_some(self.find.index);
@@ -57,8 +98,10 @@ impl WorkspaceView {
 
     fn step_search(&mut self, delta: isize, cx: &mut Context<Self>) {
         let total = self
-            .active_target()
-            .and_then(|t| self.data.search.get(&t))
+            .find
+            .target
+            .as_ref()
+            .and_then(|t| self.data.search.get(t))
             .map_or(0, |r| r.total);
         if total == 0 {
             return;
@@ -82,81 +125,137 @@ impl WorkspaceView {
             window.prevent_default();
             return;
         }
-        match key.as_str() {
-            "enter" => {
-                self.step_search(if m.shift { -1 } else { 1 }, cx);
-            }
-            "backspace" => {
-                self.find.query.pop();
-                self.find.index = 0;
-                self.dispatch_search();
-                cx.notify();
-            }
-            _ => {
-                if !m.control && !m.alt && !m.platform {
-                    if let Some(ch) = k.key_char.as_deref() {
-                        if !ch.chars().any(char::is_control) {
-                            self.find.query.push_str(ch);
-                            self.find.index = 0;
-                            self.dispatch_search();
-                            cx.notify();
-                        }
-                    } else if key.chars().count() == 1 {
-                        self.find.query.push_str(&key);
-                        self.find.index = 0;
-                        self.dispatch_search();
-                        cx.notify();
-                    }
-                }
-            }
+        if key == "enter" {
+            self.step_search(if m.shift { -1 } else { 1 }, cx);
+            cx.stop_propagation();
+            window.prevent_default();
         }
-        cx.stop_propagation();
-        window.prevent_default();
     }
 
-    pub(crate) fn find_bar_overlay(&self, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn find_bar_overlay(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = self.theme;
         let glass = self.glass();
+        let Some(input_entity) = self.find.input.clone() else {
+            return div().into_any_element();
+        };
+        let input_focused = input_entity.read(cx).focus_handle(cx).is_focused(window);
+        // One-shot entrance driven by `opened_at` so window blur/refocus never resets opacity to 0.
+        let (bar_opacity, bar_top) =
+            if self.prefs.reduced_motion || cx.reduce_motion() || !window.is_window_active() {
+                (1.0, 10.0)
+            } else if let Some(started) = self.find.opened_at {
+                let p =
+                    (started.elapsed().as_secs_f32() * 1000.0 / POPOVER_MS as f32).clamp(0.0, 1.0);
+                if p < 1.0 {
+                    window.request_animation_frame();
+                }
+                let s = spring_soft(p);
+                (p, 10.0 - 8.0 * (1.0 - s))
+            } else {
+                (1.0, 10.0)
+            };
+        let input_bg = if t.is_dark {
+            with_alpha(t.bg_terminal, 0.92)
+        } else {
+            rgb(t.bg_terminal)
+        };
+        let fade_opaque = with_alpha(t.bg_terminal, 0.96);
+        let fade_clear = with_alpha(t.bg_terminal, 0.0);
+        let input_box =
+            div()
+                .relative()
+                .w(px(184.))
+                .h(px(26.))
+                .px(px(7.))
+                .flex()
+                .items_center()
+                .rounded(px(RADIUS_CTRL - 2.))
+                .border_1()
+                .border_color(if input_focused {
+                    rgb(t.accent_primary)
+                } else {
+                    glass.border_strong(t)
+                })
+                .bg(input_bg)
+                .overflow_hidden()
+                .text_size(px(TEXT_MD))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(input_entity),
+                )
+                // Find-bar-only subtle left/right edge fade masks for long scrolled queries.
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(12.))
+                        .bg(linear_gradient(
+                            90.,
+                            linear_color_stop(fade_opaque, 0.0),
+                            linear_color_stop(fade_clear, 1.0),
+                        )),
+                )
+                .child(div().absolute().right_0().top_0().bottom_0().w(px(12.)).bg(
+                    linear_gradient(
+                        270.,
+                        linear_color_stop(fade_opaque, 0.0),
+                        linear_color_stop(fade_clear, 1.0),
+                    ),
+                ));
         let result = self
-            .active_target()
-            .and_then(|id| self.data.search.get(&id));
+            .find
+            .target
+            .as_ref()
+            .filter(|_| !self.find.query.is_empty())
+            .and_then(|id| {
+                let res = self.data.search.get(id)?;
+                let frame = self.data.frames.get(id)?;
+                if res.total > 0
+                    && res.match_offset.is_some()
+                    && res.match_offset != Some(frame.grid.offset)
+                {
+                    return Some((res, true));
+                }
+                Some((res, false))
+            });
         let count_text = match result {
-            Some(r) if r.total > 0 => {
+            Some((r, true)) if r.total >= SEARCH_CAP => {
+                format!("{}/2048+", r.current.unwrap_or(0) + 1)
+            }
+            Some((r, true)) => format!("{}/{}", r.current.unwrap_or(0) + 1, r.total),
+            Some((r, false)) if r.total >= SEARCH_CAP => {
+                format!("{}/2048+", r.current.unwrap_or(0) + 1)
+            }
+            Some((r, false)) if r.total > 0 => {
                 format!("{}/{}", r.current.unwrap_or(0) + 1, r.total)
             }
             _ => self.tr(Key::NoMatches).to_owned(),
-        };
-        let query_empty = self.find.query.is_empty();
-        let display = if query_empty {
-            self.tr(Key::FindPlaceholder).to_owned()
-        } else {
-            self.find.query.clone()
         };
         popover_surface(t, glass)
             .id("find-bar-overlay")
             .occlude()
             .absolute()
-            .top(px(10.))
+            .top(px(bar_top))
             .right(px(14.))
+            .opacity(bar_opacity)
             .flex()
             .items_center()
             .gap_1()
-            .px_2p5()
-            .py_1p5()
+            .px_2()
+            .py_1()
             .text_size(px(TEXT_MD))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .w(px(150.))
-                    .truncate()
-                    .text_color(rgb(if query_empty {
-                        t.text_secondary
-                    } else {
-                        t.text_primary
-                    }))
-                    .child(display),
-            )
+            .child(input_box)
             .child(
                 div()
                     .text_size(px(TEXT_SM))
@@ -222,14 +321,6 @@ impl WorkspaceView {
                     .hover(move |s| s.bg(glass.hover_overlay(t)))
                     .child(Icon::new(IconName::X).size(IconSize::Xs))
                     .on_click(cx.listener(|v, _, window, cx| v.close_find_bar(window, cx))),
-            )
-            .with_animation(
-                "find-bar-enter",
-                Animation::new(Duration::from_millis(POPOVER_MS)),
-                |d, t| {
-                    let s = spring_soft(t);
-                    d.opacity(t.clamp(0.0, 1.0)).top(px(10. - 8. * (1. - s)))
-                },
             )
             .into_any_element()
     }

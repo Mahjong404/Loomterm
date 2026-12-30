@@ -2,7 +2,14 @@
 //! overlay builders, floating capsule active state, and interruptible spring
 //! motion helpers.
 use crate::theme::{LayeredGlass, ThemeTokens};
-use gpui::{Div, Hsla, Styled, div, prelude::FluentBuilder, px, rgb, rgba};
+use ely_gpui_component::{
+    primitives::{Icon, IconName},
+    theme::IconSize,
+};
+use gpui::{
+    Div, ElementId, Hsla, InteractiveElement, ParentElement, Stateful, Styled, div,
+    prelude::FluentBuilder, px, rgb, rgba,
+};
 use std::time::{Duration, Instant};
 
 // Three-level corner radius scale.
@@ -17,7 +24,6 @@ pub const TEXT_BASE: f32 = 13.0;
 
 // Spring-damped motion personality (Option B: 180–240ms subtle overshoot).
 pub const POPOVER_MS: u64 = 180;
-pub const PAGE_MS: u64 = 210;
 pub const RAIL_MS: u64 = 220;
 pub const STATUS_SWAP_MS: u64 = 180;
 
@@ -146,6 +152,109 @@ pub fn apply_floating_capsule(
 pub fn modal_scrim(alpha: f32) -> gpui::Rgba {
     let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
     rgba((0x080A12 << 8) | a)
+}
+
+/// Clamps a context menu position inside the visible viewport with 8px margin.
+pub fn clamp_popup_pos(
+    x: f32,
+    y: f32,
+    menu_w: f32,
+    menu_h: f32,
+    vp_w: f32,
+    vp_h: f32,
+) -> (f32, f32) {
+    let max_x = (vp_w - menu_w - 8.0).max(8.0);
+    let max_y = (vp_h - menu_h - 8.0).max(8.0);
+    let rx = if x + menu_w > vp_w - 8.0 && x >= menu_w {
+        x - menu_w
+    } else {
+        x
+    };
+    let ry = if y + menu_h > vp_h - 8.0 && y >= menu_h {
+        y - menu_h
+    } else {
+        y
+    };
+    (rx.clamp(8.0, max_x), ry.clamp(8.0, max_y))
+}
+
+#[cfg(test)]
+mod popup_tests {
+    use super::*;
+
+    #[test]
+    fn clamp_popup_pos_keeps_tall_menu_inside_min_viewport() {
+        let vp_w = 420.0_f32;
+        let vp_h = 320.0_f32;
+        let max_h = (vp_h - 16.0).max(120.0);
+        let est_h = 340.0_f32.min(max_h);
+        let (x, y) = clamp_popup_pos(415.0, 315.0, 224.0, est_h, vp_w, vp_h);
+        assert!(x >= 8.0 && x + 224.0 <= vp_w - 8.0);
+        assert!(y >= 8.0 && y + est_h <= vp_h - 8.0);
+    }
+}
+
+/// Unified context-menu row: icon + label + optional right-aligned monospace
+/// shortcut hint + soft-red hover for destructive actions.
+pub fn menu_item(
+    id: impl Into<ElementId>,
+    theme: ThemeTokens,
+    glass: LayeredGlass,
+    icon: IconName,
+    label: &'static str,
+    shortcut: Option<&'static str>,
+    danger: bool,
+) -> Stateful<Div> {
+    let danger_hover = if theme.is_dark {
+        rgba(0xF8717129)
+    } else {
+        rgba(0xDC26261E)
+    };
+    let fg = if danger {
+        theme.state_error
+    } else {
+        theme.text_primary
+    };
+    let ic = if danger {
+        theme.state_error
+    } else {
+        theme.text_secondary
+    };
+    div()
+        .id(id)
+        .px_2p5()
+        .py_1p5()
+        .rounded(px(RADIUS_BADGE))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .text_size(px(TEXT_MD))
+        .text_color(rgb(fg))
+        .hover(move |s| {
+            s.bg(if danger {
+                danger_hover
+            } else {
+                glass.hover_overlay(theme)
+            })
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(Icon::new(icon).size(IconSize::Xs).color(rgb(ic)))
+                .child(label),
+        )
+        .when_some(shortcut, |d, hint| {
+            d.child(
+                div()
+                    .text_size(px(TEXT_SM))
+                    .text_color(rgb(theme.text_secondary))
+                    .child(hint),
+            )
+        })
 }
 
 #[cfg(test)]

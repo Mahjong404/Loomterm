@@ -5,22 +5,25 @@ use crate::{
     WorkspaceView,
     i18n::{Key, translate},
     theme::resolve_window_background,
-    ui_tokens::{PAGE_MS, RADIUS_CARD, TEXT_BASE, TEXT_MD, apply_floating_capsule, ease_out_cubic},
+    ui_tokens::{RADIUS_CARD, TEXT_BASE, apply_floating_capsule},
+    window_controls::{TITLEBAR_H, window_controls},
 };
 use ely_gpui_component::{
+    forms::TextInput,
     primitives::{Icon, IconName},
-    shell::{ResizeBorder, WindowControls, drag_region},
+    shell::{ResizeBorder, drag_region},
     theme::IconSize,
 };
 use gpui::{
-    Animation, AnimationExt, App, AppContext, Bounds, Context, Entity, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled,
-    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, div,
-    prelude::FluentBuilder, px, rgb, size,
+    App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, StatefulInteractiveElement, Styled, TitlebarOptions, Window,
+    WindowBounds, WindowDecorations, WindowOptions, div, prelude::FluentBuilder, px, rgb, size,
 };
-use std::time::Duration;
+use std::rc::Rc;
 
 mod about;
+mod domain_slider;
+mod number_unit_input;
 mod sections;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -73,15 +76,63 @@ impl gpui::Global for OpeningSettings {}
 pub struct SettingsWindow {
     workspace: Entity<WorkspaceView>,
     section: SettingsSectionId,
+    custom_dir_input: Entity<TextInput>,
+    custom_dir_state: CustomDirCheck,
     last_backdrop: Option<gpui::WindowBackgroundAppearance>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CustomDirCheck {
+    Empty,
+    Valid,
+    Invalid,
+}
+
+fn check_custom_dir(raw: &str) -> CustomDirCheck {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return CustomDirCheck::Empty;
+    }
+    let p = std::path::Path::new(trimmed);
+    if p.is_absolute() && p.is_dir() {
+        CustomDirCheck::Valid
+    } else {
+        CustomDirCheck::Invalid
+    }
+}
+
 impl SettingsWindow {
-    fn new(workspace: Entity<WorkspaceView>, cx: &mut Context<Self>) -> Self {
+    fn new(workspace: Entity<WorkspaceView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::apply_window_chrome(window);
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
+        let initial_dir = workspace.read(cx).prefs.custom_start_dir.clone();
+        let initial_check = check_custom_dir(&initial_dir);
+        let chinese = workspace.read(cx).prefs.chinese;
+        let custom_dir_input = cx.new(|cx| {
+            let mut input = TextInput::new(window, cx)
+                .placeholder(translate(chinese, Key::CustomFolderPlaceholder));
+            if !initial_dir.is_empty() {
+                input.set_text(initial_dir, cx);
+            }
+            input
+        });
+        let ws_sync = workspace.clone();
+        cx.observe(&custom_dir_input, move |this, input, cx| {
+            let next = input.read(cx).text().to_owned();
+            this.custom_dir_state = check_custom_dir(&next);
+            ws_sync.update(cx, |v, cx| {
+                if v.prefs.custom_start_dir != next {
+                    v.prefs.custom_start_dir = next;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         Self {
             workspace,
             section: SettingsSectionId::Appearance,
+            custom_dir_input,
+            custom_dir_state: initial_check,
             last_backdrop: None,
         }
     }
@@ -151,7 +202,7 @@ impl WorkspaceView {
         };
         let opening = cx.open_window(options, move |window, cx| {
             window.set_app_id("io.loomterm.Loomterm");
-            cx.new(|cx| SettingsWindow::new(workspace, cx))
+            cx.new(|cx| SettingsWindow::new(workspace, window, cx))
         });
         cx.spawn(async move |_, cx| {
             let _ = opening.await;
@@ -164,27 +215,33 @@ impl WorkspaceView {
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_backdrop(window, cx);
-        let (theme, glass, chinese, reduced) = {
+        let (theme, glass, chinese, ui_fs) = {
             let ws = self.workspace.read(cx);
             (
                 ws.theme,
                 ws.glass(),
                 ws.prefs.chinese,
-                ws.prefs.reduced_motion || cx.reduce_motion(),
+                ws.prefs.ui_font_size,
             )
         };
+        let max_label = if window.is_maximized() {
+            translate(chinese, Key::RestoreWindow)
+        } else {
+            translate(chinese, Key::MaximizeWindow)
+        };
         let title_bar = div()
-            .h(px(40.))
+            .h(px(TITLEBAR_H))
             .w_full()
             .flex_none()
             .flex()
             .items_center()
-            .px_3()
+            .pl_3()
+            .pr(px(8.))
             .gap_2()
             .when(cfg!(target_os = "macos"), |s| s.pl(px(74.)))
             .child(
                 div()
-                    .text_size(px(TEXT_MD))
+                    .text_size(px(ui_fs - 1.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(translate(chinese, Key::Settings)),
             )
@@ -195,10 +252,18 @@ impl Render for SettingsWindow {
                     .min_w(px(12.)),
             )
             .when(!cfg!(target_os = "macos"), |s| {
-                s.child(
-                    WindowControls::new("settings-window-controls")
-                        .on_close(|window, _| window.remove_window()),
-                )
+                s.child(window_controls(
+                    "settings-window-controls",
+                    theme,
+                    glass,
+                    window.is_maximized(),
+                    [
+                        translate(chinese, Key::MinimizeWindow),
+                        max_label,
+                        translate(chinese, Key::Close),
+                    ],
+                    Rc::new(|window, _| window.remove_window()),
+                ))
             });
 
         let mut nav = div()
@@ -224,7 +289,7 @@ impl Render for SettingsWindow {
                     .px_2p5()
                     .py_2()
                     .cursor_pointer()
-                    .text_size(px(TEXT_MD))
+                    .text_size(px(ui_fs - 1.0))
                     .when(active, |d| {
                         d.text_color(rgb(theme.accent_primary))
                             .font_weight(gpui::FontWeight::MEDIUM)
@@ -248,27 +313,14 @@ impl Render for SettingsWindow {
 
         let section = self.section;
         let content = match section {
-            SettingsSectionId::Appearance => self.appearance_page(theme, glass, cx),
-            SettingsSectionId::Terminal => self.terminal_page(theme, glass, cx),
+            SettingsSectionId::Appearance => self.appearance_page(theme, glass, window, cx),
+            SettingsSectionId::Terminal => self.terminal_page(theme, glass, window, cx),
             SettingsSectionId::Layout => self.layout_page(theme, glass, cx),
             SettingsSectionId::Shortcuts => self.shortcuts_page(theme, glass, cx),
             SettingsSectionId::Provider => self.provider_page(theme, glass, cx),
             SettingsSectionId::About => self.about_page(theme, glass, cx),
         };
-        let animated_content = if !reduced {
-            content
-                .with_animation(
-                    format!("settings-page-{section:?}"),
-                    Animation::new(Duration::from_millis(PAGE_MS)),
-                    |d, t| {
-                        let e = ease_out_cubic(t);
-                        d.opacity(e).ml(px(12.0 * (1.0 - e)))
-                    },
-                )
-                .into_any_element()
-        } else {
-            content.into_any_element()
-        };
+        let animated_content = content.into_any_element();
 
         let body = div()
             .id("settings-window-root")
@@ -276,9 +328,16 @@ impl Render for SettingsWindow {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(if window.is_maximized() { 4. } else { 16. }))
-            .border_1()
-            .border_color(glass.border_strong(theme))
+            .rounded(px(if window.is_maximized() {
+                0.
+            } else if cfg!(target_os = "windows") {
+                8.
+            } else {
+                16.
+            }))
+            .when(!cfg!(target_os = "windows"), |d| {
+                d.border_1().border_color(glass.border_strong(theme))
+            })
             .bg(glass.bg_window(theme))
             .text_color(rgb(theme.text_primary))
             .text_size(px(TEXT_BASE))
@@ -304,6 +363,7 @@ impl Render for SettingsWindow {
                             .border_color(glass.border_subtle(theme))
                             .bg(glass.bg_rail(theme))
                             .p_5()
+                            .pb_6()
                             .overflow_y_scroll()
                             .child(animated_content),
                     ),
