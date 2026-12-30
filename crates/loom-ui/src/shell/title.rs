@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
     ui_tokens::{
-        POPOVER_MS, RADIUS_BADGE, RADIUS_CARD, RADIUS_CTRL, TEXT_MD, TEXT_SM, modal_scrim,
-        popover_surface, spring_soft,
+        POPOVER_MS, RADIUS_BADGE, RADIUS_CARD, RADIUS_CTRL, TEXT_MD, TEXT_SM, clamp_popup_pos,
+        modal_scrim, popover_surface, spring_soft,
     },
     window_controls::{TITLEBAR_BTN, TITLEBAR_H, window_controls},
 };
@@ -220,15 +220,34 @@ impl WorkspaceView {
         row
     }
 
-    pub(super) fn shell_picker_dropdown(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn shell_picker_dropdown(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = self.theme;
         let glass = self.glass();
+        let vp = window.viewport_size();
+        let menu_w = 210.0_f32;
+        let est_h = (12.0 + self.env.shells.len().max(1) as f32 * 30.0).min(360.0);
+        let (raw_x, raw_y) = match self.shell.shell_btn_bounds {
+            Some(b) => (f32::from(b.origin.x), f32::from(b.bottom()) + 4.0),
+            None => (14.0, 88.0),
+        };
+        let (left_x, top_y) = clamp_popup_pos(
+            raw_x,
+            raw_y,
+            menu_w,
+            est_h,
+            f32::from(vp.width),
+            f32::from(vp.height),
+        );
         let mut menu = popover_surface(t, glass)
             .id("shell-dropdown")
             .absolute()
-            .left(px(14.))
-            .top(px(88.))
-            .w(px(210.))
+            .left(px(left_x))
+            .top(px(top_y))
+            .w(px(menu_w))
             .p_1p5()
             .flex()
             .flex_col()
@@ -270,9 +289,10 @@ impl WorkspaceView {
         menu.with_animation(
             "shell-dd-enter",
             Animation::new(Duration::from_millis(POPOVER_MS)),
-            |d, prog| {
+            move |d, prog| {
                 let s = spring_soft(prog);
-                d.opacity(prog.clamp(0.0, 1.0)).top(px(88. - 6. * (1. - s)))
+                d.opacity(prog.clamp(0.0, 1.0))
+                    .top(px(top_y - 6. * (1. - s)))
             },
         )
         .into_any_element()

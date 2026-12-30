@@ -406,6 +406,24 @@ impl WorkspaceView {
             || self.group_mode != SidebarGroupMode::Repo
             || self.sort_mode != SidebarSortMode::Recent;
         let attention = self.attention_count();
+        let shell_ent = cx.entity();
+        let prev_shell_bounds = self.shell.shell_btn_bounds;
+        let shell_measure = gpui::canvas(
+            move |bounds, _, cx| {
+                let changed = prev_shell_bounds.is_none_or(|p| {
+                    (f32::from(p.origin.x) - f32::from(bounds.origin.x)).abs() > 0.5
+                        || (f32::from(p.origin.y) - f32::from(bounds.origin.y)).abs() > 0.5
+                        || (f32::from(p.size.width) - f32::from(bounds.size.width)).abs() > 0.5
+                        || (f32::from(p.size.height) - f32::from(bounds.size.height)).abs() > 0.5
+                });
+                if changed {
+                    shell_ent.update(cx, |v, _| v.shell.shell_btn_bounds = Some(bounds));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
         let filter_ent = cx.entity();
         let prev_filter_bounds = self.shell.filter_btn_bounds;
         let filter_measure = gpui::canvas(
@@ -435,6 +453,7 @@ impl WorkspaceView {
             // Pure-icon SplitButton (+ | ⌄) moved from top title bar.
             .child(
                 div()
+                    .relative()
                     .flex()
                     .items_center()
                     .h(px(30.))
@@ -442,6 +461,7 @@ impl WorkspaceView {
                     .border_1()
                     .border_color(glass.border_subtle(theme))
                     .bg(glass.hover_overlay(theme))
+                    .child(shell_measure)
                     .child(
                         div()
                             .id("new-tab")

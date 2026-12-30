@@ -90,6 +90,7 @@ pub(crate) struct Shell {
     pub(crate) split_anims: BTreeMap<SplitKey, SplitAnim>,
     pub(crate) pending_split: Option<PendingSplit>,
     pub(crate) filter_btn_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    pub(crate) shell_btn_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     hover: Option<String>,
     selected: String,
     flash: Option<Instant>,
@@ -117,6 +118,7 @@ impl Default for Shell {
             split_anims: BTreeMap::new(),
             pending_split: None,
             filter_btn_bounds: None,
+            shell_btn_bounds: None,
             hover: None,
             selected: String::new(),
             flash: None,
@@ -720,7 +722,7 @@ impl Render for WorkspaceView {
             );
         }
         if self.shell_menu_open {
-            body = body.child(self.shell_picker_dropdown(cx));
+            body = body.child(self.shell_picker_dropdown(window, cx));
         }
         if self.filter_menu.open {
             body = body.child(self.filter_dropdown(window, cx));
