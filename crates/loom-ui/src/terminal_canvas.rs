@@ -523,8 +523,12 @@ pub fn terminal_canvas(
                             }
                         }
                         let next_ext = extent(bounds.size, cell);
-                        if let Some(resize) =
-                            pane.resize(projection.control, next_ext, (grid.columns, grid.lines))
+                        if !view.shell.status_anim_running()
+                            && let Some(resize) = pane.resize(
+                                projection.control,
+                                next_ext,
+                                (grid.columns, grid.lines),
+                            )
                         {
                             if !view.show_status && active {
                                 view.resize_pill = Some((

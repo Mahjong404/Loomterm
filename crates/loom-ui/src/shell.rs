@@ -7,7 +7,8 @@ use crate::{
     layout::{Breakpoints, ColumnMetrics, Side},
     shortcuts::match_shortcut,
     ui_tokens::{
-        AnimatedToggle, RADIUS_CARD, RADIUS_CTRL, RAIL_MS, TEXT_BASE, TEXT_SM, popover_surface,
+        AnimatedToggle, RADIUS_CARD, RADIUS_CTRL, RAIL_MS, STATUS_BAR_MS, TEXT_BASE, TEXT_SM,
+        popover_surface,
     },
 };
 use ely_gpui_component::shell::ResizeBorder;
@@ -97,6 +98,7 @@ pub(crate) struct Shell {
     sidebar_anim: AnimatedToggle,
     right_anim: AnimatedToggle,
     status_anim: AnimatedToggle,
+    status_anim_running: bool,
 }
 
 impl Default for Shell {
@@ -121,7 +123,8 @@ impl Default for Shell {
             was_blocked: false,
             sidebar_anim: AnimatedToggle::new(true, RAIL_MS),
             right_anim: AnimatedToggle::new(false, RAIL_MS),
-            status_anim: AnimatedToggle::new(false, RAIL_MS),
+            status_anim: AnimatedToggle::new(false, STATUS_BAR_MS).with_ease_in_out(),
+            status_anim_running: false,
         }
     }
 }
@@ -141,6 +144,9 @@ enum Confirm {
 }
 
 impl Shell {
+    pub(crate) fn status_anim_running(&self) -> bool {
+        self.status_anim_running
+    }
     pub(crate) fn narrow(&self) -> bool {
         self.breaks.sidebar_overlay
     }
@@ -623,7 +629,10 @@ impl Render for WorkspaceView {
         }
         self.shell.status_anim.set(self.show_status, animate_status);
         let (status_p, status_running) = self.shell.status_anim.sample(animate_status);
-        if status_running {
+        let was_status_running = self.shell.status_anim_running;
+        self.shell.status_anim_running = status_running;
+        // Request one extra settled frame when the slide finishes so deferred PTY resize flushes.
+        if status_running || was_status_running {
             window.request_animation_frame();
         }
         let mut body = div()
@@ -661,13 +670,25 @@ impl Render for WorkspaceView {
                     .children(self.banner(cx))
                     .child(self.surfaces(center, window, cx))
                     .when(status_p > 0.01, |d| {
+                        let hairline = crate::theme::with_alpha(
+                            self.theme.text_primary,
+                            0.08 * status_p.clamp(0.0, 1.0),
+                        );
                         d.child(
                             div()
                                 .flex_none()
                                 .overflow_hidden()
                                 .h(px(26.0 * status_p))
-                                .opacity(status_p)
-                                .child(self.status_bar()),
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(26.0))
+                                        .mt(px((1.0 - status_p) * 8.0))
+                                        .border_t_1()
+                                        .border_color(hairline)
+                                        .opacity(status_p)
+                                        .child(self.status_bar()),
+                                ),
                         )
                     }),
             );
