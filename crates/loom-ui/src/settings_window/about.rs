@@ -213,10 +213,10 @@ impl SettingsWindow {
                             .rounded(px(RADIUS_CTRL))
                             .border_1()
                             .border_color(glass.border_strong(theme))
-                            .bg(glass.selected_fill(theme))
+                            .bg(glass.card_bg(theme))
                             .text_size(px(TEXT_MD))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(theme.accent_primary))
+                            .text_color(rgb(theme.text_primary))
                             .hover(move |s| s.bg(glass.hover_overlay(theme)))
                             .child(self.tr(cx, Key::CheckForUpdates))
                             .on_click(move |_, _, cx| {
