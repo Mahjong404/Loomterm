@@ -78,6 +78,7 @@ pub struct SettingsWindow {
     section: SettingsSectionId,
     custom_dir_input: Entity<TextInput>,
     custom_dir_state: CustomDirCheck,
+    pending_mode_confirm: Option<(u64, loom_core::Policy, bool)>,
     last_backdrop: Option<gpui::WindowBackgroundAppearance>,
 }
 
@@ -133,6 +134,7 @@ impl SettingsWindow {
             section: SettingsSectionId::Appearance,
             custom_dir_input,
             custom_dir_state: initial_check,
+            pending_mode_confirm: None,
             last_backdrop: None,
         }
     }

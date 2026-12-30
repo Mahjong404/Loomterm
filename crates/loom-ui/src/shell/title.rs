@@ -444,16 +444,6 @@ impl WorkspaceView {
                 };
                 (Key::TerminateTheTerminalInThis, Key::Terminate, info)
             }
-            Some(Confirm::Mode { policy, .. }) => {
-                let message = if self.data.status["provider_mode"] == "local"
-                    && policy.provider.mode == loom_core::ProviderMode::Service
-                {
-                    Key::LocalModeSwitchWarning
-                } else {
-                    Key::StartupModeSwitchWarning
-                };
-                (message, Key::SaveStartupMode, None)
-            }
             None => return div().into_any_element(),
         };
         let t = self.theme;
@@ -516,12 +506,6 @@ impl WorkspaceView {
                                     .on_click(cx.listener(|v, _, window, cx| {
                                         match v.shell.confirm.take() {
                                             Some(Confirm::Window) => window.remove_window(),
-                                            Some(Confirm::Mode { revision, policy }) => {
-                                                v.send.send(Command::Action(Action::PolicyUpdate {
-                                                    expected_rev: revision,
-                                                    policy,
-                                                }))
-                                            }
                                             Some(Confirm::Pane {
                                                 target, revision, ..
                                             }) => v.send.send(Command::Action(Action::PaneClose {

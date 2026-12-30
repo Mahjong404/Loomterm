@@ -147,10 +147,6 @@ enum Confirm {
         title: String,
         cwd: String,
     },
-    Mode {
-        revision: u64,
-        policy: loom_core::Policy,
-    },
 }
 
 impl Shell {
@@ -162,9 +158,6 @@ impl Shell {
     }
     pub(crate) fn narrow(&self) -> bool {
         self.breaks.sidebar_overlay
-    }
-    pub(crate) fn has_confirm(&self) -> bool {
-        self.confirm.is_some()
     }
     pub(crate) fn confirm_pane_named(
         &mut self,
@@ -261,10 +254,6 @@ impl Shell {
 }
 
 impl WorkspaceView {
-    pub(crate) fn confirm_mode(&mut self, revision: u64, policy: loom_core::Policy) {
-        self.shell.confirm = Some(Confirm::Mode { revision, policy });
-    }
-
     pub(crate) fn init_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::apply_window_chrome(window);
         self.update_appearance(window, cx);

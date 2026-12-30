@@ -1099,7 +1099,7 @@ impl SettingsWindow {
         glass: LayeredGlass,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (policy, rev, policy_error, pending_mode, status, locked_targets, has_confirm) = {
+        let (policy, rev, policy_error, pending_mode, status, locked_targets) = {
             let ws = self.workspace.read(cx);
             let locked: Vec<(String, String)> = ws
                 .data
@@ -1117,13 +1117,78 @@ impl SettingsWindow {
                 !ws.data.status["pending_mode"].is_null(),
                 ws.data.status.clone(),
                 locked,
-                ws.shell.has_confirm(),
             )
         };
         let ws = self.workspace.clone();
         let is_service = policy.provider.mode == ProviderMode::Service;
         let readonly = policy_error.is_some();
+        let running_mode_label = match status["provider_mode"].as_str() {
+            Some("service") => self.tr(cx, Key::Service),
+            Some("local") => self.tr(cx, Key::Local),
+            _ => {
+                if is_service {
+                    self.tr(cx, Key::Service)
+                } else {
+                    self.tr(cx, Key::Local)
+                }
+            }
+        };
+        let state_ready = status["state"] == "ready";
+        let state_label = match status["state"].as_str() {
+            Some("ready") => self.tr(cx, Key::Running),
+            Some("draining") => self.tr(cx, Key::Stopping),
+            Some("drain_failed") => self.tr(cx, Key::StopFailed),
+            Some("uninitialized") => self.tr(cx, Key::Uninitialized),
+            Some("stopped") => self.tr(cx, Key::Stopped),
+            _ => self.tr(cx, Key::Connecting),
+        };
+        let active_count = status["active"].as_u64().unwrap_or_default();
 
+        // Card 1: Read-only runtime status overview.
+        let mut overview = section_card(theme, glass, self.tr(cx, Key::RuntimeOverview)).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().size(px(8.)).rounded_full().bg(rgb(if state_ready {
+                            theme.state_done
+                        } else {
+                            theme.state_blocked
+                        })))
+                        .child(
+                            div()
+                                .text_size(px(TEXT_MD))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(theme.text_primary))
+                                .child(format!("{running_mode_label} · {state_label}")),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(TEXT_SM))
+                        .text_color(rgb(theme.text_secondary))
+                        .child(format!(
+                            "{}: {active_count}",
+                            self.tr(cx, Key::ActiveTerminalsLabel)
+                        )),
+                ),
+        );
+        if pending_mode {
+            overview = overview.child(
+                div()
+                    .text_size(px(TEXT_SM))
+                    .text_color(rgb(theme.state_blocked))
+                    .child(self.tr(cx, Key::ModeChangePendingUntilThis)),
+            );
+        }
+
+        // Card 2: Mode selector (Segmented) with inline confirmation + policy toggles.
         let mut card = section_card(theme, glass, self.tr(cx, Key::Provider));
         if let Some(err) = policy_error {
             card = card.child(
@@ -1136,51 +1201,123 @@ impl SettingsWindow {
                     )),
             );
         }
-        let mode_label = if is_service {
-            self.tr(cx, Key::Service)
-        } else {
-            self.tr(cx, Key::Local)
-        };
-        let ws_mode = ws.clone();
         let mode_policy = policy.clone();
+        let mode_seg = SegmentedControl::new(
+            "provider-mode-seg",
+            if is_service { "service" } else { "local" },
+        )
+        .size(ControlSize::Sm)
+        .segment("local", self.tr(cx, Key::Local), None)
+        .segment("service", self.tr(cx, Key::Service), None)
+        .on_change(cx.listener(move |this, val: &gpui::SharedString, _, cx| {
+            if readonly {
+                return;
+            }
+            let next_service = val.as_ref() == "service";
+            if next_service == is_service {
+                this.pending_mode_confirm = None;
+            } else {
+                let mut next = mode_policy.clone();
+                next.provider.mode = if next_service {
+                    ProviderMode::Service
+                } else {
+                    ProviderMode::Local
+                };
+                this.pending_mode_confirm = Some((rev, next, next_service));
+            }
+            cx.notify();
+        }));
         card = card.child(setting_line(
             theme,
             self.tr(cx, Key::StartupMode),
-            pending_mode.then(|| self.tr(cx, Key::ModeChangePendingUntilThis)),
-            div()
-                .id("toggle-provider-mode")
-                .cursor_pointer()
-                .px_2p5()
-                .py_1()
-                .rounded(px(RADIUS_CTRL))
-                .border_1()
-                .border_color(glass.border_strong(theme))
-                .bg(glass.selected_fill(theme))
-                .text_size(px(TEXT_MD))
-                .text_color(rgb(theme.accent_primary))
-                .child(mode_label)
-                .on_click(move |_, _, cx| {
-                    if readonly {
-                        return;
-                    }
-                    let mut next = mode_policy.clone();
-                    next.provider.mode = if is_service {
-                        ProviderMode::Local
-                    } else {
-                        ProviderMode::Service
-                    };
-                    ws_mode.update(cx, |v, cx| {
-                        v.confirm_mode(rev, next.clone());
-                        cx.notify();
-                    });
-                }),
+            Some(self.tr(cx, Key::StartupModeDesc)),
+            mode_seg,
         ));
-        if has_confirm {
+        if let Some((confirm_rev, confirm_policy, target_is_service)) =
+            self.pending_mode_confirm.clone()
+        {
+            let target_name = if target_is_service {
+                self.tr(cx, Key::Service)
+            } else {
+                self.tr(cx, Key::Local)
+            };
+            let ws_apply = ws.clone();
             card = card.child(
                 div()
-                    .text_size(px(TEXT_SM))
-                    .text_color(rgb(theme.state_blocked))
-                    .child(self.tr(cx, Key::ConfirmInMainWindow)),
+                    .rounded(px(RADIUS_CTRL))
+                    .border_1()
+                    .border_color(crate::theme::with_alpha(theme.state_blocked, 0.35))
+                    .bg(crate::theme::with_alpha(theme.state_blocked, 0.10))
+                    .p_2p5()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(TEXT_SM))
+                            .text_color(rgb(theme.text_primary))
+                            .child(format!(
+                                "{target_name} · {}",
+                                self.tr(cx, Key::ConfirmModeSwitchDesc)
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("cancel-mode-inline")
+                                    .cursor_pointer()
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded(px(RADIUS_CTRL))
+                                    .border_1()
+                                    .border_color(glass.border_strong(theme))
+                                    .bg(glass.card_bg(theme))
+                                    .text_size(px(TEXT_SM))
+                                    .text_color(rgb(theme.text_primary))
+                                    .hover(move |s| s.bg(glass.hover_overlay(theme)))
+                                    .child(self.tr(cx, Key::Cancel))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.pending_mode_confirm = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("confirm-mode-inline")
+                                    .cursor_pointer()
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded(px(RADIUS_CTRL))
+                                    .border_1()
+                                    .border_color(crate::theme::with_alpha(
+                                        theme.accent_primary,
+                                        0.5,
+                                    ))
+                                    .bg(glass.selected_fill(theme))
+                                    .text_size(px(TEXT_SM))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rgb(theme.accent_primary))
+                                    .hover(move |s| s.bg(glass.hover_overlay(theme)))
+                                    .child(self.tr(cx, Key::ConfirmSwitch))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.pending_mode_confirm = None;
+                                        ws_apply.update(cx, |v, _| {
+                                            v.send.send(Command::Action(Action::PolicyUpdate {
+                                                expected_rev: confirm_rev,
+                                                policy: confirm_policy.clone(),
+                                            }));
+                                        });
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
             );
         }
 
@@ -1189,7 +1326,7 @@ impl SettingsWindow {
         card = card.child(setting_line(
             theme,
             self.tr(cx, Key::CliWorkspaceAccess),
-            None,
+            Some(self.tr(cx, Key::CliWorkspaceAccessDesc)),
             Switch::new("policy-cli", policy.access.cli_workspace_api && !readonly).on_change(
                 move |on, _, cx| {
                     if readonly {
@@ -1212,7 +1349,7 @@ impl SettingsWindow {
         card = card.child(setting_line(
             theme,
             self.tr(cx, Key::RestoreWorkspaceLayout),
-            None,
+            Some(self.tr(cx, Key::RestoreWorkspaceLayoutDesc)),
             Switch::new("policy-restore", policy.recovery.restore_workspace_layout).on_change(
                 move |on, _, cx| {
                     if readonly {
@@ -1255,13 +1392,14 @@ impl SettingsWindow {
             ));
         }
 
-        let mut controls = section_card(theme, glass, self.tr(cx, Key::ServiceControls));
+        // Card 3: Control hand-back & service lifecycle actions (neutral secondary, red danger).
+        let mut controls = section_card(theme, glass, self.tr(cx, Key::ControlAndStop));
         if locked_targets.is_empty() {
             controls = controls.child(
                 div()
                     .text_size(px(TEXT_SM))
                     .text_color(rgb(theme.text_secondary))
-                    .child(self.tr(cx, Key::NoManualLocks)),
+                    .child(self.tr(cx, Key::DesktopControlsAll)),
             );
         } else {
             for (target, label) in locked_targets {
@@ -1292,9 +1430,10 @@ impl SettingsWindow {
                                 .rounded(px(RADIUS_CTRL))
                                 .border_1()
                                 .border_color(glass.border_strong(theme))
-                                .bg(glass.selected_fill(theme))
+                                .bg(glass.card_bg(theme))
                                 .text_size(px(TEXT_SM))
-                                .text_color(rgb(theme.accent_primary))
+                                .text_color(rgb(theme.text_primary))
+                                .hover(move |s| s.bg(glass.hover_overlay(theme)))
                                 .child(self.tr(cx, Key::HandBack))
                                 .on_click(move |_, _, cx| {
                                     ws_hb.update(cx, |v, _| {
@@ -1335,8 +1474,10 @@ impl SettingsWindow {
                                 .rounded(px(RADIUS_CTRL))
                                 .border_1()
                                 .border_color(glass.border_strong(theme))
-                                .bg(glass.bg_window(theme))
+                                .bg(glass.card_bg(theme))
                                 .text_size(px(TEXT_SM))
+                                .text_color(rgb(theme.text_primary))
+                                .hover(move |s| s.bg(glass.hover_overlay(theme)))
                                 .child(self.tr(cx, Key::CancelWait))
                                 .on_click(move |_, _, cx| {
                                     ws_cancel.update(cx, |v, _| {
@@ -1378,14 +1519,25 @@ impl SettingsWindow {
                         .rounded(px(RADIUS_CTRL))
                         .border_1()
                         .border_color(glass.border_strong(theme))
-                        .bg(glass.bg_window(theme))
+                        .bg(glass.card_bg(theme))
                         .text_size(px(TEXT_SM))
+                        .text_color(rgb(theme.text_primary))
+                        .hover(move |s| s.bg(glass.hover_overlay(theme)))
                         .child(self.tr(cx, Key::StopServiceWhenWorkEnds))
                         .on_click(move |_, _, cx| {
                             ws_stop.update(cx, |v, _| {
                                 v.send.send(Command::Action(Action::StopWait));
                             });
                         }),
+                );
+        } else if status["provider_mode"] == "local" {
+            controls = controls
+                .child(div().h(px(1.)).bg(glass.border_subtle(theme)))
+                .child(
+                    div()
+                        .text_size(px(TEXT_SM))
+                        .text_color(rgb(theme.text_secondary))
+                        .child(self.tr(cx, Key::LocalModeNoStopHint)),
                 );
         }
 
@@ -1394,6 +1546,7 @@ impl SettingsWindow {
             .flex_col()
             .gap_4()
             .child(page_title(self.tr(cx, Key::ProviderAndSecurity)))
+            .child(overview)
             .child(card)
             .child(controls)
     }
