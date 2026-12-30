@@ -6,7 +6,7 @@ use crate::{
     ui_tokens::RADIUS_CTRL,
 };
 use ely_gpui_component::{
-    primitives::{Icon, IconName},
+    primitives::{Icon, IconName, Tooltip},
     theme::IconSize,
 };
 use gpui::{
@@ -133,7 +133,7 @@ pub fn window_controls(
     theme: ThemeTokens,
     glass: LayeredGlass,
     maximized: bool,
-    _labels: [&'static str; 3],
+    labels: [&'static str; 3],
     on_close: CloseHandler,
 ) -> impl IntoElement {
     let close_hover_bg = rgb(0xC42B1C);
@@ -145,9 +145,21 @@ pub fn window_controls(
         IconName::Square
     };
     let specs = [
-        ("min", IconName::Minus, WindowControlArea::Min, false),
-        ("max", max_icon, WindowControlArea::Max, false),
-        ("close", IconName::X, WindowControlArea::Close, true),
+        (
+            "min",
+            IconName::Minus,
+            WindowControlArea::Min,
+            false,
+            labels[0],
+        ),
+        ("max", max_icon, WindowControlArea::Max, false, labels[1]),
+        (
+            "close",
+            IconName::X,
+            WindowControlArea::Close,
+            true,
+            labels[2],
+        ),
     ];
 
     div()
@@ -157,62 +169,67 @@ pub fn window_controls(
         .items_center()
         .gap(px(2.))
         .occlude()
-        .children(specs.into_iter().map(|(suffix, icon, area, is_close)| {
-            let close_cb = on_close.clone();
-            let btn_id = format!("{id_prefix}-{suffix}");
-            let grp_name = btn_id.clone();
-            let hover_bg = if is_close {
-                close_hover_bg
-            } else {
-                glass.hover_overlay(theme)
-            };
-            let icon_base = if is_close && close_edge_on {
-                close_hover_fg
-            } else {
-                theme.text_secondary
-            };
-            let close_edge_cb = on_close.clone();
-            div()
-                .id(btn_id)
-                .group(grp_name.clone())
-                .relative()
-                .size(px(TITLEBAR_BTN))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(RADIUS_CTRL))
-                .cursor_pointer()
-                .when(!is_close, |d| d.window_control_area(area))
-                .hover(move |s| s.bg(hover_bg))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(move |_, window, cx| match area {
-                    WindowControlArea::Min => window.minimize_window(),
-                    WindowControlArea::Max => window.zoom_window(),
-                    WindowControlArea::Close => close_cb(window, cx),
-                    WindowControlArea::Drag => {}
-                })
-                .child(edge_area(
-                    id_prefix,
-                    area,
-                    is_close,
-                    hover_bg,
-                    close_edge_cb,
-                ))
-                .child(
-                    Icon::new(icon)
-                        .size(IconSize::Sm)
-                        .color(rgb(icon_base))
-                        .group_hover_color(
-                            grp_name,
-                            rgb(if is_close {
-                                close_hover_fg
-                            } else {
-                                theme.text_primary
-                            }),
-                        ),
-                )
-        }))
+        .children(
+            specs
+                .into_iter()
+                .map(|(suffix, icon, area, is_close, tip)| {
+                    let close_cb = on_close.clone();
+                    let btn_id = format!("{id_prefix}-{suffix}");
+                    let grp_name = btn_id.clone();
+                    let hover_bg = if is_close {
+                        close_hover_bg
+                    } else {
+                        glass.hover_overlay(theme)
+                    };
+                    let icon_base = if is_close && close_edge_on {
+                        close_hover_fg
+                    } else {
+                        theme.text_secondary
+                    };
+                    let close_edge_cb = on_close.clone();
+                    div()
+                        .id(btn_id)
+                        .group(grp_name.clone())
+                        .relative()
+                        .size(px(TITLEBAR_BTN))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(RADIUS_CTRL))
+                        .cursor_pointer()
+                        .tooltip(Tooltip::text(tip))
+                        .when(!is_close, |d| d.window_control_area(area))
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_click(move |_, window, cx| match area {
+                            WindowControlArea::Min => window.minimize_window(),
+                            WindowControlArea::Max => window.zoom_window(),
+                            WindowControlArea::Close => close_cb(window, cx),
+                            WindowControlArea::Drag => {}
+                        })
+                        .child(edge_area(
+                            id_prefix,
+                            area,
+                            is_close,
+                            hover_bg,
+                            close_edge_cb,
+                        ))
+                        .child(
+                            Icon::new(icon)
+                                .size(IconSize::Sm)
+                                .color(rgb(icon_base))
+                                .group_hover_color(
+                                    grp_name,
+                                    rgb(if is_close {
+                                        close_hover_fg
+                                    } else {
+                                        theme.text_primary
+                                    }),
+                                ),
+                        )
+                }),
+        )
 }
 
 #[cfg(test)]
