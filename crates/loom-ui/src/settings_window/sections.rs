@@ -1627,10 +1627,9 @@ impl SettingsWindow {
                         ely_gpui_component::primitives::IconName::Bot,
                         self.tr(cx, Key::HandedBack).to_owned(),
                     ),
-                    crate::shell::panes::ControlOwner::Agent { label: name } => (
-                        ely_gpui_component::primitives::IconName::Bot,
-                        name.clone(),
-                    ),
+                    crate::shell::panes::ControlOwner::Agent { label: name } => {
+                        (ely_gpui_component::primitives::IconName::Bot, name.clone())
+                    }
                 };
                 let btn_label = if is_desktop {
                     self.tr(cx, Key::HandBack)

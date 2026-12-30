@@ -230,7 +230,7 @@ fn lost_interactive_lease_releases_holder_but_keeps_human_override() {
 
 #[test]
 fn set_scrollback_validates_limit_and_updates_state() {
-    let mut host = start(Policy::default());
+    let (_dir, mut host) = fixture(ProviderMode::Local);
     assert_eq!(
         call(&mut host, SetScrollback { lines: 100_001 })
             .unwrap_err()
