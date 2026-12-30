@@ -705,12 +705,8 @@ impl WorkspaceView {
                         .color(rgb(t.text_secondary)),
                 )
         };
-        // Transparent no-blur pill revealed only when cursor approaches the top-right corner zone.
-        let pill_bg = if t.is_dark {
-            crate::theme::with_alpha(t.bg_terminal, 0.18)
-        } else {
-            crate::theme::with_alpha(t.bg_surface, 0.35)
-        };
+        // High-legibility surface over dense terminal output while keeping the compact hover zone.
+        let pill_bg = glass.bg_popover(t);
         let zone_id = format!("fp-zone-{id}");
         let zone_grp = format!("pane-pill-zone-{id}");
         div()
@@ -734,9 +730,10 @@ impl WorkspaceView {
                     .p(px(2.))
                     .rounded(px(7.))
                     .border_1()
-                    .border_color(glass.border_subtle(t))
+                    .border_color(glass.border_strong(t))
                     .bg(pill_bg)
-                    .opacity(if always_visible { 0.88 } else { 0.0 })
+                    .shadow_md()
+                    .opacity(if always_visible { 0.94 } else { 0.0 })
                     .group_hover(zone_grp, |s| s.opacity(1.0))
                     .child(
                         pill_btn(
