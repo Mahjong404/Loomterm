@@ -11,11 +11,11 @@ use ely_gpui_component::{
     theme::{ActiveTheme, IconSize},
 };
 use gpui::{
-    AnyElement, App, CursorStyle, ElementId, Focusable, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, StatefulInteractiveElement, Styled,
+    AnyElement, App, AppContext, CursorStyle, DragMoveEvent, ElementId, EmptyView, EntityId,
+    Focusable, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     Window, div, prelude::FluentBuilder, px, rgb,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 pub(super) struct NumberUnitConfig {
     pub id: &'static str,
@@ -49,10 +49,22 @@ pub(super) fn parse_num(text: &str, min: f64, max: f64, precision: usize) -> Opt
     Some(clamp_and_round(parsed, min, max, precision))
 }
 
-#[derive(Clone, Copy)]
-struct DragState {
-    start_x: f32,
+pub(super) fn scrub_value(
     start_val: f64,
+    start_x: f32,
+    cur_x: f32,
+    step: f64,
+    min: f64,
+    max: f64,
+    precision: usize,
+) -> f64 {
+    let steps = ((cur_x - start_x) / 6.0).round() as f64;
+    clamp_and_round(start_val + steps * step, min, max, precision)
+}
+
+struct NumberScrub {
+    owner: EntityId,
+    start: Rc<Cell<Option<(f32, f64)>>>,
 }
 
 pub(super) fn number_unit_input(
@@ -72,8 +84,9 @@ pub(super) fn number_unit_input(
     let current = clamp_and_round(cfg.value, min, max, precision);
     let formatted = format_num(current, precision);
 
-    let drag_state =
-        window.use_keyed_state((key.clone(), "drag"), cx, |_, _| Option::<DragState>::None);
+    let owner = window
+        .use_keyed_state((key.clone(), "scrub-owner"), cx, |_, _| ())
+        .entity_id();
     let last_synced = window.use_keyed_state((key.clone(), "synced"), cx, |_, _| formatted.clone());
     let text_input = window.use_keyed_state((key.clone(), "input"), cx, |window, cx| {
         let mut ti = TextInput::new(window, cx);
@@ -82,7 +95,7 @@ pub(super) fn number_unit_input(
     });
 
     // Keep displayed text synchronized when value changes via external actions, grip, or stepper.
-    if drag_state.read(cx).is_none()
+    if !cx.has_active_drag()
         && !text_input.read(cx).focus_handle(cx).is_focused(window)
         && *last_synced.read(cx) != formatted
     {
@@ -121,10 +134,6 @@ pub(super) fn number_unit_input(
     let step_dn_ti = text_input.clone();
     let step_dn_sync = last_synced.clone();
 
-    let grip_down = drag_state.clone();
-    let grip_move = drag_state.clone();
-    let grip_up = drag_state.clone();
-    let grip_out = drag_state;
     let grip_cb = on_change;
     let grip_ti = text_input.clone();
     let grip_sync = last_synced;
@@ -145,31 +154,8 @@ pub(super) fn number_unit_input(
         .border_color(border_col)
         .bg(palette.sunken)
         .overflow_hidden()
-        .on_mouse_move(move |e: &MouseMoveEvent, window, cx| {
-            let Some(st) = *grip_move.read(cx) else {
-                return;
-            };
-            if e.pressed_button != Some(MouseButton::Left) {
-                grip_move.update(cx, |s, _| *s = None);
-                return;
-            }
-            let dx = f32::from(e.position.x) - st.start_x;
-            let steps = (dx / 6.0).round() as f64;
-            let next = clamp_and_round(st.start_val + steps * step, min, max, precision);
-            let next_str = format_num(next, precision);
-            if *grip_sync.read(cx) != next_str {
-                grip_sync.update(cx, |s, _| *s = next_str.clone());
-                grip_ti.update(cx, |ti, cx| ti.set_text(next_str, cx));
-                grip_cb(next, window, cx);
-            }
-        })
-        .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-            grip_up.update(cx, |s, _| *s = None);
-        })
-        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-            grip_out.update(cx, |s, _| *s = None);
-        })
-        // Left horizontal scrub grip (`↔`).
+        // Left horizontal scrub grip (`↔`): uses GPUI window-wide drag (matching upstream Ely
+        // `NumberInput`/`UnitInput`) so scrubbing continues regardless of cursor Y position.
         .child(
             div()
                 .id((key.clone(), "grip"))
@@ -181,16 +167,37 @@ pub(super) fn number_unit_input(
                 .justify_center()
                 .cursor(CursorStyle::ResizeLeftRight)
                 .hover(|s| s.bg(palette.hover))
-                .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    grip_down.update(cx, |s, _| {
-                        *s = Some(DragState {
-                            start_x: f32::from(e.position.x),
-                            start_val: current,
+                .on_drag(
+                    NumberScrub {
+                        owner,
+                        start: Rc::new(Cell::new(None)),
+                    },
+                    |scrub, _, _, cx| {
+                        scrub.start.set(None);
+                        cx.new(|_| EmptyView)
+                    },
+                )
+                .on_drag_move::<NumberScrub>(
+                    move |event: &DragMoveEvent<NumberScrub>, window, cx| {
+                        let scrub = event.drag(cx);
+                        if scrub.owner != owner {
+                            return;
+                        }
+                        let x = f32::from(event.event.position.x);
+                        let (start_x, start_val) = scrub.start.get().unwrap_or_else(|| {
+                            let fresh = (x, current);
+                            scrub.start.set(Some(fresh));
+                            fresh
                         });
-                    });
-                })
+                        let next = scrub_value(start_val, start_x, x, step, min, max, precision);
+                        let next_str = format_num(next, precision);
+                        if *grip_sync.read(cx) != next_str {
+                            grip_sync.update(cx, |s, _| *s = next_str.clone());
+                            grip_ti.update(cx, |ti, cx| ti.set_text(next_str, cx));
+                            grip_cb(next, window, cx);
+                        }
+                    },
+                )
                 .child(
                     Icon::new(IconName::ChevronsLeftRight)
                         .size(IconSize::Xs)
@@ -316,5 +323,13 @@ mod tests {
         assert_eq!(parse_num(" 15.5 ", 10.0, 22.0, 1), Some(15.5));
         assert_eq!(parse_num("abc", 10.0, 22.0, 1), None);
         assert_eq!(parse_num("99", 10.0, 22.0, 1), Some(22.0));
+    }
+
+    #[test]
+    fn scrub_value_calculation_clamps_and_rounds_independently_of_y() {
+        assert_eq!(scrub_value(14.0, 100.0, 112.0, 0.5, 10.0, 22.0, 1), 15.0);
+        assert_eq!(scrub_value(14.0, 100.0, 82.0, 0.5, 10.0, 22.0, 1), 12.5);
+        assert_eq!(scrub_value(14.0, 100.0, 999.0, 0.5, 10.0, 22.0, 1), 22.0);
+        assert_eq!(scrub_value(1.42, 200.0, 188.0, 0.05, 1.15, 1.85, 2), 1.32);
     }
 }
