@@ -13,9 +13,10 @@ use crate::{
 };
 use ely_gpui_component::shell::ResizeBorder;
 use gpui::{
-    AnyElement, Context, CursorStyle, Div, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Render, StatefulInteractiveElement,
-    Styled, Window, WindowAppearance, div, prelude::FluentBuilder, px, rgb, rgba,
+    AnyElement, Context, CursorStyle, Div, Focusable, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, WindowAppearance, div, prelude::FluentBuilder, px,
+    rgb, rgba,
 };
 use loom_protocol::Action;
 use std::{
@@ -274,6 +275,44 @@ impl WorkspaceView {
             view.update(cx, |view, cx| view.may_close(cx))
                 .unwrap_or(true)
         });
+        // Intercept Enter / Shift+Enter BEFORE GPUI dispatches TextInput's keybindings
+        // (which run ahead of capture_key_down and swallow enter/shift-enter).
+        let main_window_id = window.window_handle().window_id();
+        let find_view = cx.weak_entity();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle().window_id() != main_window_id {
+                return;
+            }
+            let m = event.keystroke.modifiers;
+            let Some(delta) = crate::terminal_canvas::find_step_delta(
+                &event.keystroke.key,
+                m.shift,
+                m.control || m.platform,
+            ) else {
+                return;
+            };
+            let handled = find_view
+                .update(cx, |v, cx| {
+                    if !v.find.open {
+                        return false;
+                    }
+                    let focused = v
+                        .find
+                        .input
+                        .as_ref()
+                        .is_some_and(|ti| ti.read(cx).focus_handle(cx).is_focused(window));
+                    if !focused {
+                        return false;
+                    }
+                    v.step_search(delta, cx);
+                    true
+                })
+                .unwrap_or(false);
+            if handled {
+                cx.stop_propagation();
+            }
+        })
+        .detach();
     }
 
     fn update_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {

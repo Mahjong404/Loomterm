@@ -21,7 +21,7 @@ use std::time::Instant;
 
 const SEARCH_CAP: usize = 2048;
 
-pub(super) fn find_step_delta(key: &str, shift: bool, ctrl_or_cmd: bool) -> Option<isize> {
+pub(crate) fn find_step_delta(key: &str, shift: bool, ctrl_or_cmd: bool) -> Option<isize> {
     (key.eq_ignore_ascii_case("enter") && !ctrl_or_cmd).then_some(if shift { -1 } else { 1 })
 }
 
@@ -98,7 +98,7 @@ impl WorkspaceView {
         });
     }
 
-    fn step_search(&mut self, delta: isize, cx: &mut Context<Self>) {
+    pub(crate) fn step_search(&mut self, delta: isize, cx: &mut Context<Self>) {
         let total = self
             .find
             .target
@@ -247,16 +247,6 @@ impl WorkspaceView {
             .text_size(px(TEXT_MD))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .capture_key_down(cx.listener(|v, e: &KeyDownEvent, window, cx| {
-                let m = e.keystroke.modifiers;
-                if let Some(delta) =
-                    find_step_delta(&e.keystroke.key, m.shift, m.control || m.platform)
-                {
-                    v.step_search(delta, cx);
-                    cx.stop_propagation();
-                    window.prevent_default();
-                }
-            }))
             .child(input_box)
             .child(
                 div()

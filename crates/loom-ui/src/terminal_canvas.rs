@@ -2,6 +2,7 @@
 //! Includes comfortable inner padding, configurable typography, drag/word/line
 //! selection, Ctrl+Click URL opening, search highlights, and a thin scrollbar.
 mod find;
+pub(crate) use find::find_step_delta;
 mod input;
 mod menu;
 mod paint;
