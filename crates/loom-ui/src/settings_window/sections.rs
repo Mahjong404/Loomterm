@@ -1206,16 +1206,24 @@ impl SettingsWindow {
         glass: LayeredGlass,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (policy, rev, policy_error, pending_mode, status, locked_targets) = {
+        let (policy, rev, policy_error, pending_mode, status, control_rows) = {
             let ws = self.workspace.read(cx);
-            let locked: Vec<(String, String)> = ws
+            let rows: Vec<(String, String, crate::shell::panes::ControlOwner)> = ws
                 .data
                 .metadata
                 .as_object()
                 .into_iter()
                 .flatten()
-                .filter(|(_, entry)| entry["control"]["human_override_locked"] == true)
-                .map(|(k, entry)| (k.clone(), crate::workspace::format_lock_label(k, entry)))
+                .map(|(k, entry)| {
+                    let label = crate::workspace::format_lock_label(k, entry);
+                    let summary = crate::shell::panes::resolve_control_summary(
+                        k,
+                        entry,
+                        &ws.data.access,
+                        &ws.data.agents,
+                    );
+                    (k.clone(), label, summary.owner)
+                })
                 .collect();
             (
                 ws.data.policy.clone(),
@@ -1223,7 +1231,7 @@ impl SettingsWindow {
                 ws.data.policy_error.clone(),
                 !ws.data.status["pending_mode"].is_null(),
                 ws.data.status.clone(),
-                locked,
+                rows,
             )
         };
         let ws = self.workspace.clone();
@@ -1251,7 +1259,7 @@ impl SettingsWindow {
         };
         let active_count = status["active"].as_u64().unwrap_or_default();
 
-        // Card 1: Read-only runtime status overview.
+        // Card 1: Read-only runtime status overview + service stop controls (service mode only).
         let mut overview = section_card(theme, glass, self.tr(cx, Key::RuntimeOverview)).child(
             div()
                 .flex()
@@ -1293,6 +1301,100 @@ impl SettingsWindow {
                     .text_color(rgb(theme.state_blocked))
                     .child(self.tr(cx, Key::ModeChangePendingUntilThis)),
             );
+        }
+        if status["drain"] == "wait" {
+            let remaining = status["active"].as_u64().unwrap_or_default();
+            let ws_cancel = ws.clone();
+            let ws_term = ws.clone();
+            overview = overview
+                .child(div().h(px(1.)).bg(glass.border_subtle(theme)))
+                .child(
+                    div()
+                        .text_size(px(TEXT_SM))
+                        .text_color(rgb(theme.state_blocked))
+                        .child(format!(
+                            "{} · {remaining}",
+                            self.tr(cx, Key::WaitingForTerminalsToExit)
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("set-stop-cancel")
+                                .cursor_pointer()
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(RADIUS_CTRL))
+                                .border_1()
+                                .border_color(glass.border_strong(theme))
+                                .bg(glass.card_bg(theme))
+                                .text_size(px(TEXT_SM))
+                                .text_color(rgb(theme.text_primary))
+                                .hover(move |s| s.bg(glass.hover_overlay(theme)))
+                                .child(self.tr(cx, Key::CancelWait))
+                                .on_click(move |_, _, cx| {
+                                    ws_cancel.update(cx, |v, _| {
+                                        v.send.send(Command::Action(Action::StopCancel));
+                                    });
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("set-stop-terminate")
+                                .cursor_pointer()
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(RADIUS_CTRL))
+                                .border_1()
+                                .border_color(crate::theme::with_alpha(theme.state_error, 0.35))
+                                .bg(crate::theme::with_alpha(theme.state_error, 0.14))
+                                .text_size(px(TEXT_SM))
+                                .text_color(rgb(theme.state_error))
+                                .child(self.tr(cx, Key::TerminateAllWorkAndStop))
+                                .on_click(move |_, _, cx| {
+                                    ws_term.update(cx, |v, _| {
+                                        v.send.send(Command::Action(Action::StopTerminate));
+                                    });
+                                }),
+                        ),
+                );
+        } else if status["provider_mode"] == "service" && status["state"] == "ready" {
+            let ws_stop = ws.clone();
+            overview = overview
+                .child(div().h(px(1.)).bg(glass.border_subtle(theme)))
+                .child(
+                    div()
+                        .id("set-stop-wait")
+                        .cursor_pointer()
+                        .self_start()
+                        .px_2p5()
+                        .py_1()
+                        .rounded(px(RADIUS_CTRL))
+                        .border_1()
+                        .border_color(glass.border_strong(theme))
+                        .bg(glass.card_bg(theme))
+                        .text_size(px(TEXT_SM))
+                        .text_color(rgb(theme.text_primary))
+                        .hover(move |s| s.bg(glass.hover_overlay(theme)))
+                        .child(self.tr(cx, Key::StopServiceWhenWorkEnds))
+                        .on_click(move |_, _, cx| {
+                            ws_stop.update(cx, |v, _| {
+                                v.send.send(Command::Action(Action::StopWait));
+                            });
+                        }),
+                );
+        } else if status["provider_mode"] == "local" {
+            overview = overview
+                .child(div().h(px(1.)).bg(glass.border_subtle(theme)))
+                .child(
+                    div()
+                        .text_size(px(TEXT_SM))
+                        .text_color(rgb(theme.text_secondary))
+                        .child(self.tr(cx, Key::LocalModeNoStopHint)),
+                );
         }
 
         // Card 2: Mode selector (Segmented) with inline confirmation + policy toggles.
@@ -1499,19 +1601,44 @@ impl SettingsWindow {
             ));
         }
 
-        // Card 3: Control hand-back & service lifecycle actions (neutral secondary, red danger).
-        let mut controls = section_card(theme, glass, self.tr(cx, Key::ControlAndStop));
-        if locked_targets.is_empty() {
+        // Card 3: Standalone persistent Terminal Control card (in-place Hand back <-> Take over).
+        let mut controls = section_card(theme, glass, self.tr(cx, Key::TerminalControl)).child(
+            div()
+                .text_size(px(TEXT_SM))
+                .text_color(rgb(theme.text_secondary))
+                .child(self.tr(cx, Key::TerminalControlDesc)),
+        );
+        if control_rows.is_empty() {
             controls = controls.child(
                 div()
                     .text_size(px(TEXT_SM))
                     .text_color(rgb(theme.text_secondary))
-                    .child(self.tr(cx, Key::DesktopControlsAll)),
+                    .child(self.tr(cx, Key::NoActiveTerminals)),
             );
         } else {
-            for (target, label) in locked_targets {
+            for (target, label, owner) in control_rows {
+                let is_desktop = owner == crate::shell::panes::ControlOwner::Desktop;
+                let (icon, badge) = match &owner {
+                    crate::shell::panes::ControlOwner::Desktop => (
+                        ely_gpui_component::primitives::IconName::User,
+                        self.tr(cx, Key::DesktopHeld).to_owned(),
+                    ),
+                    crate::shell::panes::ControlOwner::HandedBack => (
+                        ely_gpui_component::primitives::IconName::Bot,
+                        self.tr(cx, Key::HandedBack).to_owned(),
+                    ),
+                    crate::shell::panes::ControlOwner::Agent { label: name } => (
+                        ely_gpui_component::primitives::IconName::Bot,
+                        name.clone(),
+                    ),
+                };
+                let btn_label = if is_desktop {
+                    self.tr(cx, Key::HandBack)
+                } else {
+                    self.tr(cx, Key::TakeOver)
+                };
                 let id_click = target.clone();
-                let ws_hb = ws.clone();
+                let ws_btn = ws.clone();
                 controls = controls.child(
                     div()
                         .flex()
@@ -1520,16 +1647,43 @@ impl SettingsWindow {
                         .gap_3()
                         .child(
                             div()
-                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .gap_2()
                                 .min_w_0()
-                                .truncate()
-                                .text_size(px(TEXT_SM))
-                                .text_color(rgb(theme.text_primary))
-                                .child(label),
+                                .flex_1()
+                                .child(
+                                    ely_gpui_component::primitives::Icon::new(icon)
+                                        .size(ely_gpui_component::theme::IconSize::Xs)
+                                        .color(rgb(if is_desktop {
+                                            theme.text_primary
+                                        } else {
+                                            theme.accent_primary
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(TEXT_SM))
+                                        .text_color(rgb(theme.text_primary))
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .px_1p5()
+                                        .py(px(1.))
+                                        .rounded(px(RADIUS_BADGE))
+                                        .bg(glass.hover_overlay(theme))
+                                        .text_size(px(11.))
+                                        .text_color(rgb(theme.text_secondary))
+                                        .child(badge),
+                                ),
                         )
                         .child(
                             div()
-                                .id(format!("set-handback-{target}"))
+                                .id(format!("set-ctrl-{target}"))
                                 .flex_none()
                                 .cursor_pointer()
                                 .px_2p5()
@@ -1541,111 +1695,21 @@ impl SettingsWindow {
                                 .text_size(px(TEXT_SM))
                                 .text_color(rgb(theme.text_primary))
                                 .hover(move |s| s.bg(glass.hover_overlay(theme)))
-                                .child(self.tr(cx, Key::HandBack))
+                                .child(btn_label)
                                 .on_click(move |_, _, cx| {
-                                    ws_hb.update(cx, |v, _| {
-                                        v.send.send(Command::Action(Action::AccessHandback {
-                                            target: id_click.clone(),
-                                        }));
+                                    ws_btn.update(cx, |v, _| {
+                                        if is_desktop {
+                                            v.send.send(Command::Action(Action::AccessHandback {
+                                                target: id_click.clone(),
+                                            }));
+                                        } else {
+                                            v.send.send(Command::TakeControl(id_click.clone()));
+                                        }
                                     });
                                 }),
                         ),
                 );
             }
-        }
-        if status["drain"] == "wait" {
-            let remaining = status["active"].as_u64().unwrap_or_default();
-            let ws_cancel = ws.clone();
-            let ws_term = ws.clone();
-            controls = controls
-                .child(div().h(px(1.)).bg(glass.border_subtle(theme)))
-                .child(
-                    div()
-                        .text_size(px(TEXT_SM))
-                        .text_color(rgb(theme.state_blocked))
-                        .child(format!(
-                            "{} · {remaining}",
-                            self.tr(cx, Key::WaitingForTerminalsToExit)
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("set-stop-cancel")
-                                .cursor_pointer()
-                                .px_2p5()
-                                .py_1()
-                                .rounded(px(RADIUS_CTRL))
-                                .border_1()
-                                .border_color(glass.border_strong(theme))
-                                .bg(glass.card_bg(theme))
-                                .text_size(px(TEXT_SM))
-                                .text_color(rgb(theme.text_primary))
-                                .hover(move |s| s.bg(glass.hover_overlay(theme)))
-                                .child(self.tr(cx, Key::CancelWait))
-                                .on_click(move |_, _, cx| {
-                                    ws_cancel.update(cx, |v, _| {
-                                        v.send.send(Command::Action(Action::StopCancel));
-                                    });
-                                }),
-                        )
-                        .child(
-                            div()
-                                .id("set-stop-terminate")
-                                .cursor_pointer()
-                                .px_2p5()
-                                .py_1()
-                                .rounded(px(RADIUS_CTRL))
-                                .border_1()
-                                .border_color(crate::theme::with_alpha(theme.state_error, 0.35))
-                                .bg(crate::theme::with_alpha(theme.state_error, 0.14))
-                                .text_size(px(TEXT_SM))
-                                .text_color(rgb(theme.state_error))
-                                .child(self.tr(cx, Key::TerminateAllWorkAndStop))
-                                .on_click(move |_, _, cx| {
-                                    ws_term.update(cx, |v, _| {
-                                        v.send.send(Command::Action(Action::StopTerminate));
-                                    });
-                                }),
-                        ),
-                );
-        } else if status["provider_mode"] == "service" && status["state"] == "ready" {
-            let ws_stop = ws.clone();
-            controls = controls
-                .child(div().h(px(1.)).bg(glass.border_subtle(theme)))
-                .child(
-                    div()
-                        .id("set-stop-wait")
-                        .cursor_pointer()
-                        .self_start()
-                        .px_2p5()
-                        .py_1()
-                        .rounded(px(RADIUS_CTRL))
-                        .border_1()
-                        .border_color(glass.border_strong(theme))
-                        .bg(glass.card_bg(theme))
-                        .text_size(px(TEXT_SM))
-                        .text_color(rgb(theme.text_primary))
-                        .hover(move |s| s.bg(glass.hover_overlay(theme)))
-                        .child(self.tr(cx, Key::StopServiceWhenWorkEnds))
-                        .on_click(move |_, _, cx| {
-                            ws_stop.update(cx, |v, _| {
-                                v.send.send(Command::Action(Action::StopWait));
-                            });
-                        }),
-                );
-        } else if status["provider_mode"] == "local" {
-            controls = controls
-                .child(div().h(px(1.)).bg(glass.border_subtle(theme)))
-                .child(
-                    div()
-                        .text_size(px(TEXT_SM))
-                        .text_color(rgb(theme.text_secondary))
-                        .child(self.tr(cx, Key::LocalModeNoStopHint)),
-                );
         }
 
         div()

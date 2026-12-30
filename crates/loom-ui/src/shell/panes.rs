@@ -4,7 +4,10 @@ use crate::{
     theme::{MotionTokens, PaneHeaderMode},
     workspace::{TermMenu, panes, terminal},
 };
-use ely_gpui_component::primitives::{Icon, IconName};
+use ely_gpui_component::{
+    primitives::{Icon, IconName, Tooltip},
+    theme::IconSize,
+};
 use loom_core::{Axis, Pane, SplitLayout};
 use std::time::Duration;
 
@@ -112,6 +115,87 @@ pub(crate) fn interpolate_zoom_ratio(
 ) -> f32 {
     let dest = if target_in_first { 1.0 } else { 0.0 };
     (base_ratio + (dest - base_ratio) * zoom_progress.clamp(0.0, 1.0)).clamp(0.01, 0.99)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ControlOwner {
+    Desktop,
+    Agent { label: String },
+    HandedBack,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ControlSummary {
+    pub owner: ControlOwner,
+    /// Exact `access.trusts[].id` whose `origin_terminal_id` matches `control.holder`.
+    pub revoke_trust_id: Option<String>,
+}
+
+fn detect_agent_name(haystack: &str) -> Option<&'static str> {
+    let lower = haystack.to_ascii_lowercase();
+    for (needle, label) in [
+        ("codex", "Codex"),
+        ("claude", "Claude"),
+        ("gemini", "Gemini"),
+        ("opencode", "OpenCode"),
+        ("aider", "Aider"),
+    ] {
+        if lower.contains(needle) {
+            return Some(label);
+        }
+    }
+    None
+}
+
+pub(crate) fn resolve_control_summary(
+    target: &str,
+    meta: &serde_json::Value,
+    access: &serde_json::Value,
+    agents: &[loom_core::AgentStateRecord],
+) -> ControlSummary {
+    let ctrl = &meta["control"];
+    let holder = ctrl["holder"].as_str().filter(|h| !h.is_empty());
+    let handed_back = ctrl["handed_back"] == true;
+    let agent_hint = holder
+        .and_then(detect_agent_name)
+        .or_else(|| meta["title"].as_str().and_then(detect_agent_name))
+        .or_else(|| {
+            agents
+                .iter()
+                .filter(|r| r.terminal_id == target)
+                .find_map(|r| {
+                    r.task_id
+                        .as_deref()
+                        .and_then(detect_agent_name)
+                        .or_else(|| r.reason.as_deref().and_then(detect_agent_name))
+                })
+        });
+    if let Some(h) = holder
+        && h != "owner"
+    {
+        let revoke_trust_id = access["trusts"].as_array().and_then(|arr| {
+            arr.iter()
+                .find(|t| t["origin_terminal_id"].as_str() == Some(h))
+                .and_then(|t| t["id"].as_str())
+                .map(str::to_owned)
+        });
+        return ControlSummary {
+            owner: ControlOwner::Agent {
+                label: agent_hint.unwrap_or("Agent").to_owned(),
+            },
+            revoke_trust_id,
+        };
+    }
+    if handed_back {
+        return ControlSummary {
+            owner: ControlOwner::HandedBack,
+            revoke_trust_id: None,
+        };
+    }
+    ControlSummary {
+        owner: ControlOwner::Desktop,
+        revoke_trust_id: None,
+    }
 }
 
 pub(crate) fn clamp_split_ratio(ratio: f32) -> f32 {
@@ -582,6 +666,119 @@ impl WorkspaceView {
                     cx.notify();
                 }),
             );
+        let control_summary = resolve_control_summary(
+            target,
+            &self.data.metadata[target],
+            &self.data.access,
+            &self.data.agents,
+        );
+        if control_summary.owner != ControlOwner::Desktop {
+            let take_target = target.clone();
+            let revoke_id = control_summary.revoke_trust_id.clone();
+            let status_text = match &control_summary.owner {
+                ControlOwner::Agent { label } => {
+                    format!("{label} · {}", self.tr(crate::i18n::Key::AgentHeld))
+                }
+                ControlOwner::HandedBack => {
+                    self.tr(crate::i18n::Key::PaneHandedBackHint).to_owned()
+                }
+                ControlOwner::Desktop => unreachable!(),
+            };
+            let take_label = self.tr(crate::i18n::Key::TakeOver);
+            let revoke_label = self.tr(crate::i18n::Key::RevokeAgent);
+            let revoke_tip = self.tr(crate::i18n::Key::RevokeAgentTip);
+            let ctrl_bar = div()
+                .flex_none()
+                .w_full()
+                .h(px(32.))
+                .px_2p5()
+                .border_b_1()
+                .border_color(glass.border_subtle(colors))
+                .bg(glass.hover_overlay(colors))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            Icon::new(IconName::Bot)
+                                .size(IconSize::Xs)
+                                .color(rgb(colors.text_secondary)),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(rgb(colors.text_secondary))
+                                .child(status_text),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .id(format!("pane-takeover-{id}"))
+                                .cursor_pointer()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded(px(crate::ui_tokens::RADIUS_BADGE))
+                                .border_1()
+                                .border_color(glass.border_strong(colors))
+                                .bg(glass.card_bg(colors))
+                                .text_size(px(11.5))
+                                .text_color(rgb(colors.text_primary))
+                                .hover(move |s| s.bg(glass.hover_overlay(colors)))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.send.send(Command::TakeControl(take_target.clone()));
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }))
+                                .child(take_label),
+                        )
+                        .when_some(revoke_id, |row, trust_id| {
+                            row.child(
+                                div()
+                                    .id(format!("pane-revoke-{id}"))
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py(px(2.))
+                                    .rounded(px(crate::ui_tokens::RADIUS_BADGE))
+                                    .border_1()
+                                    .border_color(crate::theme::with_alpha(
+                                        colors.state_error,
+                                        0.38,
+                                    ))
+                                    .bg(crate::theme::with_alpha(colors.state_error, 0.14))
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(colors.state_error))
+                                    .tooltip(Tooltip::text(revoke_tip))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .on_click(cx.listener(move |v, _, _, cx| {
+                                        v.send.send(Command::Action(Action::AccessRevoke {
+                                            target: trust_id.clone(),
+                                        }));
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }))
+                                    .child(revoke_label),
+                            )
+                        }),
+                );
+            leaf = leaf.child(ctrl_bar);
+        }
         let content = div().flex_1().min_h_0().w_full().overflow_hidden();
         if let Some(frame) = self.data.frames.get(target) {
             let search = self
@@ -619,7 +816,9 @@ impl WorkspaceView {
                 cx,
             )));
         } else {
-            let label = if self.data.metadata[target]["running"] == true {
+            let label = if control_summary.owner != ControlOwner::Desktop {
+                self.tr(crate::i18n::Key::PaneHandedBackHint)
+            } else if self.data.metadata[target]["running"] == true {
                 self.tr(crate::i18n::Key::OpeningView)
             } else {
                 self.tr(crate::i18n::Key::TerminalEnded)
@@ -1016,6 +1215,44 @@ mod tests {
         assert_eq!(clamp_split_ratio(0.0), 0.15);
         assert_eq!(clamp_split_ratio(1.0), 0.85);
         assert!((clamp_split_ratio(0.5) - 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn resolve_control_summary_distinguishes_desktop_handback_and_exact_agent_trust() {
+        let access = serde_json::json!({
+            "trusts": [
+                {"id": "tr_1", "origin_terminal_id": "t_codex_1"},
+                {"id": "tr_2", "origin_terminal_id": "t_other"}
+            ]
+        });
+        let desktop_meta = serde_json::json!({"control": {"holder": "owner", "human_override_locked": true, "handed_back": false}});
+        assert_eq!(
+            resolve_control_summary("t1", &desktop_meta, &access, &[]),
+            ControlSummary {
+                owner: ControlOwner::Desktop,
+                revoke_trust_id: None
+            }
+        );
+
+        let hb_meta = serde_json::json!({"control": {"holder": null, "human_override_locked": false, "handed_back": true}});
+        assert_eq!(
+            resolve_control_summary("t1", &hb_meta, &access, &[]),
+            ControlSummary {
+                owner: ControlOwner::HandedBack,
+                revoke_trust_id: None
+            }
+        );
+
+        let agent_meta = serde_json::json!({"control": {"holder": "t_codex_1", "human_override_locked": false, "handed_back": true}});
+        assert_eq!(
+            resolve_control_summary("t1", &agent_meta, &access, &[]),
+            ControlSummary {
+                owner: ControlOwner::Agent {
+                    label: "Codex".into()
+                },
+                revoke_trust_id: Some("tr_1".into())
+            }
+        );
     }
 
     #[test]

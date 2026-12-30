@@ -460,6 +460,7 @@ pub struct ThemeTokens {
   - **几何徽标（`Glyphs`）入场提速**：保留切换样式时的描边绘制动画，将 `Working`/`Done`/`Error` 入场总时长由 `420–450ms` 收敛至 `180–220ms`，并从 `ring >= 0.25` 可见起笔，避免空白延迟感。
   - **选择文件夹新建会话**：侧栏 `+ | ⌄` 下拉框底部增加分隔线与「选择文件夹新建会话…」，参考 ELYTerminal 调用 `cx.prompt_for_paths` 并以默认 Shell 在所选目录新建标签页（含防重入保护）。
   - **回滚行数配置（`0–100,000`）**：保持默认 `10,000` 行以控制内存，在「终端与 Shell」新增 `number_unit_input` 控件；偏好保存在 `desktop.json`，经 Owner-only `Action::SetScrollback { lines }` 实时下发并更新活跃终端与新建终端缓冲。
+  - **运行状态与终端控制权拆卡**：将服务停止入口并入第 1 张「运行状态」卡片（仅服务模式显示）；第 3 张改为独立的常驻「终端控制权」卡片，展示各终端的用户/Agent 图标及状态标签，点击「交还」后原位切为「接管」而不消失。已交还或由 Agent/CLI 持有的窗格顶部显示内联控制条，提供中性「接管」（`Command::TakeControl`）与红色「终止」（按 `origin_terminal_id` 精确匹配 `trust.id` 执行 `Action::AccessRevoke`，保留进程）。
 - **只读 Files / Git 面板（P0 边界）**：目录浏览（自主导航不被 Shell CWD 抢走）+ 仓库分支与 `git status` 列表 + 复制路径/定位；所有查询带超时、并发上限与取消机制，完成时复核目标，绝不因终端输出中的远端/网络路径触发未授权外部访问。
 
 ### 8.2 Agent 四级信号管线与防迟到乱序仲裁

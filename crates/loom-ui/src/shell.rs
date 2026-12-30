@@ -1,5 +1,5 @@
 //! Window-level input, layered glass surfaces, and responsive layout.
-mod panes;
+pub(crate) mod panes;
 mod title;
 
 use crate::{
