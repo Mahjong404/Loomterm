@@ -89,6 +89,7 @@ pub(crate) struct Shell {
     pub(crate) zoom_anim: Option<ZoomAnim>,
     pub(crate) split_anims: BTreeMap<SplitKey, SplitAnim>,
     pub(crate) pending_split: Option<PendingSplit>,
+    pub(crate) filter_btn_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     hover: Option<String>,
     selected: String,
     flash: Option<Instant>,
@@ -115,6 +116,7 @@ impl Default for Shell {
             zoom_anim: None,
             split_anims: BTreeMap::new(),
             pending_split: None,
+            filter_btn_bounds: None,
             hover: None,
             selected: String::new(),
             flash: None,
@@ -312,7 +314,7 @@ impl WorkspaceView {
         } else if self.security_open {
             self.security_open = false;
         } else if self.shell_menu_open
-            || self.filter_menu_open
+            || self.filter_menu.open
             || self.tab_menu.is_some()
             || self.term_menu.is_some()
             || self.file_menu.is_some()
@@ -609,7 +611,7 @@ impl Render for WorkspaceView {
         self.sync_focus(window, cx);
         let glass = self.glass();
         let any_menu = self.shell_menu_open
-            || self.filter_menu_open
+            || self.filter_menu.open
             || self.tab_menu.is_some()
             || self.term_menu.is_some()
             || self.file_menu.is_some();
@@ -720,8 +722,8 @@ impl Render for WorkspaceView {
         if self.shell_menu_open {
             body = body.child(self.shell_picker_dropdown(cx));
         }
-        if self.filter_menu_open {
-            body = body.child(self.filter_dropdown(cx));
+        if self.filter_menu.open {
+            body = body.child(self.filter_dropdown(window, cx));
         }
         if let Some(menu) = self.tab_menu.clone() {
             body = body.child(self.tab_context_menu(menu, window, cx));

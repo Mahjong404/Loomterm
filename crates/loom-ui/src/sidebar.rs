@@ -1,6 +1,9 @@
 //! One representative per tab with compact selectable Agent status styles
 //! (no bulky monogram icon, no right-side pills), optional branch tag,
 //! floating-capsule active styling, and frosted context menu.
+mod filter_menu;
+pub(crate) use filter_menu::FilterMenuState;
+
 use crate::{
     Command, WorkspaceView,
     agent_status::{self, fact_color},
@@ -403,6 +406,24 @@ impl WorkspaceView {
             || self.group_mode != SidebarGroupMode::Repo
             || self.sort_mode != SidebarSortMode::Recent;
         let attention = self.attention_count();
+        let filter_ent = cx.entity();
+        let prev_filter_bounds = self.shell.filter_btn_bounds;
+        let filter_measure = gpui::canvas(
+            move |bounds, _, cx| {
+                let changed = prev_filter_bounds.is_none_or(|p| {
+                    (f32::from(p.origin.x) - f32::from(bounds.origin.x)).abs() > 0.5
+                        || (f32::from(p.origin.y) - f32::from(bounds.origin.y)).abs() > 0.5
+                        || (f32::from(p.size.width) - f32::from(bounds.size.width)).abs() > 0.5
+                        || (f32::from(p.size.height) - f32::from(bounds.size.height)).abs() > 0.5
+                });
+                if changed {
+                    filter_ent.update(cx, |v, _| v.shell.filter_btn_bounds = Some(bounds));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
         div()
             .flex()
             .items_center()
@@ -479,10 +500,11 @@ impl WorkspaceView {
                     .items_center()
                     .justify_center()
                     .tooltip(Tooltip::text(self.tr(crate::i18n::Key::Filters)))
-                    .when(filter_active || self.filter_menu_open, |d| {
+                    .when(filter_active || self.filter_menu.open, |d| {
                         d.bg(glass.selected_fill(theme))
                     })
                     .hover(move |d| d.bg(glass.hover_overlay(theme)))
+                    .child(filter_measure)
                     .child(Icon::new(IconName::Filter).size(IconSize::Sm).color(rgb(
                         if filter_active {
                             theme.accent_primary
@@ -502,146 +524,15 @@ impl WorkspaceView {
                         )
                     })
                     .on_click(cx.listener(|v, _, _, cx| {
-                        let open = !v.filter_menu_open;
+                        let open = !v.filter_menu.open;
                         v.dismiss_popups();
-                        v.filter_menu_open = open;
+                        if open {
+                            v.filter_menu.open_now();
+                        }
                         cx.stop_propagation();
                         cx.notify();
                     })),
             )
-    }
-
-    pub(crate) fn filter_dropdown(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = self.theme;
-        let glass = self.glass();
-        let fs = self.prefs.ui_font_size;
-        let section_hd = |label: &'static str| {
-            div()
-                .px_2p5()
-                .pt_1p5()
-                .pb(px(2.))
-                .text_size(px((fs - 3.0).max(10.0)))
-                .text_color(rgb(t.text_secondary))
-                .child(label)
-        };
-        let opt_row = |id: String, label: &'static str, active: bool| {
-            div()
-                .id(id)
-                .px_2p5()
-                .py_1()
-                .rounded(px(RADIUS_BADGE))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_between()
-                .text_size(px((fs - 1.0).max(11.0)))
-                .when(active, |d| {
-                    d.bg(glass.selected_fill(t))
-                        .text_color(rgb(t.accent_primary))
-                })
-                .when(!active, |d| d.text_color(rgb(t.text_primary)))
-                .hover(move |d| d.bg(glass.hover_overlay(t)))
-                .child(label)
-                .when(active, |d| {
-                    d.child(
-                        Icon::new(IconName::Check)
-                            .size(IconSize::Xs)
-                            .color(rgb(t.accent_primary)),
-                    )
-                })
-        };
-
-        let mut menu = popover_surface(t, glass)
-            .id("filter-dropdown")
-            .absolute()
-            .left(px(56.))
-            .top(px(88.))
-            .w(px(196.))
-            .p_1p5()
-            .flex()
-            .flex_col()
-            .gap(px(1.))
-            .occlude()
-            .child(section_hd(self.tr(crate::i18n::Key::GroupBy)));
-        for (mode, label) in [
-            (
-                SidebarGroupMode::Repo,
-                self.tr(crate::i18n::Key::GroupByRepo),
-            ),
-            (SidebarGroupMode::Flat, self.tr(crate::i18n::Key::FlatList)),
-        ] {
-            let active = self.group_mode == mode;
-            menu = menu.child(
-                opt_row(format!("grp-opt-{mode:?}"), label, active).on_click(cx.listener(
-                    move |v, _, _, cx| {
-                        v.group_mode = mode;
-                        v.dismiss_popups();
-                        cx.notify();
-                    },
-                )),
-            );
-        }
-        menu = menu
-            .child(div().my_1().h(px(1.)).bg(glass.border_subtle(t)))
-            .child(section_hd(self.tr(crate::i18n::Key::SortBy)));
-        for (mode, label) in [
-            (
-                SidebarSortMode::Recent,
-                self.tr(crate::i18n::Key::SortRecent),
-            ),
-            (SidebarSortMode::Name, self.tr(crate::i18n::Key::SortName)),
-            (
-                SidebarSortMode::Priority,
-                self.tr(crate::i18n::Key::SortPriority),
-            ),
-        ] {
-            let active = self.sort_mode == mode;
-            menu = menu.child(
-                opt_row(format!("srt-opt-{mode:?}"), label, active).on_click(cx.listener(
-                    move |v, _, _, cx| {
-                        v.sort_mode = mode;
-                        v.dismiss_popups();
-                        cx.notify();
-                    },
-                )),
-            );
-        }
-        menu = menu
-            .child(div().my_1().h(px(1.)).bg(glass.border_subtle(t)))
-            .child(section_hd(self.tr(crate::i18n::Key::Filters)));
-        for (filter, label) in [
-            (AgentFilter::All, self.tr(crate::i18n::Key::All)),
-            (AgentFilter::Attention, self.tr(crate::i18n::Key::Attention)),
-            (
-                AgentFilter::Waiting,
-                self.tr(crate::i18n::Key::BlockedLabel),
-            ),
-            (AgentFilter::Failed, self.tr(crate::i18n::Key::Error)),
-            (
-                AgentFilter::UnreadDone,
-                self.tr(crate::i18n::Key::UnreadDone),
-            ),
-        ] {
-            let active = self.filter == filter;
-            menu = menu.child(
-                opt_row(format!("flt-opt-{filter:?}"), label, active).on_click(cx.listener(
-                    move |v, _, _, cx| {
-                        v.filter = filter;
-                        v.dismiss_popups();
-                        cx.notify();
-                    },
-                )),
-            );
-        }
-        menu.with_animation(
-            "filter-dd-enter",
-            Animation::new(Duration::from_millis(POPOVER_MS)),
-            |d, prog| {
-                let s = spring_soft(prog);
-                d.opacity(prog.clamp(0.0, 1.0)).top(px(88. - 6. * (1. - s)))
-            },
-        )
-        .into_any_element()
     }
 
     pub(crate) fn tab_context_menu(

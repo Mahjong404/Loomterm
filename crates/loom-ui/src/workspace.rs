@@ -108,7 +108,7 @@ pub struct WorkspaceView {
     pub(crate) last_backdrop: Option<WindowBackgroundAppearance>,
     pub(crate) security_open: bool,
     pub(crate) shell_menu_open: bool,
-    pub(crate) filter_menu_open: bool,
+    pub(crate) filter_menu: crate::sidebar::FilterMenuState,
     pub(crate) tab_menu: Option<TabMenu>,
     pub(crate) term_menu: Option<TermMenu>,
     pub(crate) file_menu: Option<FileMenu>,
@@ -181,7 +181,7 @@ impl WorkspaceView {
             last_backdrop: None,
             security_open: false,
             shell_menu_open: false,
-            filter_menu_open: false,
+            filter_menu: Default::default(),
             tab_menu: None,
             term_menu: None,
             file_menu: None,
@@ -315,7 +315,7 @@ impl WorkspaceView {
 
     pub(crate) fn popup_open(&self) -> bool {
         self.shell_menu_open
-            || self.filter_menu_open
+            || self.filter_menu.open
             || self.tab_menu.is_some()
             || self.term_menu.is_some()
             || self.file_menu.is_some()
@@ -444,7 +444,7 @@ impl WorkspaceView {
     }
     pub(crate) fn dismiss_popups(&mut self) {
         self.shell_menu_open = false;
-        self.filter_menu_open = false;
+        self.filter_menu.close();
         self.tab_menu = None;
         self.term_menu = None;
         self.file_menu = None;
