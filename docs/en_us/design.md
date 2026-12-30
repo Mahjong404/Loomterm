@@ -431,6 +431,7 @@ Hierarchy: `Workspace → optional Group → Tab → SplitLayout → Pane → Te
 - **v0.2.12 State Machine, Visual Polish & Interaction Refinement**:
   - **Find-bar blur & refocus**: Terminal input acceptance and key interception check actual `find_input_focused` rather than `find.open`; clicking the pane restores live terminal focus and typing while keeping search highlights visible, and pressing `Ctrl+Shift+F` (`Cmd+F` on macOS) refocuses the search box.
   - **`Glyphs` timing restore & immediate sidebar repaint**: Restores the `420–450ms` `Glyphs` draw-in rhythm with lighter dashed-arc tessellation, and calls `cx.refresh_windows()` on style switch in Settings so the unfocused main window's sidebar repaints immediately.
+  - **4-state terminal control machine**: The `Terminal control` card classifies each terminal as `LocalOnly` (no external trust/approval/non-shell Agent session; action button disabled), `UserLocked` (`Hand over`), `Agent` (`Take over`), or `WaitingForAgent` (`Take over`).
 - **Read-only Files/Git (P0)**: Autonomous directory browsing + repo branch/`git status` + copy/locate; queries are cancellable, timed out, concurrency-capped, and never trigger unauthorized external/network access from terminal output.
 
 ### 8.2 Agent Signal Pipeline & Anti-Late-Event Arbitration

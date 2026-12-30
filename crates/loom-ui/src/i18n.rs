@@ -310,4 +310,9 @@ catalog! {
     RevokeAgentTip => ("Revoke this Agent/CLI trust and reclaim the terminal without killing its process.","撤销此 Agent/CLI 授权并收回终端，保留进程本身。"),
     PaneHandedBackHint => ("Handed back to Agent/CLI","已交还给 Agent/CLI"),
     NoActiveTerminals => ("No active terminals.","当前没有运行中的终端。"),
+    LocalOnly => ("Local only","仅本地"),
+    NoExternalControl => ("No Agent","无外部接入"),
+    UserLocked => ("User locked","用户接管中"),
+    HandOverControl => ("Hand over","移交控制权"),
+    WaitingForAgent => ("Waiting for Agent","等待 Agent 接入"),
 }

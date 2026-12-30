@@ -119,9 +119,14 @@ pub(crate) fn interpolate_zoom_ratio(
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ControlOwner {
-    Desktop,
+    /// Pure desktop terminal with no Agent/CLI trust, approval, or non-shell session.
+    LocalOnly,
+    /// Desktop currently holds control while an Agent/CLI is attached or authorized.
+    UserLocked,
+    /// An external Agent/CLI principal actively holds input control.
     Agent { label: String },
-    HandedBack,
+    /// Explicitly handed over; waiting for an Agent/CLI principal to attach.
+    WaitingForAgent,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -188,12 +193,28 @@ pub(crate) fn resolve_control_summary(
     }
     if handed_back {
         return ControlSummary {
-            owner: ControlOwner::HandedBack,
+            owner: ControlOwner::WaitingForAgent,
+            revoke_trust_id: None,
+        };
+    }
+    let has_trust = access["trusts"]
+        .as_array()
+        .is_some_and(|arr| !arr.is_empty());
+    let has_approval = access["approvals"].as_array().is_some_and(|arr| {
+        arr.iter()
+            .any(|a| a["terminal_id"].as_str() == Some(target) && a["decision"] == "pending")
+    });
+    let has_agent_session = agents
+        .iter()
+        .any(|r| r.terminal_id == target && r.source != loom_core::StateSource::L3Shell);
+    if has_trust || has_approval || has_agent_session {
+        return ControlSummary {
+            owner: ControlOwner::UserLocked,
             revoke_trust_id: None,
         };
     }
     ControlSummary {
-        owner: ControlOwner::Desktop,
+        owner: ControlOwner::LocalOnly,
         revoke_trust_id: None,
     }
 }
@@ -672,17 +693,20 @@ impl WorkspaceView {
             &self.data.access,
             &self.data.agents,
         );
-        if control_summary.owner != ControlOwner::Desktop {
+        if matches!(
+            control_summary.owner,
+            ControlOwner::Agent { .. } | ControlOwner::WaitingForAgent
+        ) {
             let take_target = target.clone();
             let revoke_id = control_summary.revoke_trust_id.clone();
             let status_text = match &control_summary.owner {
                 ControlOwner::Agent { label } => {
                     format!("{label} · {}", self.tr(crate::i18n::Key::AgentHeld))
                 }
-                ControlOwner::HandedBack => {
-                    self.tr(crate::i18n::Key::PaneHandedBackHint).to_owned()
+                ControlOwner::WaitingForAgent => {
+                    self.tr(crate::i18n::Key::WaitingForAgent).to_owned()
                 }
-                ControlOwner::Desktop => unreachable!(),
+                ControlOwner::LocalOnly | ControlOwner::UserLocked => unreachable!(),
             };
             let take_label = self.tr(crate::i18n::Key::TakeOver);
             let revoke_label = self.tr(crate::i18n::Key::RevokeAgent);
@@ -816,8 +840,11 @@ impl WorkspaceView {
                 cx,
             )));
         } else {
-            let label = if control_summary.owner != ControlOwner::Desktop {
-                self.tr(crate::i18n::Key::PaneHandedBackHint)
+            let label = if matches!(
+                control_summary.owner,
+                ControlOwner::Agent { .. } | ControlOwner::WaitingForAgent
+            ) {
+                self.tr(crate::i18n::Key::WaitingForAgent)
             } else if self.data.metadata[target]["running"] == true {
                 self.tr(crate::i18n::Key::OpeningView)
             } else {
@@ -1218,18 +1245,29 @@ mod tests {
     }
 
     #[test]
-    fn resolve_control_summary_distinguishes_desktop_handback_and_exact_agent_trust() {
+    fn resolve_control_summary_distinguishes_four_states_and_exact_agent_trust() {
+        let empty_access = serde_json::json!({"trusts": [], "approvals": []});
         let access = serde_json::json!({
             "trusts": [
                 {"id": "tr_1", "origin_terminal_id": "t_codex_1"},
                 {"id": "tr_2", "origin_terminal_id": "t_other"}
-            ]
+            ],
+            "approvals": []
         });
         let desktop_meta = serde_json::json!({"control": {"holder": "owner", "human_override_locked": true, "handed_back": false}});
+        // Pure local terminal with no trust/approval/agent stays LocalOnly.
+        assert_eq!(
+            resolve_control_summary("t1", &desktop_meta, &empty_access, &[]),
+            ControlSummary {
+                owner: ControlOwner::LocalOnly,
+                revoke_trust_id: None
+            }
+        );
+        // Trust present promotes desktop-held terminal to UserLocked.
         assert_eq!(
             resolve_control_summary("t1", &desktop_meta, &access, &[]),
             ControlSummary {
-                owner: ControlOwner::Desktop,
+                owner: ControlOwner::UserLocked,
                 revoke_trust_id: None
             }
         );
@@ -1238,7 +1276,7 @@ mod tests {
         assert_eq!(
             resolve_control_summary("t1", &hb_meta, &access, &[]),
             ControlSummary {
-                owner: ControlOwner::HandedBack,
+                owner: ControlOwner::WaitingForAgent,
                 revoke_trust_id: None
             }
         );

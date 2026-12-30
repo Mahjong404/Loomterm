@@ -1618,27 +1618,82 @@ impl SettingsWindow {
             );
         } else {
             for (target, label, owner) in control_rows {
-                let is_desktop = owner == crate::shell::panes::ControlOwner::Desktop;
-                let (icon, badge) = match &owner {
-                    crate::shell::panes::ControlOwner::Desktop => (
+                use crate::shell::panes::ControlOwner;
+                let (icon, badge, is_agent_side, enabled, hand_over) = match &owner {
+                    ControlOwner::LocalOnly => (
                         ely_gpui_component::primitives::IconName::User,
-                        self.tr(cx, Key::DesktopHeld).to_owned(),
+                        self.tr(cx, Key::LocalOnly).to_owned(),
+                        false,
+                        false,
+                        false,
                     ),
-                    crate::shell::panes::ControlOwner::HandedBack => (
+                    ControlOwner::UserLocked => (
+                        ely_gpui_component::primitives::IconName::User,
+                        self.tr(cx, Key::UserLocked).to_owned(),
+                        false,
+                        true,
+                        true,
+                    ),
+                    ControlOwner::WaitingForAgent => (
                         ely_gpui_component::primitives::IconName::Bot,
-                        self.tr(cx, Key::HandedBack).to_owned(),
+                        self.tr(cx, Key::WaitingForAgent).to_owned(),
+                        true,
+                        true,
+                        false,
                     ),
-                    crate::shell::panes::ControlOwner::Agent { label: name } => {
-                        (ely_gpui_component::primitives::IconName::Bot, name.clone())
-                    }
+                    ControlOwner::Agent { label: name } => (
+                        ely_gpui_component::primitives::IconName::Bot,
+                        name.clone(),
+                        true,
+                        true,
+                        false,
+                    ),
                 };
-                let btn_label = if is_desktop {
-                    self.tr(cx, Key::HandBack)
+                let btn_label = if !enabled {
+                    self.tr(cx, Key::NoExternalControl)
+                } else if hand_over {
+                    self.tr(cx, Key::HandOverControl)
                 } else {
                     self.tr(cx, Key::TakeOver)
                 };
                 let id_click = target.clone();
                 let ws_btn = ws.clone();
+                let action_btn = div()
+                    .id(format!("set-ctrl-{target}"))
+                    .flex_none()
+                    .px_2p5()
+                    .py_1()
+                    .rounded(px(RADIUS_CTRL))
+                    .border_1()
+                    .border_color(if enabled {
+                        glass.border_strong(theme)
+                    } else {
+                        glass.border_subtle(theme)
+                    })
+                    .bg(glass.card_bg(theme))
+                    .text_size(px(TEXT_SM))
+                    .text_color(rgb(if enabled {
+                        theme.text_primary
+                    } else {
+                        theme.text_secondary
+                    }))
+                    .when(!enabled, |d| d.opacity(0.45))
+                    .when(enabled, |d| {
+                        d.cursor_pointer()
+                            .hover(move |s| s.bg(glass.hover_overlay(theme)))
+                            .on_click(move |_, _, cx| {
+                                ws_btn.update(cx, |v, _| {
+                                    if hand_over {
+                                        v.send.send(Command::Action(Action::AccessHandback {
+                                            target: id_click.clone(),
+                                        }));
+                                    } else {
+                                        v.send.send(Command::TakeControl(id_click.clone()));
+                                    }
+                                });
+                            })
+                    })
+                    .child(btn_label);
                 controls = controls.child(
                     div()
                         .flex()
@@ -1655,10 +1710,10 @@ impl SettingsWindow {
                                 .child(
                                     ely_gpui_component::primitives::Icon::new(icon)
                                         .size(ely_gpui_component::theme::IconSize::Xs)
-                                        .color(rgb(if is_desktop {
-                                            theme.text_primary
-                                        } else {
+                                        .color(rgb(if is_agent_side {
                                             theme.accent_primary
+                                        } else {
+                                            theme.text_primary
                                         })),
                                 )
                                 .child(
@@ -1681,33 +1736,7 @@ impl SettingsWindow {
                                         .child(badge),
                                 ),
                         )
-                        .child(
-                            div()
-                                .id(format!("set-ctrl-{target}"))
-                                .flex_none()
-                                .cursor_pointer()
-                                .px_2p5()
-                                .py_1()
-                                .rounded(px(RADIUS_CTRL))
-                                .border_1()
-                                .border_color(glass.border_strong(theme))
-                                .bg(glass.card_bg(theme))
-                                .text_size(px(TEXT_SM))
-                                .text_color(rgb(theme.text_primary))
-                                .hover(move |s| s.bg(glass.hover_overlay(theme)))
-                                .child(btn_label)
-                                .on_click(move |_, _, cx| {
-                                    ws_btn.update(cx, |v, _| {
-                                        if is_desktop {
-                                            v.send.send(Command::Action(Action::AccessHandback {
-                                                target: id_click.clone(),
-                                            }));
-                                        } else {
-                                            v.send.send(Command::TakeControl(id_click.clone()));
-                                        }
-                                    });
-                                }),
-                        ),
+                        .child(action_btn),
                 );
             }
         }
