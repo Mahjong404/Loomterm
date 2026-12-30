@@ -66,6 +66,7 @@ pub struct State {
     results: VecDeque<Completed>,
     requests: crate::ledger::Ledger,
     probes: probes::Probes,
+    scrollback: usize,
 }
 
 impl State {
@@ -88,6 +89,7 @@ impl State {
             last_refresh: Instant::now(),
             agents: Default::default(),
             hello,
+            scrollback: crate::terminal::DEFAULT_HISTORY,
             owner,
             connections: 0,
             views: views::Subscriptions::default(),
@@ -254,6 +256,23 @@ impl State {
                 }
                 Ok(json!({"policy_rev":self.store.policy_rev(),"auth_epoch":self.auth_epoch()}))
             }
+            Action::SetScrollback { lines } => {
+                if u64::from(*lines) > crate::terminal::MAX_HISTORY as u64 {
+                    return Err(LoomError::new(
+                        ErrorCode::Conflict,
+                        "scrollback_out_of_range",
+                    ));
+                }
+                self.scrollback = *lines as usize;
+                for terminal in self.live.values() {
+                    let config = loomterm_runtime::term::RuntimeConfig {
+                        scrollback: self.scrollback,
+                        ..Default::default()
+                    };
+                    let _ = terminal.pty.update_config(config);
+                }
+                Ok(json!({"scrollback": self.scrollback}))
+            }
             Action::Policy => Ok(
                 json!({"policy":self.store.policy(),"policy_rev":self.store.policy_rev(),
                 "auth_epoch":self.auth_epoch(),"cli_enabled":self.cli_enabled(),"policy_error":self.store.policy_error()}),
@@ -330,7 +349,12 @@ impl State {
                     next.add_tab(Tab::terminal(id.clone(), format!("pane_{id}"), id.clone()))
                         .map_err(|code| LoomError::new(code, "layout_rejected"))?;
                 }
-                let terminal = Terminal::launch(argv, cwd, &self.store.identity().last_known_path)?;
+                let terminal = Terminal::launch(
+                    argv,
+                    cwd,
+                    &self.store.identity().last_known_path,
+                    self.scrollback,
+                )?;
                 self.live.insert(id.clone(), terminal);
                 if let Principal::TerminalPrincipal(parent) = principal {
                     self.parents.insert(id.clone(), parent.clone());

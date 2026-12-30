@@ -568,6 +568,27 @@ impl SettingsWindow {
         let ws_fs = ws.clone();
         let ws_lh = ws.clone();
         let ws_ui = ws.clone();
+        let ws_sb = ws.clone();
+        let scrollback_ctrl = number_unit_input(
+            NumberUnitConfig {
+                id: "term-scrollback",
+                value: f64::from(prefs.scrollback),
+                min: 0.0,
+                max: 100_000.0,
+                step: 1_000.0,
+                precision: 0,
+                unit: if prefs.chinese { "行" } else { "ln" },
+            },
+            theme,
+            move |val, _, cx| {
+                ws_sb.update(cx, |v, cx| {
+                    v.prefs.scrollback = val.round().clamp(0.0, 100_000.0) as u32;
+                    cx.notify();
+                });
+            },
+            window,
+            cx,
+        );
         let fs_ctrl = number_unit_input(
             NumberUnitConfig {
                 id: "term-font-size",
@@ -802,6 +823,12 @@ impl SettingsWindow {
                         self.tr(cx, Key::LineHeight),
                         None,
                         lh_ctrl,
+                    ))
+                    .child(setting_line(
+                        theme,
+                        self.tr(cx, Key::ScrollbackLines),
+                        Some(self.tr(cx, Key::ScrollbackLinesDesc)),
+                        scrollback_ctrl,
                     ))
                     .child(setting_line(
                         theme,

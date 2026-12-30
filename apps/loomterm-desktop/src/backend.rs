@@ -279,6 +279,7 @@ impl Backend {
             }
             Action::AccessHandback { .. }
             | Action::AccessRevoke { .. }
+            | Action::SetScrollback { .. }
             | Action::TabAttach { .. }
             | Action::TabDetach { .. }
             | Action::PaneAttach { .. }

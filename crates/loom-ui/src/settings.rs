@@ -42,6 +42,9 @@ fn default_font_size() -> f32 {
 fn default_line_height() -> f32 {
     1.42
 }
+fn default_scrollback() -> u32 {
+    10_000
+}
 fn default_fields() -> [bool; 5] {
     [true; 5]
 }
@@ -76,6 +79,8 @@ pub struct Preferences {
     pub ui_font_size: f32,
     #[serde(default = "default_line_height")]
     pub line_height: f32,
+    #[serde(default = "default_scrollback")]
+    pub scrollback: u32,
     #[serde(default)]
     pub cursor_kind: CursorKind,
     #[serde(default)]
@@ -119,6 +124,7 @@ impl Default for Preferences {
             font_size: default_font_size(),
             ui_font_size: default_ui_font_size(),
             line_height: default_line_height(),
+            scrollback: default_scrollback(),
             cursor_kind: CursorKind::Bar,
             pane_header_mode: PaneHeaderMode::Auto,
             show_status_bar: false,
@@ -266,6 +272,7 @@ mod tests {
         assert_eq!(old.agent_status_style, AgentStatusStyle::Glyphs);
         assert!(old.show_branch_tag);
         assert!((old.ui_font_size - 14.0).abs() < 0.001);
+        assert_eq!(old.scrollback, 10_000);
         assert!(Preferences::default().chinese);
     }
 

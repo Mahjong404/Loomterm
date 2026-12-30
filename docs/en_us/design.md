@@ -426,6 +426,7 @@ Hierarchy: `Workspace → optional Group → Tab → SplitLayout → Pane → Te
   - **Scroll-to-bottom pill color semantics**: The bottom-right scroll-offset pill (`↓ {offset}`) is a neutral navigation affordance rather than a warning; it drops `state_blocked` amber in favor of `popover_surface` + `border_strong` + `text_secondary` (hover brightens to `text_primary`).
   - **Faster `Glyphs` draw-in**: Retains stroke-draw animation on style switch while tightening `Working`/`Done`/`Error` entrance duration from `420–450ms` down to `180–220ms` starting from `ring >= 0.25` so icons appear immediately crisp.
   - **New session in folder**: Sidebar `+ | ⌄` dropdown appends a divider and `New session in folder…`, invoking `cx.prompt_for_paths` with a re-entrancy guard (matching ELYTerminal) to launch the default shell in the selected directory.
+  - **Configurable scrollback (`0–100,000`)**: Retains the `10,000`-line default for memory efficiency and exposes a `number_unit_input` under `Terminal & shell`. Saved in `desktop.json` and pushed live via Owner-only `Action::SetScrollback { lines }` to both new and running terminals.
 - **Read-only Files/Git (P0)**: Autonomous directory browsing + repo branch/`git status` + copy/locate; queries are cancellable, timed out, concurrency-capped, and never trigger unauthorized external/network access from terminal output.
 
 ### 8.2 Agent Signal Pipeline & Anti-Late-Event Arbitration

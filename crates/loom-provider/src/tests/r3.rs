@@ -227,3 +227,20 @@ fn lost_interactive_lease_releases_holder_but_keeps_human_override() {
     host.terminate();
     finish(&mut host);
 }
+
+#[test]
+fn set_scrollback_validates_limit_and_updates_state() {
+    let mut host = start(Policy::default());
+    assert_eq!(
+        call(&mut host, SetScrollback { lines: 100_001 })
+            .unwrap_err()
+            .code,
+        ErrorCode::Conflict
+    );
+    assert_eq!(
+        call(&mut host, SetScrollback { lines: 50_000 }).unwrap()["scrollback"],
+        50_000
+    );
+    host.terminate();
+    finish(&mut host);
+}

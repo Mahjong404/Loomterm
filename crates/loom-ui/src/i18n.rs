@@ -298,4 +298,6 @@ catalog! {
     ShowBranchTag => ("Show branch tag","显示分支标签"),
     ShowBranchTagDesc => ("Display a compact repository branch beside tab titles (shown when provider metadata includes branch).","在标签标题旁显示紧凑仓库分支标签（仅当元数据提供 branch 时显示）。"),
     ChooseFolderNewSession => ("New session in folder…","选择文件夹新建会话…"),
+    ScrollbackLines => ("Scrollback lines","回滚行数"),
+    ScrollbackLinesDesc => ("History retained per terminal (0–100,000; default 10,000).","单个终端保留的历史行数（0–100,000，默认 10,000）。"),
 }

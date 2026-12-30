@@ -53,6 +53,7 @@ struct Worker {
     panel: Option<Action>,
     serial: u64,
     binding_epoch: u64,
+    scrollback: Option<u32>,
     refresh: bool,
     changed: bool,
     last: Instant,
@@ -74,11 +75,25 @@ impl Worker {
             },
             panel: None,
             binding_epoch: 0,
+            scrollback: None,
             serial: 0,
             refresh: true,
             changed: true,
             last: Instant::now(),
         })
+    }
+    fn sync_scrollback(&mut self, lines: u32) {
+        let clamped = lines.min(100_000);
+        if self.scrollback == Some(clamped) {
+            return;
+        }
+        if self
+            .host
+            .request(Action::SetScrollback { lines: clamped })
+            .is_ok()
+        {
+            self.scrollback = Some(clamped);
+        }
     }
     fn select(&mut self, target: &str) {
         self.serial += 1;
@@ -228,6 +243,7 @@ impl Worker {
                     .and_then(|bytes| std::fs::write(&tmp, bytes))
                     .and_then(|()| std::fs::rename(tmp, file))
                     .map_err(|_| LoomError::new(ErrorCode::StorageFault, "desktop_preferences"))?;
+                self.sync_scrollback(prefs.scrollback);
             }
             Command::Action(query @ (Action::FilesList { .. } | Action::GitStatus { .. })) => {
                 self.panel(query)
@@ -606,6 +622,11 @@ pub fn run(
             let _ = out.force_send(Arc::new(state));
         }
         let mut worker = Worker::new(&root)?;
+        let initial_scrollback = std::fs::read(root.join("desktop.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<loom_ui::Preferences>(&bytes).ok())
+            .map_or(10_000, |prefs| prefs.scrollback);
+        worker.sync_scrollback(initial_scrollback);
         worker.drive(&rx, tx, &out)
     });
     if let Err(e) = result {

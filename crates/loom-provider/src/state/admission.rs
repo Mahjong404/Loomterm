@@ -30,6 +30,7 @@ impl State {
             Status
                 | Policy
                 | PolicyUpdate { .. }
+                | SetScrollback { .. }
                 | StopIfIdle
                 | StopWait
                 | StopTerminate

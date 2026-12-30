@@ -68,6 +68,9 @@ pub enum Action {
         expected_rev: u64,
         policy: loom_core::Policy,
     },
+    SetScrollback {
+        lines: u32,
+    },
     DesktopLease,
     List,
     ListPage {
