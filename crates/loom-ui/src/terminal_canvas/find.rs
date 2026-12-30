@@ -21,6 +21,10 @@ use std::time::Instant;
 
 const SEARCH_CAP: usize = 2048;
 
+pub(super) fn find_step_delta(key: &str, shift: bool, ctrl_or_cmd: bool) -> Option<isize> {
+    (key.eq_ignore_ascii_case("enter") && !ctrl_or_cmd).then_some(if shift { -1 } else { 1 })
+}
+
 impl WorkspaceView {
     pub(crate) fn open_find_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.find.open {
@@ -123,8 +127,8 @@ impl WorkspaceView {
             window.prevent_default();
             return;
         }
-        if key == "enter" {
-            self.step_search(if m.shift { -1 } else { 1 }, cx);
+        if let Some(delta) = find_step_delta(&key, m.shift, m.control || m.platform) {
+            self.step_search(delta, cx);
             cx.stop_propagation();
             window.prevent_default();
         }
@@ -243,6 +247,16 @@ impl WorkspaceView {
             .text_size(px(TEXT_MD))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .capture_key_down(cx.listener(|v, e: &KeyDownEvent, window, cx| {
+                let m = e.keystroke.modifiers;
+                if let Some(delta) =
+                    find_step_delta(&e.keystroke.key, m.shift, m.control || m.platform)
+                {
+                    v.step_search(delta, cx);
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
             .child(input_box)
             .child(
                 div()
@@ -311,5 +325,18 @@ impl WorkspaceView {
                     .on_click(cx.listener(|v, _, window, cx| v.close_find_bar(window, cx))),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_step_delta_maps_enter_and_shift_enter() {
+        assert_eq!(find_step_delta("enter", false, false), Some(1));
+        assert_eq!(find_step_delta("Enter", true, false), Some(-1));
+        assert_eq!(find_step_delta("enter", false, true), None);
+        assert_eq!(find_step_delta("escape", false, false), None);
     }
 }
