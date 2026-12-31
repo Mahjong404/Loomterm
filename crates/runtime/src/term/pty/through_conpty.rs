@@ -70,18 +70,28 @@ fn modified_newlines_and_escape_reach_windows_as_distinct_console_keys() {
             "$($key.Key)/$($key.Modifiers)"
         }
         [Console]::Title = 'runtime-' + ($keys -join ',')
+        # Keep the console alive until the parent observes the final title.
+        [void][Console]::ReadKey($true)
         "#,
         (80, 24),
         (8, 16),
     );
     expect_reply_title(&mut events, "runtime-ready");
-    for (key, modifiers) in [("return", 1), ("j", 4), ("enter", 0), ("esc", 0), ("x", 0)] {
-        drop(pty.submit_key(key, modifiers, Arc::new(|| Ok(()))).unwrap());
+    let inputs = [("return", 1), ("j", 4), ("enter", 0), ("esc", 0), ("x", 0)];
+    let receipts =
+        inputs.map(|(key, modifiers)| pty.submit_key(key, modifiers, Arc::new(|| Ok(()))).unwrap());
+    for ((key, _), receipt) in inputs.into_iter().zip(receipts) {
+        let outcome = receipt.wait(Duration::from_secs(3));
+        assert!(
+            matches!(outcome, InputOutcome::Committed { bytes } if bytes > 0),
+            "{key}: {outcome:?}"
+        );
     }
     expect_reply_title(
         &mut events,
         "runtime-Enter/Shift,J/Control,Enter/0,Escape/0,X/0",
     );
+    pty.write(&b"g"[..]);
 }
 
 #[test]
