@@ -113,6 +113,7 @@ impl Worker {
         let (workspace, metadata) = self.host.layout()?;
         let policy = self.host.policy()?;
         let (agents, agent_now_ms) = self.host.agents()?;
+        let agent_sample = Instant::now();
         let access = self.host.request(Action::AccessStatus)?;
         let groups = self.host.repositories(workspace.layout_rev)?;
         let s = &mut self.state;
@@ -121,6 +122,7 @@ impl Worker {
         s.policy_error = policy.policy_error.map(|e| e.detail);
         s.agents = agents;
         s.agent_now_ms = agent_now_ms;
+        s.agent_sample = Some(agent_sample);
         s.groups = groups;
         s.status = status;
         s.metadata = metadata;

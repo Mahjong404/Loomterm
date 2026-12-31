@@ -29,7 +29,7 @@ use loom_core::{
 use loom_protocol::Action;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 fn identity(r: &AgentStateRecord) -> (&str, &str) {
@@ -103,6 +103,31 @@ fn repo_name(repo: &LogicalRepository) -> String {
                 .unwrap_or_else(|| dir.to_string_lossy().into_owned())
         }
     }
+}
+
+// First boundary at which the compact label changes, including week/month rollover.
+fn next_label_ms(age: u64) -> u64 {
+    let (step, limit) = match age / 1000 {
+        0..60 => (1, 60),
+        60..3600 => (60, 3600),
+        3600..86400 => (3600, 86400),
+        86400..604800 => (86400, 604800),
+        604800..2592000 => (604800, 2592000),
+        2592000..31536000 => (2592000, 31536000),
+        _ => (31536000, u64::MAX),
+    };
+    (age / 1000 / step + 1)
+        .saturating_mul(step)
+        .min(limit)
+        .saturating_mul(1000)
+}
+
+#[test]
+fn age_deadlines_use_label_boundaries() {
+    assert_eq!(next_label_ms(4999), 5000);
+    assert_eq!(next_label_ms(60000), 120000);
+    assert_eq!(next_label_ms(29 * 86400000), 30 * 86400000);
+    assert_eq!(next_label_ms(364 * 86400000), 365 * 86400000);
 }
 
 fn format_age(now_ms: u64, updated_at_ms: u64) -> String {
@@ -185,7 +210,17 @@ impl WorkspaceView {
         let age = record
             .filter(|_| show_status)
             .zip(self.data.agent_now_ms)
-            .map(|(r, now)| format_age(now, r.updated_at));
+            .map(|(r, now)| {
+                let at = Instant::now();
+                let elapsed = self.data.agent_sample.map_or(0, |sample| {
+                    at.saturating_duration_since(sample).as_millis() as u64
+                });
+                let ms = now.saturating_add(elapsed).saturating_sub(r.updated_at);
+                let deadline = at
+                    + Duration::from_millis(next_label_ms(ms).saturating_sub(ms).clamp(1, 60_000));
+                self.next_age_tick = Some(self.next_age_tick.map_or(deadline, |t| t.min(deadline)));
+                ms
+            });
         let tint_time = matches!(fact, AgentFact::Blocked | AgentFact::Error)
             || (is_rail && fact == AgentFact::Done);
         let time_color = if tint_time {
@@ -326,21 +361,49 @@ impl WorkspaceView {
             .flex()
             .items_center()
             .justify_end()
-            .when_some(age, |d, txt| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .text_size(px(TEXT_SM))
-                        .font_weight(if tint_time {
-                            gpui::FontWeight::MEDIUM
-                        } else {
-                            gpui::FontWeight::NORMAL
-                        })
-                        .text_color(rgb(time_color))
-                        .group_hover("tab-row", |s| s.opacity(0.0))
-                        .child(txt),
-                )
+            .when_some(age, |d, ms| {
+                let txt = format_age(ms, 0);
+                let mut label = div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_size(px(TEXT_SM))
+                    .font_weight(if tint_time {
+                        gpui::FontWeight::MEDIUM
+                    } else {
+                        gpui::FontWeight::NORMAL
+                    })
+                    .text_color(rgb(time_color))
+                    .group_hover("tab-row", |s| s.opacity(0.0))
+                    .relative();
+                let phase = ms % 1000;
+                if self.animating
+                    && phase < 180
+                    && ms >= 1000
+                    && next_label_ms(ms - phase - 1) == ms - phase
+                {
+                    let p = phase as f32 / 180.;
+                    let mix = p * p * (3. - 2. * p);
+                    label = label
+                        .child(
+                            div()
+                                .absolute()
+                                .right_0()
+                                .opacity(1. - mix)
+                                .child(format_age(ms - 1000, 0)),
+                        )
+                        .child(div().opacity(mix).child(txt))
+                        .child(
+                            gpui::canvas(
+                                |_, _, _| (),
+                                |_, _, window, _| window.request_animation_frame(),
+                            )
+                            .absolute()
+                            .inset_0(),
+                        );
+                } else {
+                    label = label.child(txt);
+                }
+                d.child(label)
             })
             .child(
                 div()
@@ -713,6 +776,7 @@ impl WorkspaceView {
 
     pub(crate) fn sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let data = self.data.clone();
+        self.next_age_tick = None;
         let mut grouped: Vec<(&RepositoryGroup, Vec<SidebarRowEntry>)> = Vec::new();
         let mut sessions = BTreeMap::<&str, Vec<&AgentStateRecord>>::new();
         for record in &data.agents {
@@ -793,6 +857,27 @@ impl WorkspaceView {
             }
         }
         let sort_mode = self.sort_mode;
+        // One timer for all displayed rows. Repainting a frame must not postpone it.
+        if let Some(deadline) = self.next_age_tick {
+            if self
+                .age_timer
+                .as_ref()
+                .is_none_or(|(at, _)| *at > deadline + Duration::from_millis(2))
+            {
+                let task = cx.spawn(async move |view, cx| {
+                    cx.background_executor()
+                        .timer(deadline.saturating_duration_since(Instant::now()))
+                        .await;
+                    let _ = view.update(cx, |v, cx| {
+                        v.age_timer = None;
+                        cx.notify();
+                    });
+                });
+                self.age_timer = Some((deadline, task));
+            }
+        } else {
+            self.age_timer = None;
+        }
         sort_sidebar_items(&mut flat_items, sort_mode);
         for (_, rows) in &mut grouped {
             sort_sidebar_items(rows, sort_mode);

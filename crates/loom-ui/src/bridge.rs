@@ -53,6 +53,7 @@ pub struct DesktopState {
     pub agents: Vec<AgentStateRecord>,
     /// Provider monotonic time sampled with agents. Older providers omit it.
     pub agent_now_ms: Option<u64>,
+    pub agent_sample: Option<std::time::Instant>,
     pub groups: BTreeMap<String, RepositoryGroup>,
     pub frames: BTreeMap<String, Arc<Frame>>,
     pub search: BTreeMap<String, SearchResult>,
