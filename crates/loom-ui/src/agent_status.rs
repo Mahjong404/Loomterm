@@ -105,79 +105,52 @@ pub fn indicator(
     )
 }
 
-fn status_rail_preview(
-    fact: AgentFact,
-    color: Hsla,
-    animating: bool,
-    state_since: Instant,
-    started: Instant,
-) -> AnyElement {
-    div()
-        .w(px(6.))
-        .h(px(18.))
-        .rounded_full()
-        .overflow_hidden()
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, cx| {
-                    let active = animating && !cx.reduce_motion();
-                    let age = state_since.elapsed().as_secs_f32();
-                    let enter = if active {
-                        draw_progress(age, 0.0, 0.28)
-                    } else {
-                        1.0
-                    };
-                    if fact == AgentFact::Working {
-                        window.paint_quad(fill(bounds, color.opacity(0.28)).corner_radii(px(3.)));
-                        let phase = if active {
-                            window.request_animation_frame();
-                            (started.elapsed().as_secs_f32() % 1.35) / 1.35
-                        } else {
-                            0.35
-                        };
-                        let seg_h = bounds.size.height * 0.48 * enter;
-                        let y = bounds.top() + (bounds.size.height - seg_h) * phase;
-                        window.paint_quad(
-                            fill(
-                                Bounds::new(
-                                    point(bounds.left(), y),
-                                    size(bounds.size.width, seg_h),
-                                ),
-                                color,
-                            )
-                            .corner_radii(px(3.)),
-                        );
-                    } else if fact == AgentFact::Blocked {
-                        let pulse = if active {
-                            window.request_animation_frame();
-                            0.45 + 0.55 * (started.elapsed().as_secs_f32() * 4.2).cos().abs()
-                        } else {
-                            1.0
-                        };
-                        window.paint_quad(fill(bounds, color.opacity(pulse)).corner_radii(px(3.)));
-                    } else {
-                        if active && age < 0.3 {
-                            window.request_animation_frame();
-                        }
-                        let h = bounds.size.height * enter;
-                        let y = bounds.bottom() - h;
-                        window.paint_quad(
-                            fill(
-                                Bounds::new(point(bounds.left(), y), size(bounds.size.width, h)),
-                                color,
-                            )
-                            .corner_radii(px(3.)),
-                        );
-                    }
-                },
-            )
-            .size_full(),
-        )
-        .into_any_element()
+fn working_segment(phase: f32) -> (f32, f32) {
+    // Smooth turnaround at either end, with a longer highlight in motion.
+    let wave = (phase * TAU).cos();
+    let length = 0.34 + 0.17 * (1. - wave * wave);
+    ((1. - length) * (1. - wave) * 0.5, length)
 }
 
-/// Renders the 3px vertical status rail for `AgentStatusStyle::StatusRail`.
+#[test]
+fn working_highlight_stays_inside_and_wraps_smoothly() {
+    for tick in 0..=100 {
+        let (top, len) = working_segment(tick as f32 / 100.);
+        assert!(top >= 0. && top + len <= 1.001);
+    }
+    assert!((working_segment(0.999).0 - working_segment(0.001).0).abs() < 0.001);
+}
+
+fn rail_paint(fact: AgentFact, color: Hsla, animating: bool, started: Instant) -> impl IntoElement {
+    canvas(|_, _, _| (), move |bounds, _, window, cx| {
+        let active = animating && !cx.reduce_motion();
+        let t = started.elapsed().as_secs_f32();
+        let radius = bounds.size.width * 0.5;
+        if active && matches!(fact, AgentFact::Working | AgentFact::Blocked) {
+            window.request_animation_frame();
+        }
+        match fact {
+            AgentFact::Working => {
+                let (top, len) = working_segment(if active { (t % 2.1) / 2.1 } else { 0.25 });
+                window.paint_quad(fill(bounds, color.opacity(0.24)).corner_radii(radius));
+                let highlight = Bounds::new(
+                    point(bounds.left(), bounds.top() + bounds.size.height * top),
+                    size(bounds.size.width, bounds.size.height * len));
+                window.paint_quad(fill(highlight, color).corner_radii(radius));
+            }
+            AgentFact::Blocked if active => {
+                window.paint_quad(fill(bounds, color.opacity(0.77 + 0.23 * (t * 4.2).cos())).corner_radii(radius));
+            }
+            AgentFact::Idle | AgentFact::Unknown => {}
+            _ => window.paint_quad(fill(bounds, color).corner_radii(radius)),
+        }
+    }).size_full()
+}
+
+fn status_rail_preview(fact: AgentFact, color: Hsla, animating: bool, _state_since: Instant, started: Instant) -> AnyElement {
+    div().w(px(6.)).h(px(18.)).child(rail_paint(fact, color, animating, started)).into_any_element()
+}
+
 pub fn status_rail(
     record: Option<&AgentStateRecord>,
     theme: ThemeTokens,
@@ -188,56 +161,9 @@ pub fn status_rail(
     if matches!(fact, AgentFact::Idle | AgentFact::Unknown) {
         return None;
     }
-    let color: Hsla = rgb(fact_color(fact, theme)).into();
-    let rail = div()
-        .absolute()
-        .left(px(3.0))
-        .top(px(6.0))
-        .bottom(px(6.0))
-        .w(px(3.0))
-        .rounded_full()
-        .overflow_hidden()
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, cx| {
-                    let active = animating && !cx.reduce_motion();
-                    if fact == AgentFact::Working {
-                        window.paint_quad(fill(bounds, color.opacity(0.28)).corner_radii(px(2.)));
-                        let phase = if active {
-                            window.request_animation_frame();
-                            (started.elapsed().as_secs_f32() % 1.35) / 1.35
-                        } else {
-                            0.35
-                        };
-                        let seg_h = bounds.size.height * 0.48;
-                        let y = bounds.top() + (bounds.size.height - seg_h) * phase;
-                        window.paint_quad(
-                            fill(
-                                Bounds::new(
-                                    point(bounds.left(), y),
-                                    size(bounds.size.width, seg_h),
-                                ),
-                                color,
-                            )
-                            .corner_radii(px(2.)),
-                        );
-                    } else if fact == AgentFact::Blocked {
-                        let pulse = if active {
-                            window.request_animation_frame();
-                            0.55 + 0.45 * (started.elapsed().as_secs_f32() * 3.8).cos().abs()
-                        } else {
-                            1.0
-                        };
-                        window.paint_quad(fill(bounds, color.opacity(pulse)).corner_radii(px(2.)));
-                    } else {
-                        window.paint_quad(fill(bounds, color).corner_radii(px(2.)));
-                    }
-                },
-            )
-            .size_full(),
-        );
-    Some(rail)
+    let color = rgb(fact_color(fact, theme)).into();
+    Some(div().absolute().left(px(3.)).top(px(6.)).bottom(px(6.)).w(px(3.))
+        .child(rail_paint(fact, color, animating, started)))
 }
 
 fn stroke_arc(
