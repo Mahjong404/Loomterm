@@ -28,7 +28,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.15"
 
 [dependencies]
 alacritty_terminal = { version = "=0.26.0", default-features = false }

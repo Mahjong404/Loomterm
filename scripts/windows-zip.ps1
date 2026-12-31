@@ -1,4 +1,4 @@
-# Stage the v0.1.0 Windows Client/Service package from one locked build.
+# Stage the Windows Client/Service package from one locked build.
 param(
     [ValidateSet('x86_64-pc-windows-msvc','aarch64-pc-windows-msvc')][string]$Target,
     [switch]$SkipBuild
@@ -62,12 +62,12 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'windows-zip: release build failed' }
     }
     $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-    if ($version -ne '0.1.0') { throw "windows-zip: expected v0.1.0, found $version" }
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "windows-zip: invalid version $version" }
     $triple = if ($Target) { $Target } else { (rustc -vV | Where-Object { $_ -like 'host: *' }) -replace '^host: ' }
     if ($triple -notmatch '^(x86_64|aarch64)-pc-windows-') { throw "windows-zip: unsupported Rust target ($triple)" }
     $arch = $Matches[1]
     $out = (Resolve-Path -LiteralPath (Join-Path $targetRoot 'release')).Path
-    $stage = Join-Path $out 'loomterm-v0.1.0-package'
+    $stage = Join-Path $out "loomterm-v$version-package"
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     New-Item -ItemType Directory -Path (Join-Path $stage 'bin') -Force | Out-Null
     $mapping = @{
