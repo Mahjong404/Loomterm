@@ -45,7 +45,7 @@ impl WorkspaceView {
         .detach();
     }
 
-    pub(super) fn check_updates(&mut self, auto: bool, cx: &mut Context<Self>) {
+    pub(crate) fn check_updates(&mut self, auto: bool, cx: &mut Context<Self>) {
         if matches!(self.updates, Updates::Checking | Updates::Applying) {
             return;
         }
@@ -81,7 +81,7 @@ impl WorkspaceView {
     }
 
     #[cfg(windows)]
-    pub(super) fn apply_update(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn apply_update(&mut self, cx: &mut Context<Self>) {
         let Updates::Available(_) = &self.updates else {
             return;
         };

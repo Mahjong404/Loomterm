@@ -428,11 +428,11 @@ fn agent_focus_requires_live_bound_view_and_exact_publication() {
     }
     let second = record(local.request(req(emit(2))).unwrap());
     assert!(second.unread());
-    assert!(
-        local
-            .request(req(report(3, false, true, first.read_key())))
-            .is_err()
-    );
+    let stale = local
+        .request(req(report(3, false, true, first.read_key())))
+        .unwrap();
+    assert_eq!(stale["consumed"], false);
+    assert_eq!(stale["stale"], true);
     assert!(
         local
             .request(req(report(2, false, true, second.read_key())))
@@ -444,8 +444,17 @@ fn agent_focus_requires_live_bound_view_and_exact_publication() {
         }))
         .unwrap();
     assert_eq!(queried["agents"][0]["unread_epoch"], second.published_epoch);
+    let mut future = second.read_key();
+    future.published_epoch += 1;
+    assert_eq!(
+        local
+            .request(req(report(4, false, true, future)))
+            .unwrap_err()
+            .detail,
+        "focus_binding"
+    );
     let ack = local
-        .request(req(report(4, false, true, second.read_key())))
+        .request(req(report(5, false, true, second.read_key())))
         .unwrap();
     assert_eq!(ack["consumed"], true);
     assert!(!record(local.request(req(emit(3))).unwrap()).unread());
@@ -494,3 +503,156 @@ fn agent_focus_requires_live_bound_view_and_exact_publication() {
 mod desktop;
 mod r3;
 mod recovery;
+
+#[test]
+fn mouse_requires_live_control_even_for_wheel() {
+    use loom_api::{MouseButton, MouseGesture::*, MouseInput};
+    let (dir, host) = fixture(ProviderMode::Local);
+    let mut local = LocalBackend(host);
+    let target = call(local.host(), new_shell(dir.path())).unwrap()["terminal_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let subscribe = |id: &str, control| Subscribe {
+        target: target.clone(),
+        view_id: id.into(),
+        control,
+    };
+    let mouse = |id: &str, gesture| Mouse {
+        target: target.clone(),
+        view_id: id.into(),
+        event: MouseInput {
+            revision: 1,
+            row: 0,
+            column: 0,
+            modifiers: 0,
+            gesture,
+        },
+    };
+    local.action(subscribe("reader", false)).unwrap();
+    local.action(subscribe("old", true)).unwrap();
+    local.action(subscribe("new", true)).unwrap();
+    for gesture in [
+        Press(MouseButton::Left),
+        Wheel {
+            steps: 1,
+            alternate: false,
+        },
+    ] {
+        for (id, code) in [
+            ("reader", ErrorCode::AccessDenied),
+            ("old", ErrorCode::ControlRevoked),
+        ] {
+            let err = local.action(mouse(id, gesture)).unwrap_err();
+            assert_eq!(err.code, code);
+            eprintln!("{id} {gesture:?}: {code:?}");
+        }
+    }
+    local.close();
+    finish(local.host());
+}
+
+#[cfg(windows)]
+#[test]
+fn conpty_wheel_is_one_report_and_local_scroll_resumes() {
+    use loom_api::{MouseGesture::Wheel, MouseInput};
+    let (dir, host) = fixture(ProviderMode::Local);
+    let mut local = LocalBackend(host);
+    let mut action = new_shell(dir.path());
+    let signal = dir.path().join("finish");
+    let signal_path = signal.to_str().unwrap().replace('\'', "''");
+    if let New { argv, .. } = &mut action {
+        // Use the exact fixture path even when PowerShell's location differs
+        // from the process working directory. Do not depend on PS providers.
+        let script = format!(
+            r#"
+ 1..120 | ForEach-Object {{ [Console]::WriteLine("row$_") }}
+ $e=[char]27
+ [Console]::Write("$e[?1049h$e[?1000h$e[?1006h")
+ while (![IO.File]::Exists('{signal_path}')) {{ [Threading.Thread]::Sleep(25) }}
+ [Console]::Write("$e[?1000l$e[?1006l$e[?1049l")
+ [IO.File]::WriteAllText('{signal_path}.ack', 'sent')
+ [Threading.Thread]::Sleep(15000)
+ "#
+        );
+        *argv = [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &script,
+        ]
+        .map(String::from)
+        .to_vec();
+    }
+    let target = call(local.host(), action).unwrap()["terminal_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let view_id = "control".to_string();
+    local
+        .action(Subscribe {
+            target: target.clone(),
+            view_id: view_id.clone(),
+            control: true,
+        })
+        .unwrap();
+    let wait = |local: &mut LocalBackend, tracking| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let frame = local.snapshot(&view_id).unwrap();
+            if frame.modes.mouse_tracking == tracking
+                && (tracking == 0 && !frame.modes.alt_screen
+                    || tracking != 0 && frame.modes.mouse_format == 2)
+            {
+                eprintln!(
+                    "modes={:?} history={} offset={}",
+                    frame.modes, frame.history_size, frame.offset
+                );
+                break frame.revision;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{:?}, mode reset sent={}",
+                frame.modes,
+                signal.with_extension("ack").exists()
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    let wheel = |revision| Mouse {
+        target: target.clone(),
+        view_id: view_id.clone(),
+        event: MouseInput {
+            revision,
+            row: 1,
+            column: 2,
+            modifiers: 0,
+            gesture: Wheel {
+                steps: 1,
+                alternate: false,
+            },
+        },
+    };
+    let rev = wait(&mut local, 2);
+    let result = local.action(wheel(rev)).unwrap();
+    eprintln!("wheel {result}");
+    assert_eq!(result["committed_bytes"], b"\x1b[<64;3;2M".len());
+    assert_eq!(local.snapshot(&view_id).unwrap().offset, 0);
+    fs::write(&signal, "").unwrap();
+    let rev = wait(&mut local, 0);
+    let dropped = local.action(wheel(rev)).unwrap();
+    assert_eq!(dropped["accepted"], false);
+    local
+        .action(Scroll {
+            target,
+            view_id: view_id.clone(),
+            offset: 3,
+        })
+        .unwrap();
+    let offset = local.snapshot(&view_id).unwrap().offset;
+    eprintln!("after exit {dropped} local offset={offset}");
+    assert_eq!(offset, 3);
+    local.close();
+    finish(local.host());
+}

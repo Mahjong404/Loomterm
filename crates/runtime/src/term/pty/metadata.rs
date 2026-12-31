@@ -36,6 +36,8 @@ impl Shell {
 /// Ordered terminal state, which can be read after the worker has joined.
 #[derive(Default)]
 pub struct Metadata {
+    pub(super) commands: super::ShellCommands,
+    published_status: Option<State>,
     revision: u64,
     pub title: Arc<str>,
     pub launch_folder: PathBuf,
@@ -51,6 +53,8 @@ pub struct Metadata {
     pub command_duration: Option<Duration>,
     pub records: Records,
     pub win32_input: bool,
+    pub mouse: crate::term::mouse::MouseMode,
+    pub(crate) mouse_epoch: Arc<std::sync::atomic::AtomicU64>,
 }
 
 #[derive(Debug, Default)]
@@ -141,10 +145,28 @@ impl Metadata {
         }
     }
 
+    fn publish_status(&mut self) {
+        let mut state = self.records.shows();
+        // Codex can keep working with an unanswered queued question.
+        // Both phases of its blinking title describe the same wait.
+        if state == Some(State::Working)
+            && let Some((indicator, title)) = self.title.split_once("] ")
+            && matches!(indicator, "[ ! " | "[ . " | "[!" | "[.")
+            && (title == "Action Required" || title.starts_with("Action Required | "))
+        {
+            state = Some(State::Blocked);
+        }
+        if self.published_status != state {
+            self.published_status = state;
+            self.commands.status(state);
+        }
+    }
+
     fn restate(&mut self, observe: bool) -> MetadataChange {
         self.changed();
         let mut change = MetadataChange::default();
         if self.records.restate() {
+            self.publish_status();
             change.blocked = self.records.shows() == Some(State::Blocked);
             if observe
                 && let Some((id, record)) = self.records.shown()
@@ -227,6 +249,7 @@ impl Metadata {
                     let mut metadata = metadata();
                     if metadata.title != title {
                         metadata.title.clone_from(&title);
+                        metadata.publish_status();
                         metadata.changed();
                     }
                 }
@@ -562,6 +585,36 @@ mod tests {
         metadata.folder(outside.clone(), None);
         assert_eq!(metadata.reported_folder(), Some((outside.as_path(), None)));
         assert_eq!(metadata.effective_folder(), (valid.as_path(), None));
+    }
+
+    #[test]
+    fn queued_question_refines_only_working_and_deduplicates_blinks() {
+        use crate::term::RuntimeAgentEvent;
+        let metadata = Mutex::new(Metadata::default());
+        let (sender, _events) = futures::channel::mpsc::unbounded();
+        let report = |event| Metadata::publish(&metadata, None, &sender, event);
+        let title = |s: &str| report(PtyEvent::Title(s.into()));
+        title("[!] Action Required | unrelated");
+        title("working");
+        report(PtyEvent::Ask(
+            Ask::Progress(crate::term::notify::Progress::Indeterminate),
+            None,
+        ));
+        title("[ ! ] Action Required | test");
+        title("[ . ] Action Required | test");
+        title("[!] Action Required | test");
+        title("working");
+        let events = metadata.lock().unwrap().commands.take_agent_events();
+        let states: Vec<_> = events
+            .into_iter()
+            .map(|event| {
+                let RuntimeAgentEvent::Status { state, .. } = event else {
+                    panic!()
+                };
+                state.unwrap()
+            })
+            .collect();
+        assert_eq!(states, [State::Working, State::Blocked, State::Working]);
     }
 
     #[test]

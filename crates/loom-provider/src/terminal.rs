@@ -10,7 +10,8 @@ use loomterm_runtime::term::{Pty, RuntimeConfig, ShutdownOutcome, TerminalPalett
 
 const GRID: (usize, usize) = (100, 28);
 const CELL: (u16, u16) = (8, 16);
-const HISTORY: usize = 384;
+pub(crate) const DEFAULT_HISTORY: usize = 10_000;
+pub(crate) const MAX_HISTORY: usize = 100_000;
 const TAIL_BYTES: usize = 32 * 1024;
 #[cfg(test)]
 const INPUT_BYTES: usize = 64 * 1024;
@@ -23,9 +24,14 @@ pub struct Terminal {
 impl Terminal {
     #[cfg(test)]
     pub fn spawn(argv: &[String], cwd: &Path) -> Result<Self, LoomError> {
-        Self::launch(argv, cwd, cwd)
+        Self::launch(argv, cwd, cwd, DEFAULT_HISTORY)
     }
-    pub fn launch(argv: &[String], cwd: &Path, root: &Path) -> Result<Self, LoomError> {
+    pub fn launch(
+        argv: &[String],
+        cwd: &Path,
+        root: &Path,
+        scrollback: usize,
+    ) -> Result<Self, LoomError> {
         if argv.iter().any(|value| value.contains('\0')) || !cwd.is_absolute() {
             return Err(LoomError::new(ErrorCode::Conflict, "invalid_launch"));
         }
@@ -50,7 +56,7 @@ impl Terminal {
         let origin = Origin::new()
             .map_err(|_| LoomError::new(ErrorCode::AccessDenied, "origin_unavailable"))?;
         let config = RuntimeConfig {
-            scrollback: HISTORY,
+            scrollback: scrollback.min(MAX_HISTORY),
             ..Default::default()
         };
         #[cfg(windows)]

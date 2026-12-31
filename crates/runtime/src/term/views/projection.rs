@@ -11,8 +11,30 @@ const ANIMATED_PIXELS: usize = 32 * 1024 * 1024;
 const MAX_RUNS: usize = 4096;
 
 pub use loom_api::{
-    ImageRef as Placement, ModeSnapshot as Modes, Style, ViewportSnapshot as Snapshot,
+    ImageRef as Placement, ModeSnapshot as Modes, STYLE_BOLD, STYLE_DIM, STYLE_ITALIC,
+    STYLE_STRIKEOUT, STYLE_UNDERLINE, SearchResult, SearchSpan, Style,
+    ViewportSnapshot as Snapshot,
 };
+
+fn encode_flags(flags: Flags) -> u8 {
+    let mut out = 0u8;
+    if flags.contains(Flags::BOLD) {
+        out |= STYLE_BOLD;
+    }
+    if flags.contains(Flags::ITALIC) {
+        out |= STYLE_ITALIC;
+    }
+    if flags.intersects(Flags::ALL_UNDERLINES) {
+        out |= STYLE_UNDERLINE;
+    }
+    if flags.contains(Flags::DIM) {
+        out |= STYLE_DIM;
+    }
+    if flags.contains(Flags::STRIKEOUT) {
+        out |= STYLE_STRIKEOUT;
+    }
+    out
+}
 /// Palette entries occupy 0..=255. RGB uses a tag above the low 24 bits.
 fn encode_color(color: Color) -> Option<u32> {
     match color {
@@ -31,13 +53,16 @@ struct Styles {
 
 impl Styles {
     fn push(&mut self, style: Style) {
-        if self.truncated || (style.fg.is_none() && style.bg.is_none() && !style.inverse) {
+        if self.truncated
+            || (style.fg.is_none() && style.bg.is_none() && !style.inverse && style.flags == 0)
+        {
             return;
         }
         if let Some(previous) = self.runs.last_mut()
             && previous.row == style.row
             && previous.end == style.start
-            && (previous.fg, previous.bg, previous.inverse) == (style.fg, style.bg, style.inverse)
+            && (previous.fg, previous.bg, previous.inverse, previous.flags)
+                == (style.fg, style.bg, style.inverse, style.flags)
         {
             previous.end = style.end;
         } else if self.runs.len() < 1024 {
@@ -150,8 +175,9 @@ fn rows<T>(term: &Term<T>, offset: usize, styles: &mut Styles) -> (Vec<String>, 
                 fg: encode_color(cell.fg),
                 bg: encode_color(cell.bg),
                 inverse: cell.flags.contains(Flags::INVERSE),
+                flags: encode_flags(cell.flags),
             };
-            if style.bg.is_some() || style.inverse || style.fg.is_some() {
+            if style.bg.is_some() || style.inverse || style.fg.is_some() || style.flags != 0 {
                 preserve = row.len();
                 styles.push(style);
             }
@@ -173,6 +199,8 @@ impl Views {
         if columns.saturating_mul(lines) > MAX_CELLS {
             return Err(invalid("viewport exceeds cell budget"));
         }
+        let (mouse, mouse_epoch) =
+            pty.with_metadata(|m| (m.mouse, m.mouse_epoch.load(Ordering::Acquire)));
         let mut graphics = pty.graphics();
         let view = graphics.observers.subscribe(id)?;
         if view.anchor.offset() > term.history_size() {
@@ -193,7 +221,7 @@ impl Views {
             .get_mut(id)
             .expect("view registered under lock");
         view.pixels = projection.pixels;
-        view.revision = Some(revision);
+        view.projected(revision, mouse_epoch);
         drop(graphics);
         let mode = *term.mode();
         let point = term.grid().cursor.point;
@@ -202,9 +230,11 @@ impl Views {
             .then_some((point.column.0, row as usize));
         let mut styles = Styles::default();
         let (rows, text_truncated) = rows(&term, offset, &mut styles);
+        let history_size = term.history_size();
         Ok(Snapshot {
             revision,
             offset,
+            history_size,
             anchor_lost,
             rows,
             styles: styles.runs,
@@ -213,12 +243,145 @@ impl Views {
             lines,
             images: projection.images,
             modes: Modes {
+                alt_screen: mode.contains(TermMode::ALT_SCREEN),
+                alternate_scroll: mode.contains(TermMode::ALTERNATE_SCROLL),
+                mouse_tracking: mouse.tracking as u8,
+                mouse_format: mouse.format as u8,
                 application_cursor: mode.contains(TermMode::APP_CURSOR),
                 bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
             },
             cursor,
+            cursor_shape: 0,
             text_truncated,
             images_truncated: projection.truncated,
+        })
+    }
+
+    /// Searches scrollback and visible lines, optionally scrolling the view to `index`.
+    pub fn search(
+        &self,
+        pty: &Pty,
+        id: &str,
+        query: &str,
+        case_sensitive: bool,
+        index: Option<usize>,
+    ) -> io::Result<SearchResult> {
+        const MAX_MATCHES: usize = 2048;
+        self.check(pty)?;
+        if query.is_empty() {
+            return Ok(SearchResult::default());
+        }
+        let term = pty.term.lock();
+        let needle = if case_sensitive {
+            query.to_owned()
+        } else {
+            query.to_lowercase()
+        };
+        let needle_len = needle.len();
+        if needle_len == 0 {
+            return Ok(SearchResult::default());
+        }
+        let history_size = term.history_size();
+        let screen_lines = term.screen_lines();
+        let mut matches: Vec<(i32, usize, usize)> = Vec::new();
+        let oldest = -(history_size as i32);
+        let newest = screen_lines as i32 - 1;
+        for line_idx in oldest..=newest {
+            if matches.len() >= MAX_MATCHES {
+                break;
+            }
+            let row = &term.grid()[Line(line_idx)];
+            let mut text = String::new();
+            let mut col_starts = Vec::new();
+            let mut col = 0usize;
+            for cell in row {
+                if cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                {
+                    continue;
+                }
+                let ch = cell.c;
+                let width = if cell.flags.contains(Flags::WIDE_CHAR) {
+                    2
+                } else {
+                    1
+                };
+                if case_sensitive {
+                    col_starts.push((text.len(), col, width));
+                    text.push(ch);
+                } else {
+                    for lower in ch.to_lowercase() {
+                        col_starts.push((text.len(), col, width));
+                        text.push(lower);
+                    }
+                }
+                col += width;
+            }
+            let mut pos = 0usize;
+            while let Some(found) = text[pos..].find(&needle) {
+                let start_byte = pos + found;
+                let end_byte = start_byte + needle_len;
+                let start_col = col_starts
+                    .iter()
+                    .find(|(b, _, _)| *b >= start_byte)
+                    .map_or(0, |(_, c, _)| *c);
+                let end_col = col_starts
+                    .iter()
+                    .rfind(|(b, _, _)| *b < end_byte)
+                    .map_or(start_col + 1, |(_, c, w)| c + w);
+                matches.push((line_idx, start_col, end_col));
+                if matches.len() >= MAX_MATCHES {
+                    break;
+                }
+                pos = start_byte + text[start_byte..].chars().next().map_or(1, char::len_utf8);
+            }
+        }
+        if matches.is_empty() {
+            return Ok(SearchResult::default());
+        }
+        let chosen = index.map(|i| i % matches.len());
+        let mut graphics = pty.graphics();
+        let view = graphics.observers.subscribe(id)?;
+        let current_offset = view.anchor.offset().min(history_size);
+        let target_offset = if let Some(ci) = chosen {
+            let match_line = matches[ci].0;
+            let desired_row = (screen_lines / 2) as i32;
+            let needed = (desired_row - match_line).clamp(0, history_size as i32) as usize;
+            let vis_row = match_line + current_offset as i32;
+            let offset = if (0..screen_lines as i32).contains(&vis_row) {
+                current_offset
+            } else {
+                needed
+            };
+            view.anchor = if offset == 0 {
+                Anchor::Tail
+            } else {
+                Anchor::At(Point::new(Line(-(offset as i32)), Column(0)))
+            };
+            view.invalidate();
+            offset
+        } else {
+            current_offset
+        };
+        drop(graphics);
+        let mut highlights = Vec::new();
+        for (idx, (line_idx, start_col, end_col)) in matches.iter().enumerate() {
+            let vis_row = *line_idx + target_offset as i32;
+            if (0..screen_lines as i32).contains(&vis_row) {
+                highlights.push(SearchSpan {
+                    row: vis_row as usize,
+                    start_col: *start_col,
+                    end_col: *end_col,
+                    active: chosen == Some(idx),
+                });
+            }
+        }
+        Ok(SearchResult {
+            total: matches.len(),
+            current: chosen,
+            match_offset: Some(target_offset),
+            highlights,
         })
     }
 }

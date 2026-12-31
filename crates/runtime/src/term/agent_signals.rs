@@ -76,6 +76,11 @@ impl AgentReport {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum AgentEvent {
+    /// Aggregate of OSC 7501, OSC 9;4 and herdr, in command order.
+    Status {
+        command_id: Option<u64>,
+        state: Option<super::status::State>,
+    },
     Report {
         command_id: Option<u64>,
         report: AgentReport,
@@ -286,6 +291,15 @@ impl ShellCommands {
         let mut state = self.state();
         let command_id = state.command.active;
         state.push(AgentEvent::Report { command_id, report });
+    }
+
+    pub(crate) fn status(&self, shown: Option<super::status::State>) {
+        let mut state = self.state();
+        let command_id = state.command.active;
+        state.push(AgentEvent::Status {
+            command_id,
+            state: shown,
+        });
     }
 
     pub(crate) fn take_agent_events(&self) -> VecDeque<AgentEvent> {

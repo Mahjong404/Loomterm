@@ -21,7 +21,7 @@ pub trait WorkspaceRead {
     type Metadata;
     fn layout(&mut self) -> Reply<(Workspace, Self::Metadata)>;
     fn policy(&mut self) -> Reply<PolicySnapshot>;
-    fn agents(&mut self) -> Reply<Vec<AgentStateRecord>>;
+    fn agents(&mut self) -> Reply<(Vec<AgentStateRecord>, Option<u64>)>;
     fn repositories(&mut self, layout_rev: u64) -> Reply<BTreeMap<String, RepositoryGroup>>;
 }
 
@@ -36,12 +36,37 @@ pub struct ViewKey {
 pub enum ScrollAnchor {
     Tail,
     Relative(i32),
+    Absolute(usize),
+}
+
+pub const STYLE_BOLD: u8 = 1 << 0;
+pub const STYLE_ITALIC: u8 = 1 << 1;
+pub const STYLE_UNDERLINE: u8 = 1 << 2;
+pub const STYLE_DIM: u8 = 1 << 3;
+pub const STYLE_STRIKEOUT: u8 = 1 << 4;
+
+#[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct SearchSpan {
+    pub row: usize,
+    pub start_col: usize,
+    pub end_col: usize,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct SearchResult {
+    pub total: usize,
+    pub current: Option<usize>,
+    pub match_offset: Option<usize>,
+    pub highlights: Vec<SearchSpan>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct ViewportSnapshot {
     pub revision: u64,
     pub offset: usize,
+    #[serde(default)]
+    pub history_size: usize,
     /// True until the client explicitly navigates again. Rows follow the tail.
     pub anchor_lost: bool,
     pub rows: Vec<String>,
@@ -54,6 +79,8 @@ pub struct ViewportSnapshot {
     pub modes: ModeSnapshot,
     /// Column and row relative to the view, both zero-based.
     pub cursor: Option<(usize, usize)>,
+    #[serde(default)]
+    pub cursor_shape: u8,
     pub text_truncated: bool,
     pub images_truncated: bool,
 }
@@ -66,12 +93,50 @@ pub struct Style {
     pub fg: Option<u32>,
     pub bg: Option<u32>,
     pub inverse: bool,
+    #[serde(default)]
+    pub flags: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct ModeSnapshot {
     pub application_cursor: bool,
     pub bracketed_paste: bool,
+    #[serde(default)]
+    pub alt_screen: bool,
+    #[serde(default)]
+    pub alternate_scroll: bool,
+    /// Off, X10, Normal, Button, Any.
+    #[serde(default)]
+    pub mouse_tracking: u8,
+    /// X10, UTF-8, SGR.
+    #[serde(default)]
+    pub mouse_format: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum MouseGesture {
+    Press(MouseButton),
+    Release(MouseButton),
+    Motion(Option<MouseButton>),
+    Wheel { steps: i16, alternate: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MouseInput {
+    pub revision: u64,
+    pub column: u16,
+    pub row: u16,
+    pub modifiers: u8,
+    pub gesture: MouseGesture,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
@@ -92,10 +157,18 @@ pub trait TerminalViewSurface {
     fn snapshot(&mut self, view: &ViewKey) -> Reply<ViewportSnapshot>;
     fn image(&mut self, view: &ViewKey, revision: u64, version: u64) -> Reply<Vec<u8>>;
     fn scroll(&mut self, view: &ViewKey, anchor: ScrollAnchor) -> Reply<()>;
+    fn search(
+        &mut self,
+        view: &ViewKey,
+        query: String,
+        case_sensitive: bool,
+        index: Option<usize>,
+    ) -> Reply<SearchResult>;
     fn focus(&mut self, view: &ViewKey, report: &FocusReport, presented: &ReadKey) -> Reply<()>;
 }
 
 pub trait TerminalControl {
+    fn mouse(&mut self, view: &ViewKey, event: MouseInput) -> Reply<()>;
     fn key(&mut self, view: &ViewKey, key: String, modifiers: u8) -> Reply<()>;
     fn paste(&mut self, view: &ViewKey, revision: u64, text: String) -> Reply<()>;
     fn resize(&mut self, view: &ViewKey, columns: u16, rows: u16) -> Reply<()>;

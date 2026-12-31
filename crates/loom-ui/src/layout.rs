@@ -43,9 +43,6 @@ impl ColumnMetrics {
             gap: self.gap,
         }
     }
-    pub(crate) fn show_state(self, single_line: bool) -> bool {
-        self.sidebar > if single_line { 305. } else { 259. }
-    }
     pub(crate) fn center(
         self,
         available: f32,
@@ -102,18 +99,5 @@ mod tests {
         assert!((clamp_sidebar_width(300., 600.) - 252.).abs() < 0.01);
         assert_eq!(clamp_sidebar_width(100., 1200.), 204.);
         assert_eq!(clamp_sidebar_width(266., 420.), 204.);
-    }
-    #[test]
-    fn label_visibility_tracks_the_rail_not_the_window() {
-        let mut c = ColumnMetrics {
-            sidebar: 259.,
-            ..Default::default()
-        };
-        assert!(!c.show_state(false));
-        c.sidebar = 305.;
-        assert!(c.show_state(false));
-        assert!(!c.show_state(true));
-        c.sidebar = 306.;
-        assert!(c.show_state(true));
     }
 }

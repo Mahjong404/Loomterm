@@ -26,6 +26,7 @@ pub(crate) struct Modes {
     /// Past a `:`, whose subparameters the parser's mode sets skip.
     sub: bool,
     pub(super) mode: MouseMode,
+    pub(super) mouse_changed: bool,
     pub(super) alternate_screen: bool,
     /// Keys go as Windows' records, as ConPTY asks; a full reset ends it, as in Windows Terminal.
     #[cfg(windows)]
@@ -59,6 +60,7 @@ impl Modes {
                 (state, 0x00..=0x1f | 0x7f..=0xff) => state,
                 (Csi::Escape, b'[') => Csi::Bracket,
                 (Csi::Escape, b'c') => {
+                    self.mouse_changed = true;
                     self.mode = MouseMode::default();
                     self.alternate_screen = false;
                     #[cfg(windows)]
@@ -92,7 +94,10 @@ impl Modes {
                 }
                 (Csi::Private, b'h' | b'l') => {
                     for &mode in &self.params {
+                        let previous = self.mode;
                         self.mode.apply(mode, byte == b'h');
+                        self.mouse_changed |=
+                            self.mode != previous || matches!(mode, 1 | 47 | 1007 | 1047 | 1049);
                         if matches!(mode, 47 | 1047 | 1049) {
                             self.alternate_screen = byte == b'h';
                         }

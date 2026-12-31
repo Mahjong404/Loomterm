@@ -1,4 +1,4 @@
-; Per-user v0.1.0 installation. Program files stay beside bundled ConPTY.
+; Per-user Windows installation. Program files stay beside bundled ConPTY.
 Unicode true
 ManifestDPIAware true
 !include "MUI2.nsh"
@@ -49,8 +49,8 @@ LangString SharingViolation ${LANG_ENGLISH} "An installed file is held open by a
 LangString SharingViolation ${LANG_SIMPCHINESE} "安装文件正被进程占用。请关闭相关应用后重试。"
 LangString Running ${LANG_ENGLISH} "A Loomterm process from this exact install directory is active. Close its windows and let its terminals finish before retrying."
 LangString Running ${LANG_SIMPCHINESE} "此安装目录中的 Loomterm 进程仍在运行。请关闭窗口并等待终端工作结束后重试。"
-LangString LegacyInstall ${LANG_ENGLISH} "A legacy Loomterm install is present at this location. Remove it with its own uninstaller before installing v0.1.0. Its data will be left untouched."
-LangString LegacyInstall ${LANG_SIMPCHINESE} "此位置存在旧版 Loomterm。请先使用旧版卸载程序移除程序，再安装 v0.1.0。旧版数据不会被更改。"
+LangString LegacyInstall ${LANG_ENGLISH} "A legacy Loomterm install is present at this location. Remove it with its own uninstaller before installing v${VERSION}. Its data will be left untouched."
+LangString LegacyInstall ${LANG_SIMPCHINESE} "此位置存在旧版 Loomterm。请先使用旧版卸载程序移除程序，再安装 v${VERSION}。旧版数据不会被更改。"
 LangString Unwritten ${LANG_ENGLISH} "Setup stopped because it could not write"
 LangString Unwritten ${LANG_SIMPCHINESE} "安装已停止，无法写入"
 LangString Unremoved ${LANG_ENGLISH} "Uninstall stopped and can be run again because it could not remove"

@@ -67,11 +67,32 @@ fn native_fence_rejects_pending_input_and_old_resize_after_regrant() {
         })
     };
     let queued = pty.submit_key("x", 0, Arc::clone(&old_gate)).unwrap();
+    // A mode reset must also fence mouse bytes with an otherwise valid lease.
+    pty.metadata.lock().unwrap().mouse.apply(1000, true);
+    let mouse = views
+        .submit_mouse(
+            &pty,
+            "viewer",
+            loom_api::MouseInput {
+                column: 0,
+                row: 0,
+                revision: old.revision,
+                modifiers: 0,
+                gesture: loom_api::MouseGesture::Wheel {
+                    steps: 1,
+                    alternate: false,
+                },
+            },
+            Arc::new(|| Ok(())),
+        )
+        .unwrap()
+        .unwrap();
+    pty.with_metadata(|m| m.mouse_epoch.fetch_add(1, Ordering::Release));
     live.store(false, Ordering::Release);
     let barrier = pty.input_barrier().unwrap();
     release.send(()).unwrap();
     assert_eq!(barrier.wait(WAIT), InputOutcome::Committed { bytes: 0 });
-    for receipt in [first, queued] {
+    for receipt in [first, queued, mouse] {
         assert_eq!(
             receipt.wait(WAIT),
             InputOutcome::Denied {

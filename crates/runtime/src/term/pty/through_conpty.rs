@@ -61,6 +61,40 @@ fn powershell(script: &str) -> (u32, Vec<PtyEvent>) {
 }
 
 #[test]
+fn modified_newlines_and_escape_reach_windows_as_distinct_console_keys() {
+    let (pty, mut events) = start_powershell(
+        r#"
+        [Console]::Title = 'runtime-ready'
+        $keys = foreach ($i in 1..5) {
+            $key = [Console]::ReadKey($true)
+            "$($key.Key)/$($key.Modifiers)"
+        }
+        [Console]::Title = 'runtime-' + ($keys -join ',')
+        # Keep the console alive until the parent observes the final title.
+        [void][Console]::ReadKey($true)
+        "#,
+        (80, 24),
+        (8, 16),
+    );
+    expect_reply_title(&mut events, "runtime-ready");
+    let inputs = [("return", 1), ("j", 4), ("enter", 0), ("esc", 0), ("x", 0)];
+    let receipts =
+        inputs.map(|(key, modifiers)| pty.submit_key(key, modifiers, Arc::new(|| Ok(()))).unwrap());
+    for ((key, _), receipt) in inputs.into_iter().zip(receipts) {
+        let outcome = receipt.wait(Duration::from_secs(3));
+        assert!(
+            matches!(outcome, InputOutcome::Committed { bytes } if bytes > 0),
+            "{key}: {outcome:?}"
+        );
+    }
+    expect_reply_title(
+        &mut events,
+        "runtime-Enter/Shift,J/Control,Enter/0,Escape/0,X/0",
+    );
+    pty.write(&b"g"[..]);
+}
+
+#[test]
 fn a_program_s_mouse_mode_reaches_the_tap_through_conpty() {
     let (_, events) = powershell(
         "$e = [char]27; [Console]::Out.Write(\"$e[?1049h$e[?1002h$e[?1006h\"); \

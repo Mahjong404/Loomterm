@@ -573,3 +573,22 @@ fn sideband_keeps_command_output_and_facts_inside_split_markers() {
         ]
     ));
 }
+
+#[test]
+fn mouse_metadata_tracks_set_clear_and_ris() {
+    let mut tap = Chunks::tapped(std::iter::empty());
+    for n in [9, 1000, 1002, 1003, 1005, 1006] {
+        for suffix in ["h", "l", "h", "reset"] {
+            let mut bytes = if suffix == "reset" {
+                b"\x1bc".to_vec()
+            } else {
+                format!("\x1b[?{n}{suffix}").into_bytes()
+            };
+            let len = bytes.len();
+            tap.pass(&mut bytes, len);
+            let mut expected = MouseMode::default();
+            expected.apply(n, suffix == "h");
+            assert_eq!(tap.metadata.lock().unwrap().mouse, expected);
+        }
+    }
+}

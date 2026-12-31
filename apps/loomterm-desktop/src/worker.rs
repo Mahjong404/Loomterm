@@ -17,16 +17,58 @@ struct Binding {
     epoch: u64,
     size: Option<(u16, u16)>,
 }
+fn is_retryable_resize_error(code: ErrorCode) -> bool {
+    matches!(code, ErrorCode::Busy | ErrorCode::WaitTimeout)
+}
+
+fn clear_saved_preference_error(error: &mut Option<String>) -> bool {
+    error
+        .take_if(|message| message == "StorageFault · desktop_preferences")
+        .is_some()
+}
+
+fn is_transient_binding_error(code: ErrorCode) -> bool {
+    matches!(code, ErrorCode::ControlRevoked | ErrorCode::NotFound)
+}
+
+fn lost_control_connection(error: &LoomError) -> bool {
+    error.code == ErrorCode::DeliveryUnknown
+        || (error.code == ErrorCode::ControlRevoked
+            && matches!(
+                error.detail.as_str(),
+                "control_disconnected" | "control_revoked"
+            ))
+}
+
+fn is_transient_error_text(msg: &str) -> bool {
+    msg.starts_with("ControlRevoked") || msg.starts_with("NotFound")
+}
+
+fn queue_resize(
+    pending: &mut BTreeMap<String, (u16, u16)>,
+    id: String,
+    current: Option<(u16, u16)>,
+    next: (u16, u16),
+) {
+    if current == Some(next) {
+        pending.remove(&id);
+    } else {
+        pending.insert(id, next);
+    }
+}
+
 struct Worker {
     host: Backend,
     root: PathBuf,
     bindings: BTreeMap<String, Binding>,
     visible: Vec<String>,
     dirty: BTreeSet<String>,
+    pending_resize: BTreeMap<String, (u16, u16)>,
     state: DesktopState,
     panel: Option<Action>,
     serial: u64,
     binding_epoch: u64,
+    scrollback: Option<u32>,
     refresh: bool,
     changed: bool,
     last: Instant,
@@ -41,17 +83,32 @@ impl Worker {
             bindings: Default::default(),
             visible: vec![],
             dirty: Default::default(),
+            pending_resize: Default::default(),
             state: DesktopState {
                 gui_lease_id,
                 ..Default::default()
             },
             panel: None,
             binding_epoch: 0,
+            scrollback: None,
             serial: 0,
             refresh: true,
             changed: true,
             last: Instant::now(),
         })
+    }
+    fn sync_scrollback(&mut self, lines: u32) {
+        let clamped = lines.min(100_000);
+        if self.scrollback == Some(clamped) {
+            return;
+        }
+        if self
+            .host
+            .request(Action::SetScrollback { lines: clamped })
+            .is_ok()
+        {
+            self.scrollback = Some(clamped);
+        }
     }
     fn select(&mut self, target: &str) {
         self.serial += 1;
@@ -61,7 +118,8 @@ impl Worker {
         let status = self.host.request(Action::Status)?;
         let (workspace, metadata) = self.host.layout()?;
         let policy = self.host.policy()?;
-        let agents = self.host.agents()?;
+        let (agents, agent_now_ms) = self.host.agents()?;
+        let agent_sample = Instant::now();
         let access = self.host.request(Action::AccessStatus)?;
         let groups = self.host.repositories(workspace.layout_rev)?;
         let s = &mut self.state;
@@ -69,6 +127,8 @@ impl Worker {
         s.policy_rev = policy.policy_rev;
         s.policy_error = policy.policy_error.map(|e| e.detail);
         s.agents = agents;
+        s.agent_now_ms = agent_now_ms;
+        s.agent_sample = Some(agent_sample);
         s.groups = groups;
         s.status = status;
         s.metadata = metadata;
@@ -79,9 +139,13 @@ impl Worker {
             if b.control && s.metadata[id]["desktop_control"] != true {
                 b.control = false;
                 b.size = None;
+                self.pending_resize.remove(id);
                 s.frames.remove(id);
                 self.dirty.insert(id.clone());
             }
+        }
+        if s.error.as_deref().is_some_and(is_transient_error_text) {
+            s.error = None;
         }
         self.last = Instant::now();
         self.refresh = false;
@@ -102,7 +166,9 @@ impl Worker {
                 continue;
             }
             self.state.frames.remove(&t);
+            self.state.search.remove(&t);
             self.dirty.remove(&t);
+            self.pending_resize.remove(&t);
             self.bindings.remove(&t);
         }
         for id in &self.visible {
@@ -121,7 +187,8 @@ impl Worker {
             let (key, control) = match subscription {
                 Ok(pair) => pair,
                 Err(e) => {
-                    self.state.error = Some(format!("{id} · {}", e.detail));
+                    self.state.error_sequence += 1;
+                    self.state.error = Some(format!("{:?} · {}", e.code, e.detail));
                     continue;
                 }
             };
@@ -195,6 +262,8 @@ impl Worker {
                     .and_then(|bytes| std::fs::write(&tmp, bytes))
                     .and_then(|()| std::fs::rename(tmp, file))
                     .map_err(|_| LoomError::new(ErrorCode::StorageFault, "desktop_preferences"))?;
+                self.changed |= clear_saved_preference_error(&mut self.state.error);
+                self.sync_scrollback(prefs.scrollback);
             }
             Command::Action(query @ (Action::FilesList { .. } | Action::GitStatus { .. })) => {
                 self.panel(query)
@@ -221,6 +290,7 @@ impl Worker {
                 {
                     b.control = false;
                     b.size = None;
+                    self.pending_resize.remove(&target);
                     self.state.frames.remove(&target);
                     self.changed = true;
                     self.dirty.insert(target);
@@ -237,31 +307,70 @@ impl Worker {
                     return Ok(());
                 };
                 if !self.visible.contains(&id)
-                    || (!b.control && !matches!(input, TerminalInput::Scroll(_)))
+                    || (!b.control
+                        && !matches!(
+                            input,
+                            TerminalInput::Scroll(_) | TerminalInput::ScrollAbsolute(_)
+                        ))
                 {
                     return Ok(());
                 }
                 let mut view = self.host.view(&b.key);
                 match input {
                     TerminalInput::Resize { columns, rows } => {
-                        if b.size == Some((columns, rows)) {
-                            return Ok(());
-                        }
-                        view.resize(columns, rows)?;
-                        b.size = Some((columns, rows));
+                        queue_resize(
+                            &mut self.pending_resize,
+                            id.clone(),
+                            b.size,
+                            (columns, rows),
+                        );
+                        self.flush_pending_resizes();
+                        return Ok(());
                     }
                     TerminalInput::Scroll(d) => view.scroll(if d == 0 {
                         ScrollAnchor::Tail
                     } else {
                         ScrollAnchor::Relative(d)
                     })?,
+                    TerminalInput::ScrollAbsolute(offset) => {
+                        view.scroll(ScrollAnchor::Absolute(offset))?
+                    }
+                    TerminalInput::Mouse(event) => return view.mouse(event),
                     TerminalInput::Paste { revision, text } => view.paste(revision, text)?,
                     TerminalInput::Key { key, modifiers } => view.key(key, modifiers)?,
                 }
                 self.dirty.insert(id);
             }
+            Command::Search {
+                target,
+                query,
+                case_sensitive,
+                index,
+            } => {
+                if let Some(b) = self.bindings.get(&target) {
+                    if query.is_empty() {
+                        self.state.search.remove(&target);
+                    } else {
+                        match self.host.view(&b.key).search(query, case_sensitive, index) {
+                            Ok(result) => {
+                                self.state.search.insert(target.clone(), result);
+                            }
+                            Err(e) => {
+                                self.state.search.remove(&target);
+                                self.dirty.insert(target);
+                                self.changed = true;
+                                return Err(e);
+                            }
+                        }
+                    }
+                    self.dirty.insert(target);
+                    self.changed = true;
+                }
+            }
             Command::Focus(report, key) => {
-                if let Some(b) = self.bindings.get(&key.terminal_id) {
+                if report.gui_lease_id == self.state.gui_lease_id
+                    && let Some(b) = self.bindings.get(&key.terminal_id)
+                {
                     self.host.view(&b.key).focus(&report, &key)?;
                 }
             }
@@ -284,6 +393,48 @@ impl Worker {
         }
         Ok(())
     }
+    fn flush_pending_resizes(&mut self) {
+        let targets = self.pending_resize.keys().cloned().collect::<Vec<_>>();
+        for id in targets {
+            let Some(&next) = self.pending_resize.get(&id) else {
+                continue;
+            };
+            let Some(b) = self.bindings.get_mut(&id) else {
+                self.pending_resize.remove(&id);
+                continue;
+            };
+            if !self.visible.contains(&id) || !b.control {
+                self.pending_resize.remove(&id);
+                continue;
+            }
+            if b.size == Some(next) {
+                self.pending_resize.remove(&id);
+                continue;
+            }
+            let mut view = self.host.view(&b.key);
+            match view.resize(next.0, next.1) {
+                Ok(()) => {
+                    b.size = Some(next);
+                    self.pending_resize.remove(&id);
+                    self.dirty.insert(id);
+                }
+                Err(e) if is_retryable_resize_error(e.code) => {
+                    // Keep latest desired size so ConPTY receives it once the prior resize settles.
+                }
+                Err(e) if is_transient_binding_error(e.code) => {
+                    // Closing/revoked panes are cleaned up by refresh/reconcile without a stale banner.
+                    self.pending_resize.remove(&id);
+                    self.refresh = true;
+                }
+                Err(e) => {
+                    self.pending_resize.remove(&id);
+                    self.refresh |= matches!(e.code, ErrorCode::Conflict | ErrorCode::AccessDenied);
+                    self.error(e);
+                }
+            }
+        }
+    }
+
     fn event(&mut self, page: Value) {
         for e in page["events"].as_array().into_iter().flatten() {
             let target = e["terminal_id"].as_str().unwrap_or_default();
@@ -316,6 +467,8 @@ impl Worker {
         }
     }
     fn error(&mut self, e: LoomError) {
+        self.state.error_sequence += 1;
+        eprintln!("desktop request failed: {:?}", e.code);
         self.state.error = Some(format!("{:?} · {}", e.code, e.detail));
         self.changed = true;
     }
@@ -323,6 +476,43 @@ impl Worker {
 
 type Updates = async_channel::Sender<Arc<DesktopState>>;
 impl Worker {
+    fn invalidate_control(&mut self) {
+        self.bindings.clear();
+        self.pending_resize.clear();
+        self.dirty.clear();
+        self.state.gui_lease_id.clear();
+        self.state.frames.clear();
+        self.state.search.clear();
+    }
+
+    fn recover_control(&mut self, out: &Updates) -> Result<()> {
+        self.invalidate_control();
+        let _ = out.force_send(Arc::new(self.state.clone()));
+        let Backend::Remote(client) = &mut self.host else {
+            unreachable!()
+        };
+        // The server can still be releasing the previous desktop lease.
+        let mut delays = [100, 300, 700, 1200].into_iter();
+        loop {
+            match client.reconnect_desktop() {
+                Ok(()) => {
+                    self.state.gui_lease_id = client.gui_lease_id()?;
+                    self.refresh = true;
+                    return Ok(());
+                }
+                Err(e)
+                    if matches!(
+                        e.code,
+                        ErrorCode::Busy | ErrorCode::WaitTimeout | ErrorCode::ProviderUnavailable
+                    ) && let Some(delay) = delays.next() =>
+                {
+                    std::thread::sleep(Duration::from_millis(delay));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
     fn drive(
         &mut self,
         rx: &mpsc::Receiver<Command>,
@@ -395,6 +585,7 @@ impl Worker {
                             e.code,
                             ErrorCode::Conflict
                                 | ErrorCode::ControlRevoked
+                                | ErrorCode::DeliveryUnknown
                                 | ErrorCode::AccessDenied
                         );
                         self.error(e);
@@ -425,6 +616,12 @@ impl Worker {
                 if (self.refresh || self.last.elapsed() >= Duration::from_secs(2))
                     && let Err(e) = self.refresh()
                 {
+                    if remote && lost_control_connection(&e) {
+                        self.recover_control(out)?;
+                        // Drain commands against invalidated bindings before
+                        // refresh recreates views. Never retry the failed RPC.
+                        continue;
+                    }
                     if remote
                         && !matches!(
                             e.code,
@@ -437,12 +634,14 @@ impl Worker {
                     self.refresh = false;
                     self.error(e);
                 }
+                self.flush_pending_resizes();
                 for id in std::mem::take(&mut self.dirty) {
                     if let Err(e) = self.paint(id) {
-                        if e.code == ErrorCode::ControlRevoked || e.code == ErrorCode::NotFound {
+                        if is_transient_binding_error(e.code) {
                             self.refresh = true;
+                        } else {
+                            self.error(e);
                         }
-                        self.error(e)
                     }
                 }
                 if self.changed && out.force_send(Arc::new(self.state.clone())).is_err() {
@@ -450,7 +649,14 @@ impl Worker {
                 }
                 self.changed = false;
                 if remote {
-                    pending = rx.recv_timeout(Duration::from_millis(750)).ok();
+                    let wait = if self.pending_resize.is_empty() {
+                        Duration::from_millis(750)
+                    } else {
+                        Duration::from_millis(25)
+                    };
+                    pending = rx.recv_timeout(wait).ok();
+                } else if !self.pending_resize.is_empty() {
+                    pending = rx.recv_timeout(Duration::from_millis(25)).ok();
                 }
             }
             // An external stop may win the race with a Local close prompt.
@@ -485,7 +691,18 @@ pub fn run(
             let _ = out.force_send(Arc::new(state));
         }
         let mut worker = Worker::new(&root)?;
-        worker.drive(&rx, tx, &out)
+        let initial_scrollback = std::fs::read(root.join("desktop.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<loom_ui::Preferences>(&bytes).ok())
+            .map_or(10_000, |prefs| prefs.scrollback);
+        worker.sync_scrollback(initial_scrollback);
+        if let Err(e) = worker.drive(&rx, tx, &out) {
+            worker.invalidate_control();
+            worker.state.status = json!({"state":"unavailable"});
+            worker.error(e);
+            let _ = out.force_send(Arc::new(worker.state));
+        }
+        Ok(())
     });
     if let Err(e) = result {
         let state = DesktopState {
@@ -494,5 +711,62 @@ pub fn run(
             ..Default::default()
         };
         let _ = out.force_send(Arc::new(state));
+    }
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use super::*;
+
+    #[test]
+    fn successful_save_clears_only_the_preference_error() {
+        let mut error = Some("StorageFault · desktop_preferences".to_owned());
+        assert!(clear_saved_preference_error(&mut error));
+        assert!(error.is_none());
+        let mut other = Some("StorageFault · layout".to_owned());
+        assert!(!clear_saved_preference_error(&mut other));
+        assert!(other.is_some());
+    }
+
+    #[test]
+    fn only_lost_connections_trigger_desktop_recovery() {
+        for (code, detail, expected) in [
+            (ErrorCode::DeliveryUnknown, "connection_lost", true),
+            (ErrorCode::ControlRevoked, "control_disconnected", true),
+            (ErrorCode::ControlRevoked, "control_revoked", true),
+            (ErrorCode::ControlRevoked, "lease_lost", false),
+            (ErrorCode::AccessDenied, "workspace_disabled", false),
+            (ErrorCode::InstanceChanged, "provider_identity", false),
+        ] {
+            assert_eq!(
+                lost_control_connection(&LoomError::new(code, detail)),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn pending_resize_coalesces_to_latest_size_and_clears_matching() {
+        let mut pending = BTreeMap::new();
+        queue_resize(&mut pending, "t1".into(), Some((80, 24)), (90, 24));
+        queue_resize(&mut pending, "t1".into(), Some((80, 24)), (100, 30));
+        assert_eq!(pending.get("t1"), Some(&(100, 30)));
+        // Returning to current acknowledged size cancels redundant resize.
+        queue_resize(&mut pending, "t1".into(), Some((80, 24)), (80, 24));
+        assert!(!pending.contains_key("t1"));
+        assert!(is_retryable_resize_error(ErrorCode::Busy));
+        assert!(is_retryable_resize_error(ErrorCode::WaitTimeout));
+        assert!(!is_retryable_resize_error(ErrorCode::NotFound));
+    }
+
+    #[test]
+    fn transient_binding_error_is_suppressed_while_real_errors_surface() {
+        assert!(is_transient_binding_error(ErrorCode::ControlRevoked));
+        assert!(is_transient_binding_error(ErrorCode::NotFound));
+        assert!(!is_transient_binding_error(ErrorCode::AccessDenied));
+        assert!(!is_transient_binding_error(ErrorCode::StorageFault));
+        assert!(is_transient_error_text("ControlRevoked · lease_lost"));
+        assert!(is_transient_error_text("NotFound · view_not_found"));
+        assert!(!is_transient_error_text("StorageFault · disk_full"));
     }
 }

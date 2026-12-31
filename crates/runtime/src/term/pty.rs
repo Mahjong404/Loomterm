@@ -360,7 +360,7 @@ fn run(
     let worker = Arc::new(Worker::default());
     let activity = Arc::new(std::sync::OnceLock::new());
     let mut metadata = Metadata::new(launch.cwd.clone());
-    let commands = ShellCommands::default();
+    let commands = metadata.commands.clone();
     if !title.is_empty() {
         metadata.title = title.into();
     }
@@ -470,10 +470,8 @@ fn start(
     };
     #[cfg(test)]
     beside_test()?;
-    let pty = match job {
-        Some(job) => tty::new_in_job(&options, size, job)?,
-        None => tty::new(&options, size, 0)?,
-    };
+    // fresh() already resolved NO_COLOR. Do not merge a removed value back in.
+    let pty = tty::new_with_env_exclusions(&options, size, job, &["NO_COLOR"])?;
     let dll = conpty()?;
     log::info!("pty: ConPTY is {}", dll.display());
     Ok(pty)

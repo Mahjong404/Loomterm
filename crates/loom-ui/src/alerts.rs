@@ -12,23 +12,28 @@ fn tag(record: &AgentStateRecord) -> String {
         record.session_id, record.published_epoch
     )
 }
+fn alert_label(r: &AgentStateRecord, previous: &[AgentStateRecord]) -> Option<Key> {
+    let label = match r.fact {
+        AgentFact::Blocked => Key::Blocked,
+        AgentFact::Error => Key::Error,
+        AgentFact::Done if r.unread() => Key::Done,
+        _ => return None,
+    };
+    let duplicate = previous
+        .iter()
+        .any(|old| old.session_id == r.session_id && old.published_epoch == r.published_epoch);
+    (!duplicate).then_some(label)
+}
+
 impl WorkspaceView {
     pub(crate) fn alerts(&self, data: &DesktopState, cx: &mut Context<Self>) {
         if self.data.gui_lease_id != data.gui_lease_id || self.data.agents == data.agents {
             return;
         }
         for r in &data.agents {
-            let label = match r.fact {
-                AgentFact::Blocked => Key::Blocked,
-                AgentFact::Done if r.unread() => Key::Done,
-                AgentFact::Error if r.unread() => Key::Error,
-                _ => continue,
-            };
-            if self.data.agents.iter().any(|old| {
-                old.session_id == r.session_id && old.published_epoch == r.published_epoch
-            }) {
+            let Some(label) = alert_label(r, &self.data.agents) else {
                 continue;
-            }
+            };
             // Avoid disclosing terminal output, cwd or agent reasons on the lock screen.
             cx.show_system_notification(SystemNotification {
                 tag: tag(r).into(),
@@ -56,4 +61,20 @@ impl WorkspaceView {
         window.activate_window();
         window.focus(&self.focus, cx);
     }
+}
+
+#[test]
+fn attention_notifies_even_when_visible_and_only_once_per_publication() {
+    let session = loom_core::AgentSession::new("t".into(), "s".into());
+    let mut r = session.record().clone();
+    r.published_epoch = 1;
+    for fact in [AgentFact::Blocked, AgentFact::Error] {
+        r.fact = fact;
+        assert!(alert_label(&r, &[]).is_some());
+        assert!(alert_label(&r, std::slice::from_ref(&r)).is_none());
+    }
+    r.fact = AgentFact::Done;
+    assert!(alert_label(&r, &[]).is_none());
+    r.unread_epoch = Some(1);
+    assert!(matches!(alert_label(&r, &[]), Some(Key::Done)));
 }

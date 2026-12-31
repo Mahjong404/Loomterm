@@ -180,3 +180,109 @@ fn raw_pixels_are_visible_only_in_their_published_projection() {
     stop(&pty);
     assert_eq!(pixels.as_slice(), &[1, 2, 3, 255]);
 }
+
+#[test]
+fn wheel_survives_only_repaints_in_the_same_view_and_mouse_epoch() {
+    use loom_api::{MouseGesture, MouseInput};
+    let pty = child();
+    let views = Views::new(&pty);
+    output(&pty, b"\x1b[?1049h\x1b[?1007h");
+    let rev = |id| views.snapshot(&pty, id).unwrap().revision;
+    let first = rev("a");
+    let other = rev("b");
+    let capture = pty.capture_input();
+    let send = |revision| {
+        views
+            .submit_mouse(
+                &pty,
+                "a",
+                MouseInput {
+                    revision,
+                    column: 0,
+                    row: 0,
+                    modifiers: 0,
+                    gesture: MouseGesture::Wheel {
+                        steps: 1,
+                        alternate: true,
+                    },
+                },
+                Arc::new(|| Ok(())),
+            )
+            .unwrap()
+            .is_some()
+    };
+    for _ in 0..6 {
+        output(&pty, b"\rworking");
+        rev("a");
+    }
+    assert!(send(first));
+    assert_eq!(
+        capture.recv_timeout(Duration::from_secs(1)).unwrap(),
+        b"\x1b[A"
+    );
+    assert!(!send(0) && !send(other));
+    for _ in 0..16 {
+        rev("a");
+    }
+    assert!(!send(first));
+    let old = rev("a");
+    pty.with_metadata(|m| m.mouse_epoch.fetch_add(1, Ordering::Release));
+    assert!(!send(old));
+    let fresh = rev("a");
+    assert!(!send(old));
+    views.scroll(&pty, "a", 0).unwrap();
+    assert!(!send(fresh));
+    assert!(capture.try_recv().is_err());
+    stop(&pty);
+}
+
+#[test]
+fn alternate_wheel_never_leaks_after_exit() {
+    use loom_api::{MouseGesture::Wheel, MouseInput};
+    let pty = child();
+    let views = Views::new(&pty);
+    output(&pty, b"\x1b[?1049h\x1b[?1007h\x1b[?1l");
+    let revision = views.snapshot(&pty, "v").unwrap().revision;
+    let capture = pty.capture_input();
+    let send = |steps, column, alternate| {
+        views
+            .submit_mouse(
+                &pty,
+                "v",
+                MouseInput {
+                    column,
+                    row: 0,
+                    revision,
+                    gesture: Wheel { steps, alternate },
+                    modifiers: 0,
+                },
+                Arc::new(|| Ok(())),
+            )
+            .unwrap()
+            .is_some()
+    };
+
+    assert!(!send(1, 0, false));
+    assert!(!send(1, 64, true));
+    assert!(!send(10000, 0, true));
+    for (mode, expected) in [
+        (b"\x1b[?1l", b"\x1b[A\x1b[A"),
+        (b"\x1b[?1h", b"\x1bOA\x1bOA"),
+    ] {
+        output(&pty, mode);
+        assert!(send(2, 0, true));
+        assert_eq!(
+            capture.recv_timeout(Duration::from_secs(1)).unwrap(),
+            expected
+        );
+        assert!(send(-1, 0, true));
+        assert_eq!(
+            capture.recv_timeout(Duration::from_secs(1)).unwrap(),
+            [27, expected[1], b'B']
+        );
+    }
+    output(&pty, b"\x1b[?1049l");
+    assert!(!send(1, 0, true));
+    assert!(capture.try_recv().is_err());
+    stop(&pty);
+}

@@ -40,7 +40,7 @@ fn logical(stroke: &Keystroke) -> Option<TerminalInput> {
 
 impl WorkspaceView {
     fn send_terminal(&self, input: TerminalInput) {
-        if self.blocked() {
+        if self.blocked() || self.popup_open() {
             return;
         }
         if let Some(frame) = self.active_frame().filter(|f| f.control) {
@@ -64,7 +64,11 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.blocked() || !self.focus.is_focused(window) || event.prefer_character_input {
+        if self.blocked()
+            || self.popup_open()
+            || !self.focus.is_focused(window)
+            || event.prefer_character_input
+        {
             return;
         }
         let k = &event.keystroke;
@@ -79,6 +83,7 @@ impl WorkspaceView {
         } else if self.ime.marked.is_empty()
             && let Some(key) = logical(k)
         {
+            self.last_keystroke = std::time::Instant::now();
             self.send_terminal(key);
             cx.stop_propagation();
         }
@@ -97,8 +102,10 @@ fn prefix(s: &str, utf16: usize) -> &str {
 }
 
 impl EntityInputHandler for WorkspaceView {
-    fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
+    fn accepts_text_input(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         !self.blocked()
+            && !self.popup_open()
+            && !self.find_input_focused(window, cx)
             && self.focus.is_focused(window)
             && self
                 .active_frame()
@@ -147,6 +154,7 @@ impl EntityInputHandler for WorkspaceView {
         if !self.accepts_text_input(window, cx) {
             return;
         }
+        self.last_keystroke = std::time::Instant::now();
         for ch in text.chars() {
             let key = match ch {
                 '\r' | '\n' => "enter".into(),
@@ -162,10 +170,16 @@ impl EntityInputHandler for WorkspaceView {
             && let Some(frame) = self.active_frame()
             && let Some(text) = item.text().filter(|s| !s.is_empty())
         {
+            self.last_keystroke = std::time::Instant::now();
+            self.pasting_target = Some((
+                frame.target.clone(),
+                std::time::Instant::now() + std::time::Duration::from_millis(650),
+            ));
             self.send_terminal(TerminalInput::Paste {
                 revision: frame.grid.revision,
                 text,
             });
+            cx.notify();
         }
     }
     fn replace_and_mark_text_in_range(

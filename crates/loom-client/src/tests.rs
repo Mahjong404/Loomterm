@@ -75,6 +75,65 @@ fn running(root: &Path) -> (SafeStore, Server) {
 }
 
 #[test]
+fn desktop_reconnect_does_not_replay_uncertain_input_or_old_control() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut store, mut server) = running(root.path());
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            for id in ["first", "second"] {
+                let mut conn = hello(&mut server);
+                assert!(matches!(
+                    receive::<Request>(&mut conn).unwrap().action,
+                    Action::DesktopLease
+                ));
+                send(&mut conn, &Response::Ok(json!({"gui_lease_id":id}))).unwrap();
+                if id == "first" {
+                    grant(&mut conn, &mut Tickets::default(), id, false);
+                    assert!(matches!(
+                        receive::<Request>(&mut conn).unwrap().action,
+                        Action::Key { .. }
+                    ));
+                    // Drop the connection before acknowledging the key.
+                } else {
+                    assert!(matches!(
+                        receive::<Request>(&mut conn).unwrap().action,
+                        Action::Status
+                    ));
+                    send(&mut conn, &Response::Ok(json!({}))).unwrap();
+                    let _ = conn.finish_response();
+                }
+            }
+        });
+        let mut client = RemoteBackend::desktop(root.path(), false).unwrap();
+        client.subscribe("t", "view", true).unwrap();
+        assert_eq!(
+            client
+                .request(Action::Key {
+                    target: "t".into(),
+                    view_id: "view".into(),
+                    key: "up".into(),
+                    modifiers: 0,
+                })
+                .unwrap_err()
+                .code,
+            ErrorCode::DeliveryUnknown
+        );
+        assert_eq!(
+            client.request(Action::Status).unwrap_err().detail,
+            "control_disconnected"
+        );
+        client.reconnect_desktop().unwrap();
+        assert_eq!(client.gui_lease_id().unwrap(), "second");
+        client.request(Action::Status).unwrap();
+        store.mark_running("other").unwrap();
+        assert_eq!(
+            client.reconnect_desktop().unwrap_err().code,
+            ErrorCode::InstanceChanged
+        );
+    });
+}
+
+#[test]
 fn control_survives_media_loss_and_renewal_never_replays_input() {
     let root = tempfile::tempdir().unwrap();
     let (mut store, mut server) = running(root.path());

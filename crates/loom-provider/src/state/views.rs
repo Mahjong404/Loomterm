@@ -17,6 +17,7 @@ struct Subscription {
     target: String,
     view: String,
     control: bool,
+    revoked_control: bool,
     desktop: bool,
     current: Arc<AtomicBool>,
 }
@@ -70,6 +71,7 @@ impl Subscriptions {
     }
     pub(super) fn release(&mut self, target: &str) {
         for s in self.entries.values_mut().filter(|s| s.target == target) {
+            s.revoked_control |= s.control;
             s.control = false;
         }
     }
@@ -225,6 +227,7 @@ impl State {
                 target: target.into(),
                 view: view.into(),
                 control,
+                revoked_control: false,
                 desktop,
                 current: Arc::new(AtomicBool::new(true)),
             },
@@ -324,23 +327,61 @@ impl State {
             | Scroll {
                 target, view_id, ..
             }
+            | ScrollAbsolute {
+                target, view_id, ..
+            }
+            | Search {
+                target, view_id, ..
+            }
             | Key {
+                target, view_id, ..
+            }
+            | Mouse {
                 target, view_id, ..
             }
             | Paste {
                 target, view_id, ..
             } => {
                 let (id, s) = self.binding(lease, view_id)?;
-                if s.target != *target || (!s.control && !matches!(action, Scroll { .. })) {
+                let read_view = matches!(
+                    action,
+                    Scroll { .. } | ScrollAbsolute { .. } | Search { .. }
+                );
+                if matches!(action, Mouse { .. }) && s.target == *target && s.revoked_control {
+                    return Err(revoked());
+                }
+                if s.target != *target || (!s.control && !read_view) {
                     return Err(denied());
                 }
                 let id = id.clone();
-                if let Scroll { offset, .. } = action {
-                    let pty = &self.live.get(target).ok_or_else(layout::missing)?.pty;
-                    Views::new(pty)
-                        .scroll(pty, &id, *offset)
-                        .map_err(view_error)?;
-                    return Ok(json!({"accepted":true}));
+                match action {
+                    Scroll { offset, .. } => {
+                        let pty = &self.live.get(target).ok_or_else(layout::missing)?.pty;
+                        Views::new(pty)
+                            .scroll(pty, &id, *offset)
+                            .map_err(view_error)?;
+                        return Ok(json!({"accepted":true}));
+                    }
+                    ScrollAbsolute { offset, .. } => {
+                        let pty = &self.live.get(target).ok_or_else(layout::missing)?.pty;
+                        Views::new(pty)
+                            .scroll_absolute(pty, &id, *offset)
+                            .map_err(view_error)?;
+                        return Ok(json!({"accepted":true}));
+                    }
+                    Search {
+                        query,
+                        case_sensitive,
+                        index,
+                        ..
+                    } => {
+                        let pty = &self.live.get(target).ok_or_else(layout::missing)?.pty;
+                        let result = Views::new(pty)
+                            .search(pty, &id, query, *case_sensitive, *index)
+                            .map_err(view_error)?;
+                        return Ok(serde_json::to_value(result).unwrap_or_else(|_| json!({})));
+                    }
+                    _ => {}
                 }
                 let check = self.check_input(
                     target,
@@ -360,6 +401,13 @@ impl State {
                     Key { key, modifiers, .. } => {
                         views.submit_key(pty, &id, key, *modifiers, check)
                     }
+                    Mouse { event, .. } => match views
+                        .submit_mouse(pty, &id, *event, check)
+                        .map_err(view_error)?
+                    {
+                        Some(input) => Ok(input),
+                        None => return Ok(json!({"accepted":false})),
+                    },
                     Paste { text, revision, .. } => {
                         views.submit_paste(pty, &id, text, *revision, check)
                     }

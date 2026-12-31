@@ -273,8 +273,10 @@ impl RemoteBackend {
             .spawn(move || {
                 while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(HEARTBEAT) {
                     let Ok(mut state) = lock(&shared) else { break };
-                    if state.lease.is_some() && state.rpc(Action::Status).is_err() {
-                        state.close();
+                    if state.lease.is_some() {
+                        // rpc invalidates the connection on transport failure.
+                        // Capacity errors alone do not revoke a healthy lease.
+                        let _ = state.rpc(Action::Status);
                     }
                 }
             })
@@ -326,6 +328,18 @@ impl RemoteBackend {
     pub fn disconnect(&self) -> Result<()> {
         lock(&self.session)?.close();
         Ok(())
+    }
+
+    /// The desktop reconciles visible targets and control from a fresh layout.
+    pub fn reconnect_desktop(&mut self) -> Result<()> {
+        {
+            let mut session = lock(&self.session)?;
+            if !session.desktop {
+                return Err(disconnected());
+            }
+            session.views.clear();
+        }
+        self.reconnect()
     }
 
     /// Rebuild subscriptions only. A command with a lost response is never

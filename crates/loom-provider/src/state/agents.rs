@@ -30,10 +30,16 @@ fn matches_layout(workspace: &Workspace, binding: &FocusBinding) -> bool {
     result.is_ok() && matched
 }
 
+struct Current {
+    command: Option<u64>,
+    session: String,
+    aggregate: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Agents {
     sessions: BTreeMap<String, AgentSession>,
-    current: BTreeMap<String, (Option<u64>, String)>,
+    current: BTreeMap<String, Current>,
     focus: Option<Focus>,
     started: Option<Instant>,
     epochs: BTreeMap<String, (Lease, u64)>,
@@ -50,15 +56,20 @@ impl Agents {
 
     fn apply(&mut self, target: &str, command: Option<u64>, mut signal: AgentSignal) -> bool {
         let now = self.now();
-        if let Some((previous, _)) = self.current.get(target)
-            && *previous != command
+        if let Some(previous) = self.current.get(target)
+            && previous.command != command
         {
             self.end(target);
         }
-        let (_, id) = self
+        let current = self
             .current
             .entry(target.into())
-            .or_insert_with(|| (command, format!("s_{}", Uuid::now_v7())));
+            .or_insert_with(|| Current {
+                command,
+                session: format!("s_{}", Uuid::now_v7()),
+                aggregate: false,
+            });
+        let id = &current.session;
         signal.session_id.clone_from(id);
         let session = self
             .sessions
@@ -69,12 +80,16 @@ impl Agents {
             .as_ref()
             .filter(|f| f.lease.live())
             .map(|f| &f.tracker);
-        session.apply(signal, now, focus)
+        let changed = session.apply(signal, now, focus);
+        if changed {
+            current.aggregate = false;
+        }
+        changed
     }
 
     fn end(&mut self, target: &str) {
         let now = self.now();
-        if let Some((_, id)) = self.current.remove(target) {
+        if let Some(Current { session: id, .. }) = self.current.remove(target) {
             self.sessions.get_mut(&id).unwrap().end(now);
             self.ended.push_back(id);
             if self.ended.len() > RESULT_LIMIT
@@ -87,6 +102,37 @@ impl Agents {
 
     fn event(&mut self, target: &str, event: RuntimeAgentEvent) -> bool {
         match event {
+            RuntimeAgentEvent::Status { command_id, state } => {
+                use loomterm_runtime::term::State as Status;
+                // A row aggregate has no task identity. Once a direct reporter
+                // takes over, even a late progress clear must leave it alone.
+                let current = self.current.get(target);
+                if current.is_some_and(|c| !c.aggregate)
+                    || (state.is_none() && current.is_none_or(|c| c.command != command_id))
+                {
+                    return false;
+                }
+                let signal = AgentSignal {
+                    terminal_id: target.into(),
+                    session_id: String::new(),
+                    task_id: None,
+                    source_seq: None,
+                    reason: None,
+                    source: StateSource::L2Osc,
+                    fact: match state {
+                        Some(Status::Working) => AgentFact::Working,
+                        Some(Status::Blocked) => AgentFact::Blocked,
+                        Some(Status::Error) => AgentFact::Error,
+                        Some(Status::Done) => AgentFact::Done,
+                        Some(Status::Idle) | None => AgentFact::Idle,
+                    },
+                };
+                let changed = self.apply(target, command_id, signal);
+                if changed {
+                    self.current.get_mut(target).unwrap().aggregate = true;
+                }
+                changed
+            }
             RuntimeAgentEvent::Report { command_id, report } => self.apply(
                 target,
                 command_id,
@@ -111,7 +157,7 @@ impl Agents {
                 if self
                     .current
                     .get(target)
-                    .is_some_and(|(id, _)| *id == Some(command_id))
+                    .is_some_and(|c| c.command == Some(command_id))
                 {
                     self.end(target);
                     return true;
@@ -224,7 +270,16 @@ impl State {
             .sessions
             .get_mut(&presented.session_id)
             .ok_or_else(denied)?;
-        if session.record().read_key() != *presented {
+        let current = session.record().read_key();
+        if current.terminal_id == presented.terminal_id
+            && presented.published_epoch < current.published_epoch
+        {
+            // The next publication can arrive between painting and focus ACK.
+            // Keep the new result unread until its own frame is presented.
+            eprintln!("desktop focus: ignored stale publication");
+            return Ok(json!({"consumed":false,"stale":true}));
+        }
+        if current != *presented {
             return Err(denied());
         }
         let mut tracker = FocusTracker::default();
@@ -247,6 +302,7 @@ impl State {
         let stale = || LoomError::new(ErrorCode::Conflict, "stale_agent_report");
         match action {
             Action::AgentList { target } => {
+                let now = self.agents.now();
                 let fixed = target
                     .as_ref()
                     .map(|t| self.resolve(principal, t))
@@ -258,7 +314,7 @@ impl State {
                     .map(AgentSession::record)
                     .filter(|r| fixed.as_ref().is_none_or(|id| id == &r.terminal_id))
                     .collect();
-                Ok(json!({"agents":records,"cursor":self.cursor()}))
+                Ok(json!({"agents":records,"now_ms":now,"cursor":self.cursor()}))
             }
             Action::AgentMarkRead {
                 target,
@@ -325,7 +381,7 @@ impl State {
                     return Err(stale());
                 }
                 self.journal.publish("agent", &id, None);
-                let record = self.agents.sessions[&self.agents.current[&id].1].record();
+                let record = self.agents.sessions[&self.agents.current[&id].session].record();
                 Ok(json!({"agent":record}))
             }
             _ => Err(layout::missing()),
@@ -337,6 +393,39 @@ impl State {
 mod tests {
     use super::*;
     use loomterm_runtime::term::RuntimeAgentReport;
+
+    #[test]
+    fn row_status_is_local_and_yields_to_direct_reports_even_without_task_ids() {
+        use loomterm_runtime::term::State as Status;
+        let mut agents = Agents::default();
+        let row = |state| RuntimeAgentEvent::Status {
+            command_id: None,
+            state,
+        };
+        assert!(!agents.event("other", row(None)));
+        assert!(agents.event("t", row(Some(Status::Working))));
+        assert!(agents.event("t", row(Some(Status::Blocked))));
+        let id = agents.current["t"].session.clone();
+        assert_eq!(agents.sessions[&id].record().fact, AgentFact::Blocked);
+        assert!(agents.event("t", row(None)));
+        assert_eq!(agents.sessions[&id].record().fact, AgentFact::Idle);
+        assert!(agents.event(
+            "t",
+            RuntimeAgentEvent::Report {
+                command_id: None,
+                report: RuntimeAgentReport {
+                    fact: RuntimeAgentFact::Done,
+                    task_id: None,
+                    source_seq: None,
+                    reason: None,
+                },
+            }
+        ));
+        assert!(!agents.event("t", row(Some(Status::Error))));
+        assert!(!agents.event("t", row(None)));
+        assert_eq!(agents.sessions[&id].record().fact, AgentFact::Done);
+        assert_eq!(agents.sessions.len(), 1);
+    }
 
     #[test]
     fn matching_exit_releases_l1_and_next_command_accepts_l2() {
@@ -361,6 +450,20 @@ mod tests {
         };
         assert!(agents.apply("t", Some(2), l1("first", 1)));
         assert!(agents.apply("t", Some(2), l1("second", 2)));
+        for stale in [l1("first", 3), l1("second", 1)] {
+            assert!(!agents.apply(
+                "t",
+                Some(2),
+                AgentSignal {
+                    fact: AgentFact::Done,
+                    ..stale
+                }
+            ));
+            assert_eq!(
+                agents.sessions[&agents.current["t"].session].record().fact,
+                AgentFact::Working
+            );
+        }
         assert!(!agents.apply("t", Some(2), l1("first", 3)));
         assert!(agents.apply(
             "t",
@@ -370,7 +473,7 @@ mod tests {
                 ..l1("second", 4)
             }
         ));
-        let old = agents.current["t"].1.clone();
+        let old = agents.current["t"].session.clone();
         assert!(!agents.event("t", l2(2)));
         assert!(!agents.event("t", RuntimeAgentEvent::CommandEnded { command_id: 1 }));
         assert_eq!(agents.sessions[&old].record().fact, AgentFact::Blocked);
@@ -378,7 +481,7 @@ mod tests {
         assert_eq!(agents.sessions[&old].binding(), None);
         assert_eq!(agents.sessions[&old].record().fact, AgentFact::Idle);
         assert!(agents.event("t", l2(3)));
-        let new = &agents.current["t"].1;
+        let new = &agents.current["t"].session;
         assert_ne!(&old, new);
         assert!(agents.sessions[new].record().unread());
     }

@@ -6,6 +6,8 @@
 
 - Restore terminal history.
 - Adapt the Terminal scrollbar for Agent tool views such as Codex that lack their own scrollbar. Keep the native scrollbar in tools such as Pi.
+- Expose read-only terminal `Quote` metadata via Provider/Protocol so drag-and-drop paths reuse `crates/runtime/src/term/quote.rs::typed` when the receiving shell is known.
+- Wake the active blinking cursor on `500ms / 530ms` flip deadlines instead of requesting animation frames continuously while idle.
 
 ## Workspace and task recovery
 
@@ -13,6 +15,7 @@
 - Support recoverable AI Coding Agent sessions, task context, and progress to reduce dependence on the original process staying alive.
 - Restore manual Group management controls and advanced organization rules while retaining single membership.
 - Offer Repository assignment by active Pane. Keep all Panes in the Tab as the default basis for assignment.
+- Add confirmation and atomic host-side validation for GUI `StopTerminate`, binding host instance, drain phase, and task set, and rejecting safely on older hosts without guard support.
 
 ## Distribution and portable edition
 
@@ -37,6 +40,7 @@
 - Improve native file management and Markdown and file previews, drawing on omni-previewer and Arke.
 - Extract LoomUI as a shared design system from Loomterm, Loomtable and related products. Maintain it independently when appropriate, with examples and a showcase site. Explore motion design including dot-matrix and linear Agent status animations and LUMEN physical damping.
 - Revisit the temporarily disabled pet module after Client and Daemon separation.
+- Add a three-state preference save ACK flow (desired, sent, persisted) so stale acknowledgements cannot overwrite newer values and the same value can retry after write failures recover.
 
 ### Settings / About
 
@@ -52,6 +56,7 @@
 
 - Fix click-through and focus in the search field. A click may reach the Terminal content beneath the field and leave it unfocused. Investigate and fix after Client and Daemon separation.
 - Fix intermittent failure to open search with Ctrl+Shift+F. The trigger conditions and cause are still unknown. Investigate and fix after Client and Daemon separation.
+- Coalesce superseded unexecuted find queries per target and binding in the Worker (without reordering past keys, clear, close, or switches), and record 10,000-line no-match search latency benchmarks.
 
 ## Agents, permissions and extensions
 

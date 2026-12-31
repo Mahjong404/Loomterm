@@ -228,7 +228,7 @@ impl State {
         while p.active.len() < WORKERS
             && p.queued
                 .front()
-                .is_some_and(|(_, t)| t.elapsed() >= DEBOUNCE)
+                .is_some_and(|(k, t)| k.panel().is_some() || t.elapsed() >= DEBOUNCE)
         {
             let (key, started) = p.queued.pop_front().unwrap();
             let stop = Arc::new(AtomicBool::new(false));

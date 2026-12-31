@@ -99,7 +99,11 @@ fn local(path: &Path) -> Option<PathBuf> {
 }
 
 fn files(path: &Path, root: &Path, cancelled: &dyn Fn() -> bool) -> Option<Value> {
-    if !path.starts_with(root) || !local(path)?.starts_with(local(root)?) {
+    if !path.starts_with(root) {
+        return None;
+    }
+    let local_path = local(path)?;
+    if path != root && !local_path.starts_with(local(root)?) {
         return None;
     }
     let mut entries = Vec::new();

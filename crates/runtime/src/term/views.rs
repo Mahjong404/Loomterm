@@ -53,12 +53,28 @@ struct View {
     // A revision names the latest projection, not the current mode. Never pin
     // a stale pixel buffer after its terminal has replaced or evicted it.
     revision: Option<u64>,
+    // A slow desktop can still be displaying an earlier frame of a streaming
+    // application. Only wheel deltas survive these repaints, never clicks.
+    wheel_revisions: [u64; 16],
+    wheel_next: usize,
+    mouse_epoch: u64,
     pixels: BTreeMap<u64, Weak<Vec<u8>>>,
 }
 
 impl View {
+    fn projected(&mut self, revision: u64, mouse_epoch: u64) {
+        if self.mouse_epoch != mouse_epoch {
+            self.wheel_revisions.fill(0);
+            self.mouse_epoch = mouse_epoch;
+        }
+        self.wheel_revisions[self.wheel_next] = revision;
+        self.wheel_next = (self.wheel_next + 1) % self.wheel_revisions.len();
+        self.revision = Some(revision);
+    }
+
     fn invalidate(&mut self) {
         self.revision = None;
+        self.wheel_revisions.fill(0);
         self.pixels.clear();
     }
 }
@@ -201,6 +217,22 @@ impl Views {
             Anchor::Tail
         } else {
             Anchor::At(Point::new(Line(-(offset as i32)), Column(0)))
+        };
+        view.invalidate();
+        Ok(())
+    }
+
+    /// Sets the view scroll anchor to an exact history line offset from the live tail.
+    pub fn scroll_absolute(&self, pty: &Pty, id: &str, offset: usize) -> io::Result<()> {
+        self.check(pty)?;
+        let term = pty.term.lock();
+        let mut graphics = pty.graphics();
+        let view = graphics.observers.subscribe(id)?;
+        let clamped = offset.min(term.history_size());
+        view.anchor = if clamped == 0 {
+            Anchor::Tail
+        } else {
+            Anchor::At(Point::new(Line(-(clamped as i32)), Column(0)))
         };
         view.invalidate();
         Ok(())
