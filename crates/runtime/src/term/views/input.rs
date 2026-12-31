@@ -172,8 +172,7 @@ impl Views {
     ) -> io::Result<Option<PendingInput>> {
         self.check(pty)?;
         let term = pty.term.lock();
-        if pty.graphics().observers.lookup(id)?.revision != Some(event.revision)
-            || usize::from(event.column) >= term.columns()
+        if usize::from(event.column) >= term.columns()
             || usize::from(event.row) >= term.screen_lines()
         {
             return Ok(None);
@@ -185,6 +184,19 @@ impl Views {
                 m.mouse_epoch.load(Ordering::Acquire),
             )
         });
+        {
+            let graphics = pty.graphics();
+            let view = graphics.observers.lookup(id)?;
+            let wheel = matches!(event.gesture, loom_api::MouseGesture::Wheel { .. });
+            if view.mouse_epoch != expected
+                || (view.revision != Some(event.revision)
+                    && !(wheel
+                        && event.revision != 0
+                        && view.wheel_revisions.contains(&event.revision)))
+            {
+                return Ok(None);
+            }
+        }
         let Some(bytes) = mouse_bytes(event, mouse, *term.mode(), term.screen_lines()) else {
             return Ok(None);
         };

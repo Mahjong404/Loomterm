@@ -199,6 +199,8 @@ impl Views {
         if columns.saturating_mul(lines) > MAX_CELLS {
             return Err(invalid("viewport exceeds cell budget"));
         }
+        let (mouse, mouse_epoch) =
+            pty.with_metadata(|m| (m.mouse, m.mouse_epoch.load(Ordering::Acquire)));
         let mut graphics = pty.graphics();
         let view = graphics.observers.subscribe(id)?;
         if view.anchor.offset() > term.history_size() {
@@ -219,10 +221,9 @@ impl Views {
             .get_mut(id)
             .expect("view registered under lock");
         view.pixels = projection.pixels;
-        view.revision = Some(revision);
+        view.projected(revision, mouse_epoch);
         drop(graphics);
         let mode = *term.mode();
-        let mouse = pty.with_metadata(|m| m.mouse);
         let point = term.grid().cursor.point;
         let row = point.line.0 + offset as i32;
         let cursor = (mode.contains(TermMode::SHOW_CURSOR) && (0..lines as i32).contains(&row))
