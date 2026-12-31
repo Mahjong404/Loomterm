@@ -227,6 +227,7 @@ impl SettingsWindow {
 
         if let Some(dl) = available {
             let url = dl.url.clone();
+            #[cfg(windows)]
             let ws_install = self.workspace.clone();
             updates = updates
                 .child(
