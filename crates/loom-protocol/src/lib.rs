@@ -12,7 +12,9 @@ pub use wire::*;
 
 pub type Result<T> = std::result::Result<T, LoomError>;
 pub type Response = Result<serde_json::Value>;
-pub const VERSION: u32 = 2;
+// v3 adds mouse input, search, absolute scroll and scrollback configuration.
+// A v2 peer must fail the handshake before receiving an unknown action.
+pub const VERSION: u32 = 3;
 pub const RESULT_LIMIT: usize = 32;
 pub const RESULT_SECS: u64 = 30;
 
@@ -472,6 +474,10 @@ mod tests {
             instance_id: "i".into(),
         };
         let mut b = a.clone();
+        b.version = 2;
+        assert_eq!(a.verify(&b).unwrap_err().code, ErrorCode::ProtocolMismatch);
+        assert_eq!(b.verify(&a).unwrap_err().code, ErrorCode::ProtocolMismatch);
+        b.version = VERSION;
         b.version += 1;
         assert_eq!(a.verify(&b).unwrap_err().code, ErrorCode::ProtocolMismatch);
         b.version = VERSION;
