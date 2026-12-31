@@ -145,9 +145,11 @@ impl WorkspaceRead for Backend {
         serde_json::from_value(self.request(Action::Policy)?).map_err(|_| malformed("policy"))
     }
 
-    fn agents(&mut self) -> Result<Vec<AgentStateRecord>> {
+    fn agents(&mut self) -> Result<(Vec<AgentStateRecord>, Option<u64>)> {
         let mut reply = self.request(Action::AgentList { target: None })?;
-        serde_json::from_value(reply["agents"].take()).map_err(|_| malformed("agents"))
+        let records =
+            serde_json::from_value(reply["agents"].take()).map_err(|_| malformed("agents"))?;
+        Ok((records, reply["now_ms"].as_u64()))
     }
 
     fn repositories(&mut self, layout_rev: u64) -> Result<BTreeMap<String, RepositoryGroup>> {

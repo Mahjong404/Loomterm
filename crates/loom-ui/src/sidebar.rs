@@ -105,18 +105,35 @@ fn repo_name(repo: &LogicalRepository) -> String {
     }
 }
 
-fn format_age(updated_at_ms: i64) -> String {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64);
-    let secs = (now_ms - updated_at_ms).max(0) / 1000;
-    if secs < 60 {
-        format!("{secs}s")
-    } else if secs < 3600 {
-        format!("{}m", secs / 60)
-    } else {
-        format!("{}h", secs / 3600)
+fn format_age(now_ms: u64, updated_at_ms: u64) -> String {
+    let secs = now_ms.saturating_sub(updated_at_ms) / 1000;
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m", secs / 60),
+        3600..86400 => format!("{}h", secs / 3600),
+        86400..604800 => format!("{}d", secs / 86400),
+        604800..2592000 => format!("{}w", secs / 604800),
+        2592000..31536000 => format!("{}mo", secs / 2592000),
+        _ => format!("{}y", secs / 31536000),
     }
+}
+
+#[test]
+fn ages_use_the_provider_clock_and_roll_over() {
+    for (secs, expected) in [
+        (0, "0s"),
+        (59, "59s"),
+        (60, "1m"),
+        (3600, "1h"),
+        (86399, "23h"),
+        (86400, "1d"),
+        (604800, "1w"),
+        (2592000, "1mo"),
+        (31536000, "1y"),
+    ] {
+        assert_eq!(format_age(701 + secs * 1000, 701), expected);
+    }
+    assert_eq!(format_age(1, 2), "0s");
 }
 
 type SidebarRowEntry = (String, u64, u8, AnyElement);
@@ -165,9 +182,10 @@ impl WorkspaceView {
         } else {
             folder
         };
-        let age = show_status
-            .then(|| record.map(|r| format_age(r.updated_at as i64)))
-            .flatten();
+        let age = record
+            .filter(|_| show_status)
+            .zip(self.data.agent_now_ms)
+            .map(|(r, now)| format_age(now, r.updated_at));
         let tint_time = matches!(fact, AgentFact::Blocked | AgentFact::Error)
             || (is_rail && fact == AgentFact::Done);
         let time_color = if tint_time {
@@ -320,7 +338,7 @@ impl WorkspaceView {
         let trailing_slot = div()
             .relative()
             .flex_none()
-            .w(px(22.))
+            .min_w(px(22.))
             .h(px(22.))
             .flex()
             .items_center()
@@ -328,6 +346,8 @@ impl WorkspaceView {
             .when_some(age, |d, txt| {
                 d.child(
                     div()
+                        .flex_none()
+                        .whitespace_nowrap()
                         .text_size(px(TEXT_SM))
                         .font_weight(if tint_time {
                             gpui::FontWeight::MEDIUM

@@ -293,6 +293,7 @@ impl State {
         let stale = || LoomError::new(ErrorCode::Conflict, "stale_agent_report");
         match action {
             Action::AgentList { target } => {
+                let now = self.agents.now();
                 let fixed = target
                     .as_ref()
                     .map(|t| self.resolve(principal, t))
@@ -304,7 +305,7 @@ impl State {
                     .map(AgentSession::record)
                     .filter(|r| fixed.as_ref().is_none_or(|id| id == &r.terminal_id))
                     .collect();
-                Ok(json!({"agents":records,"cursor":self.cursor()}))
+                Ok(json!({"agents":records,"now_ms":now,"cursor":self.cursor()}))
             }
             Action::AgentMarkRead {
                 target,

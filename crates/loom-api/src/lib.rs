@@ -21,7 +21,7 @@ pub trait WorkspaceRead {
     type Metadata;
     fn layout(&mut self) -> Reply<(Workspace, Self::Metadata)>;
     fn policy(&mut self) -> Reply<PolicySnapshot>;
-    fn agents(&mut self) -> Reply<Vec<AgentStateRecord>>;
+    fn agents(&mut self) -> Reply<(Vec<AgentStateRecord>, Option<u64>)>;
     fn repositories(&mut self, layout_rev: u64) -> Reply<BTreeMap<String, RepositoryGroup>>;
 }
 
