@@ -78,6 +78,7 @@ pub(crate) struct ImeState {
 #[derive(Default)]
 struct Surface {
     seen: bool,
+    history: HistoryNotice,
     wheel: f32,
     wheel_pending: f32,
     report_rest: f32,
@@ -88,7 +89,51 @@ struct Surface {
     pictures: pictures::Pictures,
 }
 
+#[derive(Default)]
+struct HistoryNotice {
+    scrolled: bool,
+    until: Option<Instant>,
+}
+
+impl HistoryNotice {
+    const DURATION: std::time::Duration = std::time::Duration::from_millis(2400);
+
+    fn update(&mut self, grid: &loom_api::ViewportSnapshot, now: Instant) -> bool {
+        let lost = self.scrolled && grid.anchor_lost && grid.offset == 0 && !grid.modes.alt_screen;
+        self.scrolled = grid.offset > 0 && !grid.modes.alt_screen;
+        if lost {
+            self.until = Some(now + Self::DURATION);
+        } else if self.scrolled || grid.modes.alt_screen || self.until.is_some_and(|end| now >= end)
+        {
+            self.until = None;
+        }
+        lost
+    }
+}
+
 impl ImeState {
+    pub(crate) fn update_history_notice(&mut self, frame: &Frame, cx: &mut Context<WorkspaceView>) {
+        let Some(pane) = self.panes.get_mut(&frame.target) else {
+            return;
+        };
+        if pane.history.update(&frame.grid, Instant::now()) {
+            cx.spawn(async move |view, cx| {
+                cx.background_executor()
+                    .timer(HistoryNotice::DURATION)
+                    .await;
+                let _ = view.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+    }
+
+    pub(crate) fn show_history_notice(&self, target: &str) -> bool {
+        self.panes
+            .get(target)
+            .and_then(|p| p.history.until)
+            .is_some_and(|end| Instant::now() < end)
+    }
+
     pub(crate) fn clear_preedit(&mut self) {
         self.marked.clear();
         self.selected = 0..0;
@@ -363,7 +408,7 @@ pub fn terminal_canvas(
             .right(px(14.))
             .px_2p5()
             .py(px(3.))
-            .rounded_full()
+            .rounded(px(crate::ui_tokens::RADIUS_CTRL))
             .border_1()
             .border_color(glass.border_strong(theme))
             .text_size(px(11.))
@@ -753,9 +798,7 @@ pub fn terminal_canvas(
                         .as_ref()
                         .filter(|(t, ..)| *t == frame.target)
                         .map(|(_, r, s, e, _)| (*r, *s, *e));
-                    let warning = if frame.grid.anchor_lost {
-                        Some(view.tr(crate::i18n::Key::HistoryExpiredFollowingOutput))
-                    } else if frame.grid.text_truncated
+                    let warning = if frame.grid.text_truncated
                         || frame.grid.styles_truncated
                         || frame.grid.images_truncated
                     {
@@ -834,6 +877,38 @@ pub fn terminal_canvas(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_history_notice_requires_scrollback_and_expires_even_with_new_frames() {
+        let mut notice = HistoryNotice::default();
+        let now = Instant::now();
+        let mut grid = loom_api::ViewportSnapshot {
+            anchor_lost: true,
+            ..Default::default()
+        };
+        assert!(!notice.update(&grid, now));
+        grid.offset = 5;
+        grid.anchor_lost = false;
+        notice.update(&grid, now);
+        grid.offset = 0;
+        assert!(!notice.update(&grid, now));
+        grid.offset = 10;
+        notice.update(&grid, now);
+        grid.offset = 0;
+        grid.anchor_lost = true;
+        assert!(notice.update(&grid, now));
+        grid.anchor_lost = false;
+        assert!(!notice.update(&grid, now));
+        assert!(notice.until.is_some());
+        notice.update(&grid, now + HistoryNotice::DURATION);
+        assert!(notice.until.is_none());
+        grid.offset = 4;
+        notice.update(&grid, now);
+        grid.modes.alt_screen = true;
+        grid.offset = 0;
+        grid.anchor_lost = true;
+        assert!(!notice.update(&grid, now));
+    }
 
     #[test]
     fn padding_is_subtracted_before_cell_extent() {

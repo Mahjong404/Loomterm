@@ -379,6 +379,9 @@ impl WorkspaceView {
             self.prefs_save_failed = true;
         }
         self.alerts(&data, cx);
+        for frame in data.frames.values() {
+            self.ime.update_history_notice(frame, cx);
+        }
         self.data = data;
         let pending = self.data.access["approvals"]
             .as_array()

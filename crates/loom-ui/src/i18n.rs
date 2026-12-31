@@ -73,7 +73,7 @@ catalog! {
     FollowASingleCommandUntil => ("Follow a single command until it ends","订阅单条命令，结束后失效"),
     GitStatus => ("Git status","Git 状态"),
     HandBack => ("Hand back","交还控制权"),
-    HistoryExpiredFollowingOutput => ("History expired · following output","历史锚点已失效，已返回末尾"),
+    HistoryExpiredFollowingOutput => ("Earlier lines unavailable · Back at bottom","原位置已不在历史记录中，已回到底部"),
     HumanControl => ("Human control","人工接管"),
     Idle => ("Idle","空闲"),
     InvalidPolicyTomlSettingsAre => ("Invalid policy.toml. Settings are read-only and CLI access is off. Repair the file to resume editing.","policy.toml 损坏，策略只读，CLI 访问已关闭。请修复文件后再修改设置。"),

@@ -811,6 +811,20 @@ impl WorkspaceView {
                 window,
                 cx,
             )));
+            if self.ime.show_history_notice(target) {
+                leaf = leaf.child(
+                    crate::ui_tokens::popover_surface(colors, glass)
+                        .absolute()
+                        .right(px(14.))
+                        .bottom(px(48.))
+                        .px_2p5()
+                        .py_1()
+                        .rounded(px(crate::ui_tokens::RADIUS_CTRL))
+                        .text_size(px(crate::ui_tokens::TEXT_SM))
+                        .text_color(gpui::rgb(colors.state_blocked))
+                        .child(self.tr(crate::i18n::Key::HistoryExpiredFollowingOutput)),
+                );
+            }
         } else {
             let label = if matches!(
                 control_summary.owner,
