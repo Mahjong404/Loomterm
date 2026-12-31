@@ -26,6 +26,10 @@ pub(crate) fn panes(t: &Tab) -> Vec<&Pane> {
     out
 }
 
+fn animate_status(visible: bool, reduced: bool, main_active: bool, settings_active: bool) -> bool {
+    visible && !reduced && (main_active || settings_active)
+}
+
 fn next_approval(current: &mut Option<String>, seen: &mut Vec<String>, pending: &[&str]) {
     seen.retain(|id| pending.contains(&id.as_str()));
     if current.as_deref().is_none_or(|id| !pending.contains(&id)) {
@@ -556,8 +560,19 @@ impl WorkspaceView {
 
     pub(crate) fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ime.begin_frame(window);
-        self.animating =
-            window.is_window_active() && window.is_visible() && !self.prefs.reduced_motion;
+        // The independent settings window can cover part of the workspace.
+        // Keep visible indicators moving without granting terminal focus.
+        let main_active = window.is_window_active();
+        let settings_active = !main_active
+            && cx
+                .active_window()
+                .is_some_and(|w| w.downcast::<crate::SettingsWindow>().is_some());
+        self.animating = animate_status(
+            window.is_visible(),
+            self.prefs.reduced_motion || cx.reduce_motion(),
+            main_active,
+            settings_active,
+        );
         if self.saved != self.prefs {
             self.saved = self.prefs.clone();
             self.prefs_save_failed = false;
@@ -681,6 +696,15 @@ pub(crate) fn format_lock_label(target: &str, meta: &serde_json::Value) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_status_keeps_moving_while_settings_has_focus() {
+        assert!(animate_status(true, false, true, false));
+        assert!(animate_status(true, false, false, true));
+        assert!(!animate_status(false, false, false, true));
+        assert!(!animate_status(true, true, false, true));
+        assert!(!animate_status(true, false, false, false));
+    }
 
     #[test]
     fn queued_requests_open_in_turn_without_reopening_deferred_requests() {
