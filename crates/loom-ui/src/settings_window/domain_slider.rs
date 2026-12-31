@@ -4,9 +4,10 @@
 use crate::{theme::ThemeTokens, ui_tokens::TEXT_MD};
 use ely_gpui_component::primitives::Tooltip;
 use gpui::{
-    App, Bounds, Div, ElementId, InteractiveElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement, PathBuilder, Pixels, StatefulInteractiveElement, Styled, Window, canvas, div,
-    point, prelude::FluentBuilder, px, relative, rgb, rgba,
+    App, AppContext, Bounds, Div, DragMoveEvent, ElementId, EmptyView, EntityId,
+    InteractiveElement, MouseButton, MouseDownEvent, ParentElement, PathBuilder, Pixels,
+    StatefulInteractiveElement, Styled, Window, canvas, div, point, prelude::FluentBuilder, px,
+    relative, rgb, rgba,
 };
 use std::rc::Rc;
 
@@ -46,6 +47,19 @@ fn clamp_and_snap(
     snapped.clamp(d_min, d_max)
 }
 
+#[derive(Clone)]
+struct SliderDrag(EntityId);
+
+// Inset the stripe endpoints by half the stroke width along the rounded cap.
+fn stripe_start(x: f32, h: f32) -> f32 {
+    let r = h * 0.5;
+    if x >= r {
+        return 0.;
+    }
+    let inset = (r - 1.).max(0.);
+    r - x * 0.5 - (inset * inset * 0.5 - x * x * 0.25).max(0.).sqrt()
+}
+
 fn hatch_canvas(is_dark: bool) -> impl gpui::IntoElement {
     let stripe_color = if is_dark {
         rgba(0xFFFFFF2E)
@@ -63,10 +77,11 @@ fn hatch_canvas(is_dark: bool) -> impl gpui::IntoElement {
             let x0 = f32::from(bounds.origin.x);
             let y0 = f32::from(bounds.origin.y);
             let step = 6.5;
-            let mut x = -h;
+            let mut x = 0.;
             while x < w + h {
                 let mut pb = PathBuilder::stroke(px(2.0));
-                pb.move_to(point(px(x0 + x), px(y0 + h)));
+                let inset = stripe_start(x, h);
+                pb.move_to(point(px(x0 + x + inset), px(y0 + h - inset)));
                 pb.line_to(point(px(x0 + x + h), px(y0)));
                 if let Ok(path) = pb.build() {
                     window.paint_path(path, stripe_color);
@@ -96,7 +111,7 @@ pub(crate) fn domain_slider(
     let measured = window.use_keyed_state((base_id.clone(), "bounds"), cx, |_, _| {
         Bounds::<Pixels>::default()
     });
-    let dragging = window.use_keyed_state((base_id.clone(), "drag"), cx, |_, _| false);
+    let owner = measured.entity_id();
 
     let on_change = Rc::new(on_change);
     let cb_down = on_change.clone();
@@ -104,10 +119,6 @@ pub(crate) fn domain_slider(
     let m_canvas = measured.clone();
     let m_down = measured.clone();
     let m_move = measured;
-    let d_down = dragging.clone();
-    let d_move = dragging.clone();
-    let d_up = dragging.clone();
-    let d_out = dragging;
 
     let (vmin, vmax, dmin, dmax, step) = (
         cfg.visual_min,
@@ -147,29 +158,27 @@ pub(crate) fn domain_slider(
             t.when_some(cfg.limit_notice, |d, msg| d.tooltip(Tooltip::text(msg)))
         })
         .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
-            d_down.update(cx, |on, _| *on = true);
             let b = *m_down.read(cx);
             let next = clamp_and_snap(f32::from(e.position.x), b, vmin, vmax, dmin, dmax, step);
             cb_down(next, window, cx);
             cx.stop_propagation();
         })
-        .on_mouse_move(move |e: &MouseMoveEvent, window, cx| {
-            if !*d_move.read(cx) {
-                return;
-            }
-            if e.pressed_button != Some(MouseButton::Left) {
-                d_move.update(cx, |on, _| *on = false);
+        .on_drag(SliderDrag(owner), |_, _, _, cx| cx.new(|_| EmptyView))
+        .on_drag_move(move |event: &DragMoveEvent<SliderDrag>, window, cx| {
+            if event.drag(cx).0 != owner {
                 return;
             }
             let b = *m_move.read(cx);
-            let next = clamp_and_snap(f32::from(e.position.x), b, vmin, vmax, dmin, dmax, step);
+            let next = clamp_and_snap(
+                f32::from(event.event.position.x),
+                b,
+                vmin,
+                vmax,
+                dmin,
+                dmax,
+                step,
+            );
             cb_move(next, window, cx);
-        })
-        .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-            d_up.update(cx, |on, _| *on = false);
-        })
-        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-            d_out.update(cx, |on, _| *on = false);
         })
         .child(
             canvas(
@@ -199,6 +208,7 @@ pub(crate) fn domain_slider(
                             .top_0()
                             .bottom_0()
                             .w(relative(start_f))
+                            .rounded_l(px(TRACK_H * 0.5))
                             .bg(disabled_bg)
                             .overflow_hidden()
                             .border_r_1()
@@ -256,4 +266,15 @@ pub(crate) fn domain_slider(
         .gap_2p5()
         .child(track)
         .child(readout)
+}
+
+#[test]
+fn stripe_cap_and_drag_bounds() {
+    let inset = stripe_start(0., TRACK_H);
+    assert!(inset > 1. && inset < TRACK_H * 0.5);
+    let bounds = Bounds::new(point(px(5.), px(10.)), gpui::size(px(100.), px(20.)));
+    let value = |x| clamp_and_snap(x, bounds, 0., 100., 40., 100., 1.);
+    assert_eq!(value(-90.), 40.);
+    assert_eq!(value(91.), 86.);
+    assert_eq!(value(200.), 100.);
 }
