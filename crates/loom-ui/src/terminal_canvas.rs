@@ -172,7 +172,7 @@ fn position(
 
 impl WorkspaceView {
     pub(crate) fn update_selection_drag(&mut self, pos_px: Point<Pixels>, cx: &mut Context<Self>) {
-        if !self.ime.dragging_selection {
+        if !self.ime.dragging_selection || self.ime.drag_pos.is_none() {
             return;
         }
         let Some(target) = self.ime.selection.as_ref().map(|s| s.target.clone()) else {
@@ -264,13 +264,12 @@ impl WorkspaceView {
         if !self.ime.dragging_selection {
             return;
         }
-        self.ime.stop_drag_selection();
-        if let Some(sel) = &self.ime.selection {
-            if sel.is_empty() {
-                self.ime.selection = None;
-            } else if self.prefs.copy_on_select {
-                self.copy_active_selection(cx);
-            }
+        let frame = self.active_frame();
+        if let Some(text) = self.ime.finish_selection(
+            self.prefs.copy_on_select,
+            frame.as_ref().map(|f| (f.target.as_str(), &f.grid)),
+        ) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
         cx.notify();
     }
@@ -520,53 +519,13 @@ pub fn terminal_canvas(
                 window.focus(&view.focus, cx);
                 view.ime.stop_drag_selection();
                 view.ime.last_cell_size = cell;
-                match event.click_count {
-                    2 => {
-                        if let Some(line) = frame_down.grid.rows.get(pos.row) {
-                            let (s, e) = selection::word_bounds_at(line, pos.col);
-                            let anchor = CellPos {
-                                row: pos.row,
-                                col: s,
-                            };
-                            let head = CellPos {
-                                row: pos.row,
-                                col: e,
-                            };
-                            view.ime.selection = Some(Selection::new(
-                                target_down.clone(),
-                                anchor,
-                                head,
-                                &frame_down.grid,
-                            ));
-                        }
-                    }
-                    3 => {
-                        let anchor = CellPos {
-                            row: pos.row,
-                            col: 0,
-                        };
-                        let head = CellPos {
-                            row: pos.row,
-                            col: frame_down.grid.columns,
-                        };
-                        view.ime.selection = Some(Selection::new(
-                            target_down.clone(),
-                            anchor,
-                            head,
-                            &frame_down.grid,
-                        ));
-                    }
-                    _ => {
-                        view.ime.selection = Some(Selection::new(
-                            target_down.clone(),
-                            pos,
-                            pos,
-                            &frame_down.grid,
-                        ));
-                        view.ime.dragging_selection = true;
-                        view.ime.drag_pos = Some(event.position);
-                    }
-                }
+                view.ime.start_selection(
+                    &target_down,
+                    &frame_down.grid,
+                    pos,
+                    event.click_count,
+                    event.position,
+                );
                 // Select clicked pane WITHOUT wiping the brand-new selection, and stop bubbling to leaf.
                 view.focus_pane_for_selection(tab_id.clone(), pane_id.clone(), cx);
                 if !frame_down.control {

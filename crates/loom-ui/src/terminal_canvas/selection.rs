@@ -296,6 +296,54 @@ pub(crate) fn url_at(line: &str, col: usize) -> Option<(usize, usize, String)> {
     None
 }
 
+impl super::ImeState {
+    pub(super) fn start_selection(
+        &mut self,
+        target: &str,
+        grid: &ViewportSnapshot,
+        pos: CellPos,
+        clicks: usize,
+        point: gpui::Point<gpui::Pixels>,
+    ) {
+        // All gestures finish on release. Only a single click tracks pointer movement.
+        self.dragging_selection = true;
+        self.drag_pos = (!matches!(clicks, 2 | 3)).then_some(point);
+        let (start, end) = match clicks {
+            2 => word_bounds_at(grid.rows.get(pos.row).map_or("", String::as_str), pos.col),
+            3 => (0, grid.columns),
+            _ => (pos.col, pos.col),
+        };
+        self.selection = Some(Selection::new(
+            target.into(),
+            CellPos { col: start, ..pos },
+            CellPos { col: end, ..pos },
+            grid,
+        ));
+    }
+
+    pub(super) fn finish_selection(
+        &mut self,
+        enabled: bool,
+        active: Option<(&str, &ViewportSnapshot)>,
+    ) -> Option<String> {
+        if !self.dragging_selection {
+            return None;
+        }
+        self.stop_drag_selection();
+        let sel = self.selection.as_ref()?;
+        if sel.is_empty() {
+            self.selection = None;
+            return None;
+        }
+        let (target, grid) = active?;
+        if !enabled || !selection_valid_for(sel, target, grid) {
+            return None;
+        }
+        let text = extract_text(grid, sel);
+        (text.width() > 0).then_some(text)
+    }
+}
+
 impl WorkspaceView {
     pub(crate) fn selection_status_for(&self, target: &str) -> SelectionStatus {
         let Some(sel) = self.ime.selection.as_ref() else {
@@ -419,6 +467,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn auto_copy_finishes_once_for_word_line_and_drag() {
+        let grid = ViewportSnapshot {
+            rows: vec!["alpha beta".into()],
+            columns: 14,
+            lines: 1,
+            ..Default::default()
+        };
+        let mut ime = super::super::ImeState::default();
+        for enabled in [false, true] {
+            for (clicks, expected) in [(1, "pha"), (2, "alpha"), (3, "alpha beta")] {
+                ime.start_selection(
+                    "t",
+                    &grid,
+                    CellPos { row: 0, col: 2 },
+                    clicks,
+                    Default::default(),
+                );
+                if ime.drag_pos.is_some() {
+                    ime.selection
+                        .as_mut()
+                        .unwrap()
+                        .update_head(CellPos { row: 0, col: 5 }, &grid);
+                }
+                let mut finish = || ime.finish_selection(enabled, Some(("t", &grid)));
+                assert_eq!(
+                    finish().as_deref(),
+                    enabled.then_some(expected),
+                    "clicks={clicks}"
+                );
+                assert_eq!(finish(), None);
+            }
+        }
+    }
+
+    #[test]
+    fn auto_copy_preserves_clipboard_on_empty_stale_and_missing_selection() {
+        let mut ime = super::super::ImeState::default();
+        let mut grid = ViewportSnapshot {
+            rows: vec!["alpha".into()],
+            columns: 14,
+            lines: 1,
+            ..Default::default()
+        };
+        let pos = CellPos { row: 0, col: 0 };
+        for clicks in [1, 2, 3] {
+            ime.start_selection("t", &grid, pos, clicks, Default::default());
+            if clicks == 2 {
+                grid.revision += 1;
+                grid.rows[0].clear();
+            }
+            assert_eq!(ime.finish_selection(true, Some(("t", &grid))), None);
+        }
+        grid.rows[0] = "\u{200b}".into();
+        ime.start_selection("t", &grid, pos, 3, Default::default());
+        assert_eq!(ime.finish_selection(true, Some(("t", &grid))), None);
+        ime.start_selection("t", &grid, pos, 3, Default::default());
+        assert_eq!(ime.finish_selection(true, None), None);
+    }
+
+    #[test]
     fn selection_extracts_ascii_and_cjk_lines() {
         let grid = ViewportSnapshot {
             rows: vec!["hello 世界!".into(), "second row".into()],
@@ -532,6 +640,15 @@ mod tests {
             ..Default::default()
         };
         sel.update_head(CellPos { row: 0, col: 0 }, &top);
+        let mut ime = super::super::ImeState {
+            selection: Some(sel.clone()),
+            dragging_selection: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            ime.finish_selection(true, Some(("t1", &top))).unwrap(),
+            "line 1\nline 2\nline 3\nline 4"
+        );
         assert!(sel.is_cross_screen());
         assert_eq!(extract_text(&top, &sel), "line 1\nline 2\nline 3\nline 4");
     }
