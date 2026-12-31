@@ -107,15 +107,7 @@ fn repo_name(repo: &LogicalRepository) -> String {
 
 // First boundary at which the compact label changes, including week/month rollover.
 fn next_label_ms(age: u64) -> u64 {
-    let (step, limit) = match age / 1000 {
-        0..60 => (1, 60),
-        60..3600 => (60, 3600),
-        3600..86400 => (3600, 86400),
-        86400..604800 => (86400, 604800),
-        604800..2592000 => (604800, 2592000),
-        2592000..31536000 => (2592000, 31536000),
-        _ => (31536000, u64::MAX),
-    };
+    let (step, limit, _) = age_unit(age / 1000);
     (age / 1000 / step + 1)
         .saturating_mul(step)
         .min(limit)
@@ -132,14 +124,19 @@ fn age_deadlines_use_label_boundaries() {
 
 fn format_age(now_ms: u64, updated_at_ms: u64) -> String {
     let secs = now_ms.saturating_sub(updated_at_ms) / 1000;
+    let (step, _, unit) = age_unit(secs);
+    format!("{}{unit}", secs / step)
+}
+
+fn age_unit(secs: u64) -> (u64, u64, &'static str) {
     match secs {
-        0..60 => format!("{secs}s"),
-        60..3600 => format!("{}m", secs / 60),
-        3600..86400 => format!("{}h", secs / 3600),
-        86400..604800 => format!("{}d", secs / 86400),
-        604800..2592000 => format!("{}w", secs / 604800),
-        2592000..31536000 => format!("{}mo", secs / 2592000),
-        _ => format!("{}y", secs / 31536000),
+        0..60 => (1, 60, "s"),
+        60..3600 => (60, 3600, "m"),
+        3600..86400 => (3600, 86400, "h"),
+        86400..604800 => (86400, 604800, "d"),
+        604800..2592000 => (604800, 2592000, "w"),
+        2592000..31536000 => (2592000, 31536000, "mo"),
+        _ => (31536000, u64::MAX, "y"),
     }
 }
 
