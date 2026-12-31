@@ -521,7 +521,7 @@ pub struct FocusReport {
   1. 新任务清除旧未读：同一会话处于 `未读 Done` 或 `未读 Error` 时，收到新任务/更高 `source_seq` 的 `Working`，自动清除旧未读点并切为 `Working`。
   2. `Blocked` 免疫空闲过期 + 匹配兜底退出：L1/L2 可信 `Blocked` 绝不因长时间无输出衰减为 `Unknown`；仅在显式解除、匹配的命令/前台进程退出、终端退出或实例换代时退出。
   3. 可信焦点即时消费：`Done` 或 `Error` 到达 Provider 时，仅当最新有效 `FocusReport`（租约存活、未失联、未换代）同时满足 `window_focused && !modal_occluded && surface_ready` 且有效视图绑定匹配目标 `(TerminalId, AgentSessionId)` 时当场消费，不亮未读点、不发系统通知。
-- 侧栏使用 AgentList 的 `now_ms` 与同一 Provider 时钟的 `updated_at` 计算经过时间。
+- 侧栏使用 AgentList 的 `now_ms` 与同一 Provider 时钟的 `updated_at` 计算经过时间。仅当 ELY 汇总为 Working 时，Codex 的 Action Required 标题可将其暂时显示为 Blocked。标题闪动不重复发布，标记消失时恢复当前汇总。直接上报仍优先。
 - **身份融合状态图标视觉**：v0.1.0 原生仅实现身份融合形态（`28×28px` 身份底、圆角 `9px` / Working 切圆形、`17px` 图形、右下偏移 `-4/-3px` 的 `15×15px` 角标内 `13px` 图标、外扩 `2px` `1150ms` 工作环、左侧独立 `5×5px` 未读点、`160ms/3px` 状态替换）+ 减少动效静态态（不单靠颜色区分）。
 
 ---

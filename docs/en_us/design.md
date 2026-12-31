@@ -453,7 +453,7 @@ Hierarchy: `Workspace → optional Group → Tab → SplitLayout → Pane → Te
 - **Five filters**: All; **Attention** = `Blocked ∪ unread Error ∪ unread Done` (excluding read Error); Blocked; Failed (`Error`, read & unread); Unread Done.
 - **Single-Tab representative priority**: Filter first, then `Blocked (keep stable; on clear pick longest waiting)` → `unread Error (latest)` → `unread Done (latest)` → `Working (prefer last focused)` → `read Error` → `Idle / Unknown`.
 - **Three hard edge rules**: (1) New task / higher `source_seq` `Working` clears prior unread; (2) L1/L2 `Blocked` never decays on idle, exiting only on explicit clear, matching command/foreground-process exit, terminal exit, or instance change; (3) Instant consumption when a trusted live `FocusReport` matches target with `window_focused && !modal_occluded && surface_ready`.
-- The sidebar computes elapsed time from AgentList `now_ms` and `updated_at` on the same provider clock.
+- The sidebar computes elapsed time from AgentList `now_ms` and `updated_at` on the same provider clock. A Codex Action Required title can temporarily refine an ELY Working aggregate to Blocked. Blinking does not republish it. Clearing the marker restores the current aggregate. Direct reports retain precedence.
 - **Identity-fused status badge visuals**: `28×28px` badge (`9px` radius, circle when Working), `17px` glyph, `15×15px` pin (`-4/-3px`) with `13px` status icon, `2px` `1150ms` working ring, independent `5×5px` unread dot, `160ms/3px` swap, plus reduced-motion static states.
 
 ---
