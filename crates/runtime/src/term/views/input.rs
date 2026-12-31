@@ -5,7 +5,18 @@ use alacritty_terminal::term::TermMode;
 
 const INPUT_LIMIT: usize = 64 * 1024;
 
-fn key_bytes(name: &str, modifiers: u8, mode: TermMode) -> io::Result<Vec<u8>> {
+#[cfg(windows)]
+fn win32_newline(name: &str, modifiers: u8) -> Option<&'static [u8]> {
+    // ConPTY drops modifyOtherKeys for Shift+Enter and decodes LF as Ctrl+Enter.
+    // A logical press supplies both records (Vk;Sc;Uc;Kd;Cs;Rc) in one write.
+    match (name, modifiers) {
+        ("enter", 1) => Some(b"\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_"),
+        ("j" | "J", 4) => Some(b"\x1b[74;36;10;1;8;1_\x1b[74;36;10;0;8;1_"),
+        _ => None,
+    }
+}
+
+fn key_bytes(_pty: &Pty, name: &str, modifiers: u8, mode: TermMode) -> io::Result<Vec<u8>> {
     if name.is_empty()
         || name.len() > 32
         || modifiers & !15 != 0
@@ -28,6 +39,12 @@ fn key_bytes(name: &str, modifiers: u8, mode: TermMode) -> io::Result<Vec<u8>> {
             other => other,
         }
     };
+    #[cfg(windows)]
+    if let Some(records) = win32_newline(name, modifiers)
+        && _pty.with_metadata(|m| m.win32_input)
+    {
+        return Ok(records.to_vec());
+    }
     let shift = modifiers & 1 != 0;
     let text = match name {
         "space" => " ".to_owned(),
@@ -71,7 +88,7 @@ impl Pty {
         check: CommitCheck,
     ) -> io::Result<PendingInput> {
         let term = self.term.lock();
-        self.submit_input(key_bytes(key, modifiers, *term.mode())?, check)
+        self.submit_input(key_bytes(self, key, modifiers, *term.mode())?, check)
     }
 }
 
@@ -95,7 +112,9 @@ impl Views {
         modifiers: u8,
         check: CommitCheck,
     ) -> io::Result<PendingInput> {
-        self.submit(pty, id, None, check, |mode| key_bytes(key, modifiers, mode))
+        self.submit(pty, id, None, check, |mode| {
+            key_bytes(pty, key, modifiers, mode)
+        })
     }
 
     pub fn submit_paste(

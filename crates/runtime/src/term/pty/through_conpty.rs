@@ -61,6 +61,27 @@ fn powershell(script: &str) -> (u32, Vec<PtyEvent>) {
 }
 
 #[test]
+fn modified_newlines_reach_windows_as_distinct_console_keys() {
+    let (pty, mut events) = start_powershell(
+        r#"
+        [Console]::Title = 'runtime-ready'
+        $keys = foreach ($i in 1..3) {
+            $key = [Console]::ReadKey($true)
+            "$($key.Key)/$($key.Modifiers)"
+        }
+        [Console]::Title = 'runtime-' + ($keys -join ',')
+        "#,
+        (80, 24),
+        (8, 16),
+    );
+    expect_reply_title(&mut events, "runtime-ready");
+    for (key, modifiers) in [("return", 1), ("j", 4), ("enter", 0)] {
+        drop(pty.submit_key(key, modifiers, Arc::new(|| Ok(()))).unwrap());
+    }
+    expect_reply_title(&mut events, "runtime-Enter/Shift,J/Control,Enter/0");
+}
+
+#[test]
 fn a_program_s_mouse_mode_reaches_the_tap_through_conpty() {
     let (_, events) = powershell(
         "$e = [char]27; [Console]::Out.Write(\"$e[?1049h$e[?1002h$e[?1006h\"); \
