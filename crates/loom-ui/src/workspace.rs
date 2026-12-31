@@ -141,7 +141,6 @@ pub struct WorkspaceView {
     pub(crate) panel: Panel,
     pub(crate) prefs: Preferences,
     saved: Preferences,
-    pub(crate) prefs_save_failed: bool,
     pub(crate) updates: Updates,
     pub(crate) show_right: bool,
     pub(crate) show_sidebar: bool,
@@ -202,7 +201,6 @@ impl WorkspaceView {
             env,
             prefs: prefs.clone(),
             saved: prefs,
-            prefs_save_failed: false,
             data: Default::default(),
             theme,
             system_dark,
@@ -396,13 +394,6 @@ impl WorkspaceView {
     pub fn apply(&mut self, data: Arc<DesktopState>, cx: &mut Context<Self>) {
         let prev_tab = self.tab.clone();
         let prev_pane = self.pane.clone();
-        let prefs_failed = data
-            .error
-            .as_deref()
-            .is_some_and(|e| e.contains("desktop_preferences"));
-        if prefs_failed {
-            self.prefs_save_failed = true;
-        }
         if data.error != self.data.error || data.error_sequence != self.data.error_sequence {
             self.shell.error_hidden = false;
             if let Some(message) = data.error.as_deref()
@@ -592,7 +583,6 @@ impl WorkspaceView {
     }
 
     pub(crate) fn retry_save_prefs(&mut self) {
-        self.prefs_save_failed = false;
         self.saved = self.prefs.clone();
         self.send.send(Command::Preferences(self.saved.clone()));
     }
@@ -614,7 +604,6 @@ impl WorkspaceView {
         );
         if self.saved != self.prefs {
             self.saved = self.prefs.clone();
-            self.prefs_save_failed = false;
             self.send.send(Command::Preferences(self.saved.clone()));
             self.refresh_theme(window, cx);
         }

@@ -21,6 +21,12 @@ fn is_retryable_resize_error(code: ErrorCode) -> bool {
     matches!(code, ErrorCode::Busy | ErrorCode::WaitTimeout)
 }
 
+fn clear_saved_preference_error(error: &mut Option<String>) -> bool {
+    error
+        .take_if(|message| message == "StorageFault · desktop_preferences")
+        .is_some()
+}
+
 fn is_transient_binding_error(code: ErrorCode) -> bool {
     matches!(code, ErrorCode::ControlRevoked | ErrorCode::NotFound)
 }
@@ -256,6 +262,7 @@ impl Worker {
                     .and_then(|bytes| std::fs::write(&tmp, bytes))
                     .and_then(|()| std::fs::rename(tmp, file))
                     .map_err(|_| LoomError::new(ErrorCode::StorageFault, "desktop_preferences"))?;
+                self.changed |= clear_saved_preference_error(&mut self.state.error);
                 self.sync_scrollback(prefs.scrollback);
             }
             Command::Action(query @ (Action::FilesList { .. } | Action::GitStatus { .. })) => {
@@ -710,6 +717,16 @@ pub fn run(
 #[cfg(test)]
 mod resize_tests {
     use super::*;
+
+    #[test]
+    fn successful_save_clears_only_the_preference_error() {
+        let mut error = Some("StorageFault · desktop_preferences".to_owned());
+        assert!(clear_saved_preference_error(&mut error));
+        assert!(error.is_none());
+        let mut other = Some("StorageFault · layout".to_owned());
+        assert!(!clear_saved_preference_error(&mut other));
+        assert!(other.is_some());
+    }
 
     #[test]
     fn only_lost_connections_trigger_desktop_recovery() {

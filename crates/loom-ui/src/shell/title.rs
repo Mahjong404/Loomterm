@@ -420,7 +420,7 @@ impl WorkspaceView {
         {
             return None;
         }
-        let retry = self.prefs_save_failed || error.contains("desktop_preferences");
+        let retry = error == "StorageFault · desktop_preferences";
         Some(
             popover_surface(self.theme, self.glass())
                 .absolute()
