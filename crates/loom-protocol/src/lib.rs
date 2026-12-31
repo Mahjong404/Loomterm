@@ -306,6 +306,11 @@ pub enum Action {
         case_sensitive: bool,
         index: Option<usize>,
     },
+    Mouse {
+        target: String,
+        view_id: String,
+        event: loom_api::MouseInput,
+    },
     Paste {
         target: String,
         view_id: String,
@@ -411,6 +416,7 @@ impl Action {
             | Self::Scroll { target, .. }
             | Self::ScrollAbsolute { target, .. }
             | Self::Search { target, .. }
+            | Self::Mouse { target, .. }
             | Self::Paste { target, .. } => Some(target),
             Self::AgentList { target } | Self::Watch { target, .. } => target.as_deref(),
             _ => None,

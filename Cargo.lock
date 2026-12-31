@@ -3926,6 +3926,7 @@ dependencies = [
 name = "loom-protocol"
 version = "0.1.0"
 dependencies = [
+ "loom-api",
  "loom-core",
  "serde",
  "serde_json",
@@ -3962,6 +3963,7 @@ dependencies = [
  "image",
  "loom-api",
  "loom-core",
+ "loom-platform",
  "loom-protocol",
  "loom-updater",
  "semver",

@@ -39,6 +39,9 @@ impl<'a> UiTerminalView<'a> {
     pub fn key(&mut self, key: String, modifiers: u8) -> Reply<()> {
         self.backend.key(self.key, key, modifiers)
     }
+    pub fn mouse(&mut self, event: loom_api::MouseInput) -> Reply<()> {
+        self.backend.mouse(self.key, event)
+    }
     pub fn paste(&mut self, revision: u64, text: String) -> Reply<()> {
         self.backend.paste(self.key, revision, text)
     }

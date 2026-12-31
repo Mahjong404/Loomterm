@@ -99,6 +99,7 @@ impl State {
                 | RenewMedia { .. }
                 | Resize { .. }
                 | Key { .. }
+                | Mouse { .. }
                 | Paste { .. }
                 | Scroll { .. }
                 | ScrollAbsolute { .. }

@@ -7,8 +7,10 @@ mod input;
 mod menu;
 mod paint;
 mod pictures;
+mod pointer;
 mod scrollbar;
 pub(crate) mod selection;
+mod wheel;
 
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc, time::Instant};
 
@@ -19,8 +21,8 @@ use crate::{
 use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, ElementInputHandler, Font, FontFeatures,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement,
-    Pixels, Point, ScrollDelta, ScrollEvent, Size, StatefulInteractiveElement, Styled, Window,
-    canvas, div, point, px, size,
+    Pixels, Point, ScrollEvent, Size, StatefulInteractiveElement, Styled, Window, canvas, div,
+    point, px, size,
 };
 use loom_api::SearchResult;
 use selection::{CellPos, Selection};
@@ -33,6 +35,7 @@ pub enum TerminalInput {
     Key { key: String, modifiers: u8 },
     Resize { columns: u16, rows: u16 },
     Paste { revision: u64, text: String },
+    Mouse(loom_api::MouseInput),
     Scroll(i32),
     ScrollAbsolute(usize),
 }
@@ -77,6 +80,10 @@ struct Surface {
     seen: bool,
     wheel: f32,
     wheel_pending: f32,
+    report_rest: f32,
+    pressed: Vec<loom_api::MouseButton>,
+    tracking: u8,
+    last_motion: Option<(CellPos, loom_api::MouseGesture, gpui::Modifiers)>,
     resize: Option<(u16, u16)>,
     pictures: pictures::Pictures,
 }
@@ -334,7 +341,6 @@ pub fn terminal_canvas(
     let target = frame.target.clone();
     let target_down = target.clone();
     let target_move = target.clone();
-    let target_up = target.clone();
     let frame_down = frame.clone();
     let frame_move = frame.clone();
     let scroll_bar = scrollbar::scrollbar(
@@ -380,17 +386,52 @@ pub fn terminal_canvas(
             })
             .child(format!("↓ {offset}"))
     });
+    let wheel_frame = frame.clone();
     let wheel = cx.listener(move |view, event: &ScrollEvent, window, cx| {
         if view.blocked() {
             return;
         }
-        let lines = match event.delta {
-            ScrollDelta::Pixels(d) => d.y / cell.height,
-            ScrollDelta::Lines(d) => d.y * if cfg!(target_os = "macos") { 3. } else { 1. },
+        let grid = &wheel_frame.grid;
+        let reporting =
+            pointer::reports(grid.modes, wheel_frame.control, event.modifiers.shift, true);
+        let Some(bounds) = view.ime.last_grid_bounds.get(&target).copied() else {
+            return;
         };
         let Some(pane) = view.ime.panes.get_mut(&target) else {
             return;
         };
+        let mut local = 0.;
+        let rest = if reporting {
+            &mut pane.report_rest
+        } else {
+            &mut local
+        };
+        let Some(steps) = wheel::lines(
+            rest,
+            event,
+            cell.height,
+            grid.lines,
+            reporting,
+            loom_platform::wheel_settings,
+        ) else {
+            return;
+        };
+        cx.stop_propagation();
+        if reporting {
+            if steps != 0 {
+                let gesture = loom_api::MouseGesture::Wheel {
+                    steps: steps as i16,
+                    alternate: grid.modes.mouse_tracking == 0,
+                };
+                let pos = hit_cell(event.position, bounds, cell, grid.columns, grid.lines);
+                view.report_mouse(&wheel_frame, pos, event.modifiers, gesture);
+            }
+            return;
+        }
+        if grid.history_size == 0 {
+            return;
+        }
+        let lines = steps as f32 + local;
         if view.prefs.reduced_motion || cx.reduce_motion() || !window.is_window_active() {
             pane.wheel += lines;
             pane.wheel_pending = 0.0;
@@ -405,11 +446,9 @@ pub fn terminal_canvas(
             pane.wheel_pending = (pane.wheel_pending + lines).clamp(-120.0, 120.0);
             cx.notify();
         }
-        cx.stop_propagation();
     });
     let surface_id = format!("term-surface-{}", frame.target);
-    let target_out = target_up.clone();
-    div()
+    let surface = div()
         .id(surface_id)
         .relative()
         .size_full()
@@ -420,8 +459,7 @@ pub fn terminal_canvas(
             CursorStyle::IBeam
         })
         .on_scroll(wheel)
-        .on_mouse_down(
-            MouseButton::Left,
+        .on_any_mouse_down(
             cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                 if view.blocked() {
                     return;
@@ -441,12 +479,42 @@ pub fn terminal_canvas(
                 } else {
                     event.modifiers.control
                 };
-                if mod_link
+                if event.button == MouseButton::Left
+                    && mod_link
                     && let Some(line) = frame_down.grid.rows.get(pos.row)
                     && let Some((_, _, url)) = selection::url_at(line, pos.col)
                 {
                     cx.open_url(&url);
                     cx.stop_propagation();
+                    return;
+                }
+                if pointer::reports(
+                    frame_down.grid.modes,
+                    frame_down.control,
+                    event.modifiers.shift,
+                    false,
+                ) {
+                    if let Some(button) = pointer::button(event.button) {
+                        window.focus(&view.focus, cx);
+                        view.ime.stop_drag_selection();
+                        view.focus_pane_for_selection(tab_id.clone(), pane_id.clone(), cx);
+                        if let Some(pane) = view.ime.panes.get_mut(&target_down)
+                            && !pane.pressed.contains(&button)
+                        {
+                            pane.last_motion = None;
+                            pane.pressed.push(button);
+                            view.report_mouse(
+                                &frame_down,
+                                pos,
+                                event.modifiers,
+                                loom_api::MouseGesture::Press(button),
+                            );
+                        }
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
+                if event.button != MouseButton::Left {
                     return;
                 }
                 window.focus(&view.focus, cx);
@@ -524,6 +592,21 @@ pub fn terminal_canvas(
                 view.update_selection_drag(event.position, cx);
                 return;
             }
+            if !view.blocked()
+                && pointer::reports(
+                    frame_move.grid.modes,
+                    frame_move.control,
+                    event.modifiers.shift,
+                    false,
+                )
+                && let Some(pane) = view.ime.panes.get_mut(&target_move)
+                && let Some(gesture) =
+                    pointer::motion(pane.tracking, &pane.pressed, event.pressed_button)
+                && pane.last_motion.replace((pos, gesture, event.modifiers))
+                    != Some((pos, gesture, event.modifiers))
+            {
+                view.report_mouse(&frame_move, pos, event.modifiers, gesture);
+            }
             let mod_link = if cfg!(target_os = "macos") {
                 event.modifiers.platform
             } else {
@@ -538,21 +621,24 @@ pub fn terminal_canvas(
                 view.ime.hovered_url = next_url;
                 cx.notify();
             }
-        }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(move |view, _, _, cx| {
-                let _ = &target_up;
-                view.finish_selection_drag(cx);
-            }),
-        )
-        .on_mouse_up_out(
-            MouseButton::Left,
-            cx.listener(move |view, _, _, cx| {
-                let _ = &target_out;
-                view.finish_selection_drag(cx);
-            }),
-        )
+        }));
+    let surface = [MouseButton::Left, MouseButton::Middle, MouseButton::Right]
+        .into_iter()
+        .fold(surface, |surface, button| {
+            let release = || {
+                let f = frame.clone();
+                cx.listener(move |view, event: &gpui::MouseUpEvent, _, cx| {
+                    if button == MouseButton::Left {
+                        view.finish_selection_drag(cx);
+                    }
+                    view.release_mouse(&f, cell, event);
+                })
+            };
+            surface
+                .on_mouse_up(button, release())
+                .on_mouse_up_out(button, release())
+        });
+    surface
         .child(
             canvas(
                 move |bounds, window, cx| {
@@ -581,6 +667,17 @@ pub fn terminal_canvas(
                         }
                         let pane = view.ime.panes.entry(projection.target.clone()).or_default();
                         pane.seen = true;
+                        let tracking = if projection.control {
+                            grid.modes.mouse_tracking
+                        } else {
+                            0
+                        };
+                        if pane.tracking != tracking {
+                            pane.tracking = tracking;
+                            pane.pressed.clear();
+                            pane.last_motion = None;
+                            pane.report_rest = 0.;
+                        }
                         if pane.wheel_pending.abs() > 0.05 {
                             if view.prefs.reduced_motion || !window.is_window_active() {
                                 pane.wheel += pane.wheel_pending;

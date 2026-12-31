@@ -101,6 +101,42 @@ pub struct Style {
 pub struct ModeSnapshot {
     pub application_cursor: bool,
     pub bracketed_paste: bool,
+    #[serde(default)]
+    pub alt_screen: bool,
+    #[serde(default)]
+    pub alternate_scroll: bool,
+    /// Off, X10, Normal, Button, Any.
+    #[serde(default)]
+    pub mouse_tracking: u8,
+    /// X10, UTF-8, SGR.
+    #[serde(default)]
+    pub mouse_format: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum MouseGesture {
+    Press(MouseButton),
+    Release(MouseButton),
+    Motion(Option<MouseButton>),
+    Wheel { steps: i16, alternate: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MouseInput {
+    pub revision: u64,
+    pub column: u16,
+    pub row: u16,
+    pub modifiers: u8,
+    pub gesture: MouseGesture,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
@@ -132,6 +168,7 @@ pub trait TerminalViewSurface {
 }
 
 pub trait TerminalControl {
+    fn mouse(&mut self, view: &ViewKey, event: MouseInput) -> Reply<()>;
     fn key(&mut self, view: &ViewKey, key: String, modifiers: u8) -> Reply<()>;
     fn paste(&mut self, view: &ViewKey, revision: u64, text: String) -> Reply<()>;
     fn resize(&mut self, view: &ViewKey, columns: u16, rows: u16) -> Reply<()>;

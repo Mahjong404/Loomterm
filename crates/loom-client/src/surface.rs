@@ -94,6 +94,16 @@ impl TerminalControl for RemoteBackend {
             },
         )
     }
+    fn mouse(&mut self, v: &ViewKey, event: loom_api::MouseInput) -> Reply<()> {
+        self.send_view(
+            v,
+            Action::Mouse {
+                view_id: v.view_id.clone(),
+                target: v.terminal_id.clone(),
+                event,
+            },
+        )
+    }
     fn paste(&mut self, v: &ViewKey, revision: u64, text: String) -> Reply<()> {
         self.send_view(
             v,

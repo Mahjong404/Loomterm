@@ -104,6 +104,7 @@ impl State {
                             | Action::Send { .. }
                             | Action::Resize { .. }
                             | Action::Key { .. }
+                            | Action::Mouse { .. }
                             | Action::Paste { .. }
                     ) =>
             {

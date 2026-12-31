@@ -199,7 +199,15 @@ impl<P: EventedReadWrite> Tapped<P> {
         buf[..passed].copy_from_slice(out);
         #[cfg(windows)]
         let win32 = self.modes.win32;
-        if let Some(mode) = self.modes.feed(&buf[..passed]) {
+        let changed = self.modes.feed(&buf[..passed]);
+        if std::mem::take(&mut self.modes.mouse_changed) {
+            let mut metadata = self.metadata.lock().expect("pty: metadata");
+            metadata.mouse = self.modes.mode;
+            metadata
+                .mouse_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+        if let Some(mode) = changed {
             log::info!("pty {pid}: mouse {mode:?}");
             if events.unbounded_send(PtyEvent::Mouse(mode)).is_err() {
                 log::debug!("pty {pid}: a mouse mode after its session closed");

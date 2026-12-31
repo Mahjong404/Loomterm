@@ -315,6 +315,7 @@ impl Worker {
                     TerminalInput::ScrollAbsolute(offset) => {
                         view.scroll(ScrollAnchor::Absolute(offset))?
                     }
+                    TerminalInput::Mouse(event) => return view.mouse(event),
                     TerminalInput::Paste { revision, text } => view.paste(revision, text)?,
                     TerminalInput::Key { key, modifiers } => view.key(key, modifiers)?,
                 }

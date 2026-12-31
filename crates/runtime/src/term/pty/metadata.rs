@@ -51,6 +51,8 @@ pub struct Metadata {
     pub command_duration: Option<Duration>,
     pub records: Records,
     pub win32_input: bool,
+    pub mouse: crate::term::mouse::MouseMode,
+    pub(crate) mouse_epoch: Arc<std::sync::atomic::AtomicU64>,
 }
 
 #[derive(Debug, Default)]

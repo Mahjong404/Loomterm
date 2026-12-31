@@ -222,6 +222,7 @@ impl Views {
         view.revision = Some(revision);
         drop(graphics);
         let mode = *term.mode();
+        let mouse = pty.with_metadata(|m| m.mouse);
         let point = term.grid().cursor.point;
         let row = point.line.0 + offset as i32;
         let cursor = (mode.contains(TermMode::SHOW_CURSOR) && (0..lines as i32).contains(&row))
@@ -241,6 +242,10 @@ impl Views {
             lines,
             images: projection.images,
             modes: Modes {
+                alt_screen: mode.contains(TermMode::ALT_SCREEN),
+                alternate_scroll: mode.contains(TermMode::ALTERNATE_SCROLL),
+                mouse_tracking: mouse.tracking as u8,
+                mouse_format: mouse.format as u8,
                 application_cursor: mode.contains(TermMode::APP_CURSOR),
                 bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
             },
