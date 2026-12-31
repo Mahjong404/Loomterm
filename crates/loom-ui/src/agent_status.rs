@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, Bounds, Div, Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Point, Styled,
     Window, canvas, div, fill, point, px, rgb, size,
 };
-use loom_core::{AgentFact, AgentStateRecord};
+use loom_core::AgentFact;
 use std::{f32::consts::TAU, time::Instant};
 
 /// Normalized 0..=1 eased progress for sequential geometric icon draw-in phases.
@@ -73,36 +73,118 @@ pub(crate) fn indicator_for_fact(
     }
 }
 
-/// Renders the left-side indicator element (returns empty for `StatusRail`,
-/// which paints a 3px vertical rail via `status_rail`).
-pub fn indicator(
-    style: AgentStatusStyle,
-    record: Option<&AgentStateRecord>,
-    theme: ThemeTokens,
-    animating: bool,
-    state_since: Instant,
-    started: Instant,
-) -> Option<AnyElement> {
-    if style == AgentStatusStyle::StatusRail {
-        return None;
+const ENTER: f32 = 0.30;
+const EXIT: f32 = 0.14;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Transition {
+    current: AgentFact,
+    since: Instant,
+    previous: Option<(AgentFact, Instant)>,
+}
+
+impl Transition {
+    pub fn new(fact: AgentFact) -> Self {
+        Self {
+            current: fact,
+            since: Instant::now(),
+            previous: None,
+        }
     }
-    let fact = record.map_or(AgentFact::Idle, |r| r.fact);
-    Some(
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(indicator_for_fact(
-                style,
-                fact,
-                theme,
-                animating,
-                state_since,
-                started,
-            ))
-            .into_any_element(),
-    )
+
+    pub fn set(&mut self, fact: AgentFact) {
+        if fact != self.current {
+            self.previous = Some((self.current, self.since));
+            self.current = fact;
+            self.since = Instant::now();
+        }
+    }
+
+    pub fn render(
+        &self,
+        style: AgentStatusStyle,
+        theme: ThemeTokens,
+        animating: bool,
+        started: Instant,
+    ) -> Div {
+        let rail = style == AgentStatusStyle::StatusRail;
+        let mut slot = if rail {
+            div()
+                .absolute()
+                .left(px(3.))
+                .top(px(6.))
+                .bottom(px(6.))
+                .w(px(RAIL_WIDTH))
+        } else {
+            let width = match style {
+                AgentStatusStyle::Lattice => 12.,
+                AgentStatusStyle::Matrix => 16.,
+                AgentStatusStyle::PulseBars => 14.,
+                _ => 18.,
+            };
+            div().relative().flex_none().w(px(width)).h(px(18.))
+        };
+        let age = if animating {
+            self.since.elapsed().as_secs_f32()
+        } else {
+            ENTER
+        };
+        let layer = |fact, since, alpha| {
+            let icon = if rail {
+                rail_paint(
+                    fact,
+                    rgb(fact_color(fact, theme)).into(),
+                    animating,
+                    started,
+                )
+                .into_any_element()
+            } else {
+                indicator_for_fact(style, fact, theme, animating, since, started)
+            };
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(alpha)
+                .child(icon)
+        };
+        if age < ENTER {
+            slot = slot.child(
+                canvas(
+                    |_, _, _| (),
+                    |_, _, window, _| window.request_animation_frame(),
+                )
+                .absolute()
+                .inset_0(),
+            );
+        }
+        if age < EXIT
+            && let Some((outgoing, since)) = self.previous
+        {
+            slot = slot.child(layer(outgoing, since, 1. - fade(age, EXIT)));
+        }
+        slot.child(layer(self.current, self.since, fade(age, ENTER)))
+    }
+}
+
+fn fade(age: f32, duration: f32) -> f32 {
+    let p = (age / duration).clamp(0., 1.);
+    p * p * (3. - 2. * p)
+}
+
+#[test]
+fn transitions_do_not_restart_on_republication_and_exit_first() {
+    let mut state = Transition::new(AgentFact::Working);
+    let since = state.since;
+    state.set(AgentFact::Working);
+    assert_eq!(state.since, since);
+    state.set(AgentFact::Done);
+    assert_eq!(state.previous.unwrap().0, AgentFact::Working);
+    assert_eq!(fade(EXIT, EXIT), 1.);
+    assert!(fade(EXIT, ENTER) < 0.5);
+    assert_eq!(fade(ENTER, ENTER), 1.);
 }
 
 fn working_segment(phase: f32) -> (f32, f32) {
@@ -122,50 +204,63 @@ fn working_highlight_stays_inside_and_wraps_smoothly() {
 }
 
 fn rail_paint(fact: AgentFact, color: Hsla, animating: bool, started: Instant) -> impl IntoElement {
-    canvas(|_, _, _| (), move |bounds, _, window, cx| {
-        let active = animating && !cx.reduce_motion();
-        let t = started.elapsed().as_secs_f32();
-        let radius = bounds.size.width * 0.5;
-        if active && matches!(fact, AgentFact::Working | AgentFact::Blocked) {
-            window.request_animation_frame();
-        }
-        match fact {
-            AgentFact::Working => {
-                let (top, len) = working_segment(if active { (t % 2.1) / 2.1 } else { 0.25 });
-                window.paint_quad(fill(bounds, color.opacity(0.24)).corner_radii(radius));
-                let highlight = Bounds::new(
-                    point(bounds.left(), bounds.top() + bounds.size.height * top),
-                    size(bounds.size.width, bounds.size.height * len));
-                window.paint_quad(fill(highlight, color).corner_radii(radius));
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            let active = animating && !cx.reduce_motion();
+            let t = started.elapsed().as_secs_f32();
+            let radius = bounds.size.width * 0.5;
+            if active && matches!(fact, AgentFact::Working | AgentFact::Blocked) {
+                window.request_animation_frame();
             }
-            AgentFact::Blocked if active => {
-                window.paint_quad(fill(bounds, color.opacity(0.77 + 0.23 * (t * 4.2).cos())).corner_radii(radius));
+            match fact {
+                AgentFact::Working => {
+                    let (top, len) = working_segment(if active { (t % 2.1) / 2.1 } else { 0.25 });
+                    window.paint_quad(fill(bounds, color.opacity(0.24)).corner_radii(radius));
+                    let highlight = Bounds::new(
+                        point(bounds.left(), bounds.top() + bounds.size.height * top),
+                        size(bounds.size.width, bounds.size.height * len),
+                    );
+                    window.paint_quad(fill(highlight, color).corner_radii(radius));
+                }
+                AgentFact::Blocked if active => {
+                    window.paint_quad(
+                        fill(bounds, color.opacity(0.77 + 0.23 * (t * 4.2).cos()))
+                            .corner_radii(radius),
+                    );
+                }
+                AgentFact::Idle | AgentFact::Unknown => {}
+                _ => window.paint_quad(fill(bounds, color).corner_radii(radius)),
             }
-            AgentFact::Idle | AgentFact::Unknown => {}
-            _ => window.paint_quad(fill(bounds, color).corner_radii(radius)),
-        }
-    }).size_full()
+        },
+    )
+    .size_full()
 }
 
 const RAIL_WIDTH: f32 = 3.;
 
-fn status_rail_preview(fact: AgentFact, color: Hsla, animating: bool, _state_since: Instant, started: Instant) -> AnyElement {
-    div().flex_none().w(px(RAIL_WIDTH)).h(px(18.)).child(rail_paint(fact, color, animating, started)).into_any_element()
-}
-
-pub fn status_rail(
-    record: Option<&AgentStateRecord>,
-    theme: ThemeTokens,
+fn status_rail_preview(
+    fact: AgentFact,
+    color: Hsla,
     animating: bool,
+    state_since: Instant,
     started: Instant,
-) -> Option<Div> {
-    let fact = record.map_or(AgentFact::Idle, |r| r.fact);
-    if matches!(fact, AgentFact::Idle | AgentFact::Unknown) {
-        return None;
+) -> AnyElement {
+    let mut rail = div().flex_none().w(px(RAIL_WIDTH)).h(px(18.));
+    if animating && state_since.elapsed().as_secs_f32() < ENTER {
+        rail = rail
+            .opacity(fade(state_since.elapsed().as_secs_f32(), ENTER))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    |_, _, window, _| window.request_animation_frame(),
+                )
+                .absolute()
+                .inset_0(),
+            );
     }
-    let color = rgb(fact_color(fact, theme)).into();
-    Some(div().absolute().left(px(3.)).top(px(6.)).bottom(px(6.)).w(px(RAIL_WIDTH))
-        .child(rail_paint(fact, color, animating, started)))
+    rail.child(rail_paint(fact, color, animating, started))
+        .into_any_element()
 }
 
 fn stroke_arc(

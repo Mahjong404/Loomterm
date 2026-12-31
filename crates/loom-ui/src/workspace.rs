@@ -158,7 +158,7 @@ pub struct WorkspaceView {
     pub(crate) pasting_target: Option<(String, Instant)>,
     pub(crate) last_keystroke: Instant,
     pub(crate) representatives: BTreeMap<String, (String, String)>,
-    pub(crate) agent_since: BTreeMap<String, (u8, u64, Instant)>,
+    pub(crate) agent_since: BTreeMap<String, crate::agent_status::Transition>,
     pub(crate) last_focus: BTreeMap<String, ReadKey>,
     pub(crate) started: Instant,
     pub(crate) animating: bool,
@@ -423,6 +423,8 @@ impl WorkspaceView {
         self.last_focus
             .retain(|id, _| self.data.workspace.tabs.iter().any(|t| t.id == *id));
         self.representatives
+            .retain(|id, _| self.data.workspace.tabs.iter().any(|t| t.id == *id));
+        self.agent_since
             .retain(|id, _| self.data.workspace.tabs.iter().any(|t| t.id == *id));
         self.shell.prune_tabs(&self.data.workspace.tabs);
         // Clear stale paste indicator if active/pasted target lost control or disappeared.

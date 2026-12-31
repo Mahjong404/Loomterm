@@ -194,31 +194,14 @@ impl WorkspaceView {
             theme.text_secondary
         };
 
-        let state_sig = (fact as u8, record.map_or(0, |r| r.published_epoch));
-        let state_since = match self.agent_since.get(&tab).copied() {
-            Some((f, ep, since)) if (f, ep) == state_sig => since,
-            _ => {
-                let now = std::time::Instant::now();
-                self.agent_since
-                    .insert(tab.clone(), (state_sig.0, state_sig.1, now));
-                now
-            }
-        };
-        let left_indicator = show_icon
-            .then(|| {
-                agent_status::indicator(
-                    style,
-                    record,
-                    theme,
-                    self.animating,
-                    state_since,
-                    self.started,
-                )
-            })
-            .flatten();
-        let left_rail = (show_icon && is_rail)
-            .then(|| agent_status::status_rail(record, theme, self.animating, self.started))
-            .flatten();
+        let indicator = show_icon.then(|| {
+            let state = self
+                .agent_since
+                .entry(tab.clone())
+                .or_insert_with(|| agent_status::Transition::new(fact));
+            state.set(fact);
+            state.render(style, theme, self.animating, self.started)
+        });
 
         let title_line = div()
             .flex()
@@ -399,8 +382,7 @@ impl WorkspaceView {
             .when(!active, |s| {
                 s.hover(move |h| h.bg(glass.hover_overlay(theme)))
             })
-            .children(left_rail)
-            .children(left_indicator)
+            .children(indicator)
             .child(text)
             .child(trailing_slot)
             .on_mouse_down(
