@@ -134,7 +134,7 @@ impl Default for Shell {
             was_blocked: false,
             sidebar_anim: AnimatedToggle::new(true, RAIL_MS),
             right_anim: AnimatedToggle::new(false, RAIL_MS),
-            status_anim: AnimatedToggle::new(false, RAIL_MS),
+            status_anim: AnimatedToggle::new(false, crate::ui_tokens::STATUS_BAR_MS).smooth(),
             find_morph: AnimatedToggle::new(false, POPOVER_MS),
             status_anim_running: false,
             was_resize_deferred: false,
@@ -693,8 +693,8 @@ impl Render for WorkspaceView {
         if find_running {
             window.request_animation_frame();
         }
-        self.shell.status_anim.set(self.show_status, animate_status);
-        let (status_p, status_running) = self.shell.status_anim.sample(animate_status);
+        self.shell.status_anim.set(self.show_status, self.animating);
+        let (status_p, status_running) = self.shell.status_anim.sample(self.animating);
         let was_status_running = self.shell.status_anim_running;
         self.shell.status_anim_running = status_running;
         // Request one extra settled frame when the slide finishes so deferred PTY resize flushes.

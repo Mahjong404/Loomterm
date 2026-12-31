@@ -25,6 +25,7 @@ pub const TEXT_BASE: f32 = 13.0;
 // Spring-damped motion personality (Option B: 180–240ms subtle overshoot).
 pub const POPOVER_MS: u64 = 180;
 pub const RAIL_MS: u64 = 220;
+pub const STATUS_BAR_MS: u64 = 420;
 
 /// Fast settle curve without bounce (good for opacity & layout fade).
 pub fn ease_out_cubic(t: f32) -> f32 {
@@ -54,6 +55,7 @@ pub struct AnimatedToggle {
     from: f32,
     since: Instant,
     duration: Duration,
+    smooth: bool,
 }
 
 impl AnimatedToggle {
@@ -63,7 +65,13 @@ impl AnimatedToggle {
             from: f32::from(open),
             since: Instant::now() - Duration::from_millis(duration_ms),
             duration: Duration::from_millis(duration_ms),
+            smooth: false,
         }
+    }
+
+    pub fn smooth(mut self) -> Self {
+        self.smooth = true;
+        self
     }
 
     pub fn set(&mut self, open: bool, animated: bool) {
@@ -88,7 +96,12 @@ impl AnimatedToggle {
         let t = (self.since.elapsed().as_secs_f32() / self.duration.as_secs_f32().max(0.001))
             .clamp(0.0, 1.0);
         let goal = f32::from(self.target);
-        self.from + (goal - self.from) * ease_out_cubic(t)
+        let p = if self.smooth {
+            t * t * (3. - 2. * t)
+        } else {
+            ease_out_cubic(t)
+        };
+        self.from + (goal - self.from) * p
     }
 
     /// Returns `(interpolated_progress_0_to_1, still_animating)`.
@@ -100,9 +113,7 @@ impl AnimatedToggle {
         if t >= 1.0 {
             (f32::from(self.target), false)
         } else {
-            let goal = f32::from(self.target);
-            let p = (self.from + (goal - self.from) * ease_out_cubic(t)).clamp(0.0, 1.0);
-            (p, true)
+            (self.raw_progress().clamp(0.0, 1.0), true)
         }
     }
 }
@@ -279,4 +290,16 @@ mod tests {
         let (p, running) = toggle.sample(true);
         assert!(running && p > 0.0 && p <= 1.0);
     }
+}
+
+#[test]
+fn status_bar_smoothly_reverses_and_honors_reduced_motion() {
+    let mut toggle = AnimatedToggle::new(false, STATUS_BAR_MS).smooth();
+    toggle.set(true, true);
+    toggle.since = Instant::now() - Duration::from_millis(STATUS_BAR_MS / 4);
+    let (value, moving) = toggle.sample(true);
+    assert!(moving && (0.15..0.25).contains(&value));
+    toggle.set(false, true);
+    assert!((toggle.sample(true).0 - value).abs() < 0.05);
+    assert_eq!(toggle.sample(false), (0., false));
 }
