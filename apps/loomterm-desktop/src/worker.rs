@@ -25,6 +25,15 @@ fn is_transient_binding_error(code: ErrorCode) -> bool {
     matches!(code, ErrorCode::ControlRevoked | ErrorCode::NotFound)
 }
 
+fn lost_control_connection(error: &LoomError) -> bool {
+    error.code == ErrorCode::DeliveryUnknown
+        || (error.code == ErrorCode::ControlRevoked
+            && matches!(
+                error.detail.as_str(),
+                "control_disconnected" | "control_revoked"
+            ))
+}
+
 fn is_transient_error_text(msg: &str) -> bool {
     msg.starts_with("ControlRevoked") || msg.starts_with("NotFound")
 }
@@ -349,7 +358,9 @@ impl Worker {
                 }
             }
             Command::Focus(report, key) => {
-                if let Some(b) = self.bindings.get(&key.terminal_id) {
+                if report.gui_lease_id == self.state.gui_lease_id
+                    && let Some(b) = self.bindings.get(&key.terminal_id)
+                {
                     self.host.view(&b.key).focus(&report, &key)?;
                 }
             }
@@ -453,6 +464,43 @@ impl Worker {
 
 type Updates = async_channel::Sender<Arc<DesktopState>>;
 impl Worker {
+    fn invalidate_control(&mut self) {
+        self.bindings.clear();
+        self.pending_resize.clear();
+        self.dirty.clear();
+        self.state.gui_lease_id.clear();
+        self.state.frames.clear();
+        self.state.search.clear();
+    }
+
+    fn recover_control(&mut self, out: &Updates) -> Result<()> {
+        self.invalidate_control();
+        let _ = out.force_send(Arc::new(self.state.clone()));
+        let Backend::Remote(client) = &mut self.host else {
+            unreachable!()
+        };
+        // The server can still be releasing the previous desktop lease.
+        let mut delays = [100, 300, 700, 1200].into_iter();
+        loop {
+            match client.reconnect_desktop() {
+                Ok(()) => {
+                    self.state.gui_lease_id = client.gui_lease_id()?;
+                    self.refresh = true;
+                    return Ok(());
+                }
+                Err(e)
+                    if matches!(
+                        e.code,
+                        ErrorCode::Busy | ErrorCode::WaitTimeout | ErrorCode::ProviderUnavailable
+                    ) && let Some(delay) = delays.next() =>
+                {
+                    std::thread::sleep(Duration::from_millis(delay));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
     fn drive(
         &mut self,
         rx: &mpsc::Receiver<Command>,
@@ -525,6 +573,7 @@ impl Worker {
                             e.code,
                             ErrorCode::Conflict
                                 | ErrorCode::ControlRevoked
+                                | ErrorCode::DeliveryUnknown
                                 | ErrorCode::AccessDenied
                         );
                         self.error(e);
@@ -555,6 +604,12 @@ impl Worker {
                 if (self.refresh || self.last.elapsed() >= Duration::from_secs(2))
                     && let Err(e) = self.refresh()
                 {
+                    if remote && lost_control_connection(&e) {
+                        self.recover_control(out)?;
+                        // Drain commands against invalidated bindings before
+                        // refresh recreates views. Never retry the failed RPC.
+                        continue;
+                    }
                     if remote
                         && !matches!(
                             e.code,
@@ -629,7 +684,13 @@ pub fn run(
             .and_then(|bytes| serde_json::from_slice::<loom_ui::Preferences>(&bytes).ok())
             .map_or(10_000, |prefs| prefs.scrollback);
         worker.sync_scrollback(initial_scrollback);
-        worker.drive(&rx, tx, &out)
+        if let Err(e) = worker.drive(&rx, tx, &out) {
+            worker.invalidate_control();
+            worker.state.status = json!({"state":"unavailable"});
+            worker.error(e);
+            let _ = out.force_send(Arc::new(worker.state));
+        }
+        Ok(())
     });
     if let Err(e) = result {
         let state = DesktopState {
@@ -644,6 +705,23 @@ pub fn run(
 #[cfg(test)]
 mod resize_tests {
     use super::*;
+
+    #[test]
+    fn only_lost_connections_trigger_desktop_recovery() {
+        for (code, detail, expected) in [
+            (ErrorCode::DeliveryUnknown, "connection_lost", true),
+            (ErrorCode::ControlRevoked, "control_disconnected", true),
+            (ErrorCode::ControlRevoked, "control_revoked", true),
+            (ErrorCode::ControlRevoked, "lease_lost", false),
+            (ErrorCode::AccessDenied, "workspace_disabled", false),
+            (ErrorCode::InstanceChanged, "provider_identity", false),
+        ] {
+            assert_eq!(
+                lost_control_connection(&LoomError::new(code, detail)),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn pending_resize_coalesces_to_latest_size_and_clears_matching() {
