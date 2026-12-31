@@ -308,10 +308,15 @@ impl Render for SettingsWindow {
                         theme.text_secondary
                     })))
                     .child(translate(chinese, label_key))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.section = id;
-                        cx.notify();
-                    })),
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            if this.section != id {
+                                this.section = id;
+                                cx.notify();
+                            }
+                        }),
+                    ),
             );
         }
 
@@ -324,7 +329,6 @@ impl Render for SettingsWindow {
             SettingsSectionId::Provider => self.provider_page(theme, glass, cx),
             SettingsSectionId::About => self.about_page(theme, glass, cx),
         };
-        let animated_content = content.into_any_element();
 
         let body = div()
             .id("settings-window-root")
@@ -358,7 +362,7 @@ impl Render for SettingsWindow {
                     .child(nav)
                     .child(
                         div()
-                            .id("settings-content-scroll")
+                            .id(("settings-content-scroll", section as usize))
                             .flex_1()
                             .min_w_0()
                             .h_full()
@@ -369,7 +373,7 @@ impl Render for SettingsWindow {
                             .p_5()
                             .pb_6()
                             .overflow_y_scroll()
-                            .child(animated_content),
+                            .child(content),
                     ),
             );
 
