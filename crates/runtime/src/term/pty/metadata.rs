@@ -36,6 +36,7 @@ impl Shell {
 /// Ordered terminal state, which can be read after the worker has joined.
 #[derive(Default)]
 pub struct Metadata {
+    pub(super) commands: super::ShellCommands,
     revision: u64,
     pub title: Arc<str>,
     pub launch_folder: PathBuf,
@@ -147,6 +148,7 @@ impl Metadata {
         self.changed();
         let mut change = MetadataChange::default();
         if self.records.restate() {
+            self.commands.status(self.records.shows());
             change.blocked = self.records.shows() == Some(State::Blocked);
             if observe
                 && let Some((id, record)) = self.records.shown()

@@ -360,7 +360,7 @@ fn run(
     let worker = Arc::new(Worker::default());
     let activity = Arc::new(std::sync::OnceLock::new());
     let mut metadata = Metadata::new(launch.cwd.clone());
-    let commands = ShellCommands::default();
+    let commands = metadata.commands.clone();
     if !title.is_empty() {
         metadata.title = title.into();
     }

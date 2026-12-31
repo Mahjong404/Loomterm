@@ -440,7 +440,7 @@ Hierarchy: `Workspace → optional Group → Tab → SplitLayout → Pane → Te
 ### 8.2 Agent Signal Pipeline & Anti-Late-Event Arbitration
 
 1. **L1 (Authoritative)**: `loomterm agent emit --state <fact> [--task-id <id>] [--seq <n>] --reason <str>` (bundled Claude Code / Codex Hook templates; gated with `cli_workspace_api`, while in-band L2/L3 terminal protocols continue working).
-2. **L2 (High)**: In-band `OSC 7502;state=...;task=...;seq=...;reason=... ST`.
+2. **L2 (High)**: In-band `OSC 7502;state=...;task=...;seq=...;reason=... ST`. Without direct reports, each terminal publishes changes in ELY's aggregate state from OSC 7501, OSC 9;4 and any supplied herdr records. The aggregate carries no task identity and returns to Idle on clear. Once a hook or OSC 7502 takes over, the aggregate cannot overwrite that session. Starting a program alone does not imply Working.
 3. **L3 (High)**: Shell Integration (`OSC 133`) command boundaries (`cmd_id`) and exit codes, separated from Agent state.
 4. **L4 (Low / P2 optional)**: Bounded heuristics falling back to `Unknown` on low confidence, never guessing `Done`.
 

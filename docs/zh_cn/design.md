@@ -473,7 +473,7 @@ pub struct ThemeTokens {
 ### 8.2 Agent 四级信号管线与防迟到乱序仲裁
 
 1. **L1（Authoritative）**：`loomterm agent emit --state <fact> [--task-id <id>] [--seq <n>] --reason <str>`（随包提供 Claude Code / Codex Hook 模板；关闭 `cli_workspace_api` 时一并受控，此时 L2/L3 终端内带协议仍照常工作）。
-2. **L2（High）**：终端内嵌 `OSC 7502;state=...;task=...;seq=...;reason=... ST`，由 `loom-runtime` 同序提取。
+2. **L2（High）**：终端内嵌 `OSC 7502;state=...;task=...;seq=...;reason=... ST`，由 `loom-runtime` 同序提取。无直接上报时，按终端接收 ELY 的汇总状态（OSC 7501、OSC 9;4 和已接入的 herdr 记录）。汇总仅在状态变化时发布，不携带任务身份。清除后回到 Idle，同会话的 Hook 或 OSC 7502 一旦接管，汇总不再覆盖。未上报的程序不会因启动而被标为 Working。
 3. **L3（High）**：Shell Integration（OSC 133）界定普通命令 `cmd_id` 起止与退出码，严格区分 Shell 与 Agent 状态。
 4. **L4（Low / P2 可选验证）**：仅无 L1/L2 时的有限启发式识别，低置信回落 `Unknown`，绝不猜测 `Done`。
 
