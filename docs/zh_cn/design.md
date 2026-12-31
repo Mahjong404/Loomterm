@@ -423,7 +423,7 @@ pub struct ThemeTokens {
 ```
 
 - **安全与轻量协议边界**：
-  - 平台 OS FFI（Win11 Mica 检测、Win10 Acrylic 拖动平滑钩子、Shell 探测与家目录）统一收敛于 `crates/loom-platform::{backdrop, shells}`，保持 `crates/loom-ui` 与 `apps/loomterm-desktop` `#![forbid(unsafe_code)]` 且不破坏 `INV-01` 无头依赖闭包。
+  - 平台 OS FFI（Win11 Mica 检测、Win11 窗口圆角与边框、Shell 探测与家目录）统一收敛于 `crates/loom-platform::{backdrop, shells}`，保持 `crates/loom-ui` 与 `apps/loomterm-desktop` `#![forbid(unsafe_code)]` 且不破坏 `INV-01` 无头依赖闭包。
   - 仅做向后兼容的最小扩展（均带 `#[serde(default)]`）：`ViewportSnapshot` 增加 `history_size`、`cursor_shape`；`Style` 增加 `flags`（粗/斜/下划线/淡化/删除线）；`loom-protocol` 增加 `Action::ScrollAbsolute` 与 `Action::Search`；`loom-provider` 默认回滚历史 `HISTORY` 提升至 `10_000` 行，单帧投影与媒体内存预算不变。
 - **统一圆角、字号与浮层规范（v0.2.1）**：
   - 三级圆角：`12px`（主面板与卡片）、`8px`（浮层、菜单、按钮、选中项）、`6px`（小徽章与内嵌标签）；三级字号：`11 / 12 / 13px`。
@@ -692,6 +692,7 @@ pub struct ControlLease {
 
 - **上游巡检**：低频（1–2 月或发行/安全事件时）核查 ELYTerminal / Ghostty / WezTerm / Windows Terminal 关键修复。巡检记录留本地忽略区，有实际影响的缺陷建仓库 Issue 并附复现与回归测试。
 - **四条独立版本轴**：产品版本（更新与诊断）、IPC 协议版本（v0.1.0 优先实现同版本握手并明确拒绝不兼容端，后续按需扩展范围交集）、持久化 `schema_version`（不识别时保护原件拒写）、CLI `--schema-version`（未知拒绝）。
+- v0.2.16 使用 IPC 3，新增鼠标、搜索、绝对滚动和历史行数配置请求。与使用 IPC 2 的 v0.1.0 在握手时明确拒绝混用。升级前请先保存工作并退出旧服务，然后配套更新 Desktop、Service 和 CLI。持久化格式保持不变。
 
 ---
 

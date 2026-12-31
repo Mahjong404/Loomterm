@@ -199,7 +199,7 @@ R4 交付的 `v0.1.0` 原生界面仅以纯文字几何规范拼装，使用高�
 
 ### 在 `loom-platform` 收口透明材质与 Shell 探测 FFI
 
-为维持 `crates/loom-ui` 与 `apps/loomterm-desktop` 的 `#![forbid(unsafe_code)]` 约束，并保证 `INV-01` 无头依赖闭包不引入 GPUI，Windows 11 Mica 检测、Windows 10 Acrylic 拖动防卡顿钩子（接收原始 `isize` 句柄）、各平台 Shell 探测与家目录解析统一沉淀到 `crates/loom-platform::{backdrop, shells}` 对外暴露安全接口。
+为维持 `crates/loom-ui` 与 `apps/loomterm-desktop` 的 `#![forbid(unsafe_code)]` 约束，并保证 `INV-01` 无头依赖闭包不引入 GPUI，Windows 11 Mica 检测、Windows 11 窗口圆角与边框配置、各平台 Shell 探测与家目录解析统一沉淀到 `crates/loom-platform::{backdrop, shells}` 对外暴露安全接口。
 
 ### 仅做向后兼容的最小协议与快照扩展
 

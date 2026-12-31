@@ -199,7 +199,7 @@ Adding material, opacity, theme, typography, shell/start-directory, mouse/clipbo
 
 ### Isolate backdrop and shell-detection FFI inside `loom-platform`
 
-To keep `#![forbid(unsafe_code)]` on `crates/loom-ui` and `apps/loomterm-desktop` and preserve the GPUI-free headless closure (`INV-01`), Windows 11 Mica detection, the Windows 10 Acrylic drag-smoothing hook (accepting a raw `isize` window handle), cross-platform shell detection, and home directory resolution live in `crates/loom-platform::{backdrop, shells}` behind safe APIs.
+To keep `#![forbid(unsafe_code)]` on `crates/loom-ui` and `apps/loomterm-desktop` and preserve the GPUI-free headless closure (`INV-01`), Windows 11 Mica detection, Windows 11 frame styling, cross-platform shell detection, and home directory resolution live in `crates/loom-platform::{backdrop, shells}` behind safe APIs.
 
 ### Limit protocol and snapshot changes to backward-compatible minimal extensions
 
