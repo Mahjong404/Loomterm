@@ -107,6 +107,7 @@ fn main() {
         .with_quit_mode(gpui::QuitMode::Explicit)
         .with_assets(loom_ui::Assets)
         .run(move |cx: &mut App| {
+            cx.set_app_identity("io.loomterm.Loomterm", "Loomterm");
             loom_ui::init_components(cx).expect("initialize Ely components");
             loom_ui::register_fonts(cx);
             #[cfg(windows)]
