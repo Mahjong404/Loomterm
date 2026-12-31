@@ -994,8 +994,8 @@ mod panel_tests {
 
     #[test]
     fn git_mode_uses_reported_repo_root_not_shell_cwd() {
-        let cwd = PathBuf::from("C:/repo/crates/loom-ui");
-        let repo_root = PathBuf::from("C:/repo");
+        let repo_root = std::env::temp_dir().join("loomterm-panel-repo");
+        let cwd = repo_root.join("crates").join("loom-ui");
         let mut p = Panel {
             target: Some("t1".into()),
             git: true,
