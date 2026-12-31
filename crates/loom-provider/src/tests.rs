@@ -428,11 +428,11 @@ fn agent_focus_requires_live_bound_view_and_exact_publication() {
     }
     let second = record(local.request(req(emit(2))).unwrap());
     assert!(second.unread());
-    assert!(
-        local
-            .request(req(report(3, false, true, first.read_key())))
-            .is_err()
-    );
+    let stale = local
+        .request(req(report(3, false, true, first.read_key())))
+        .unwrap();
+    assert_eq!(stale["consumed"], false);
+    assert_eq!(stale["stale"], true);
     assert!(
         local
             .request(req(report(2, false, true, second.read_key())))
@@ -444,8 +444,17 @@ fn agent_focus_requires_live_bound_view_and_exact_publication() {
         }))
         .unwrap();
     assert_eq!(queried["agents"][0]["unread_epoch"], second.published_epoch);
+    let mut future = second.read_key();
+    future.published_epoch += 1;
+    assert_eq!(
+        local
+            .request(req(report(4, false, true, future)))
+            .unwrap_err()
+            .detail,
+        "focus_binding"
+    );
     let ack = local
-        .request(req(report(4, false, true, second.read_key())))
+        .request(req(report(5, false, true, second.read_key())))
         .unwrap();
     assert_eq!(ack["consumed"], true);
     assert!(!record(local.request(req(emit(3))).unwrap()).unread());

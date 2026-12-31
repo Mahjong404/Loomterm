@@ -270,7 +270,16 @@ impl State {
             .sessions
             .get_mut(&presented.session_id)
             .ok_or_else(denied)?;
-        if session.record().read_key() != *presented {
+        let current = session.record().read_key();
+        if current.terminal_id == presented.terminal_id
+            && presented.published_epoch < current.published_epoch
+        {
+            // The next publication can arrive between painting and focus ACK.
+            // Keep the new result unread until its own frame is presented.
+            eprintln!("desktop focus: ignored stale publication");
+            return Ok(json!({"consumed":false,"stale":true}));
+        }
+        if current != *presented {
             return Err(denied());
         }
         let mut tracker = FocusTracker::default();
