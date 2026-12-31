@@ -361,6 +361,20 @@ mod tests {
         };
         assert!(agents.apply("t", Some(2), l1("first", 1)));
         assert!(agents.apply("t", Some(2), l1("second", 2)));
+        for stale in [l1("first", 3), l1("second", 1)] {
+            assert!(!agents.apply(
+                "t",
+                Some(2),
+                AgentSignal {
+                    fact: AgentFact::Done,
+                    ..stale
+                }
+            ));
+            assert_eq!(
+                agents.sessions[&agents.current["t"].1].record().fact,
+                AgentFact::Working
+            );
+        }
         assert!(!agents.apply("t", Some(2), l1("first", 3)));
         assert!(agents.apply(
             "t",
