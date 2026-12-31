@@ -559,20 +559,28 @@ fn conpty_wheel_is_one_report_and_local_scroll_resumes() {
     let (dir, host) = fixture(ProviderMode::Local);
     let mut local = LocalBackend(host);
     let mut action = new_shell(dir.path());
+    let signal = dir.path().join("finish");
+    let signal_path = signal.to_str().unwrap().replace('\'', "''");
     if let New { argv, .. } = &mut action {
+        // Use the exact fixture path even when PowerShell's location differs
+        // from the process working directory. Do not depend on PS providers.
+        let script = format!(
+            r#"
+ 1..120 | ForEach-Object {{ [Console]::WriteLine("row$_") }}
+ $e=[char]27
+ [Console]::Write("$e[?1049h$e[?1000h$e[?1006h")
+ while (![IO.File]::Exists('{signal_path}')) {{ [Threading.Thread]::Sleep(25) }}
+ [Console]::Write("$e[?1000l$e[?1006l$e[?1049l")
+ [IO.File]::WriteAllText('{signal_path}.ack', 'sent')
+ [Threading.Thread]::Sleep(15000)
+ "#
+        );
         *argv = [
             "powershell.exe",
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            r#"
- 1..120 | ForEach-Object { [Console]::WriteLine("row$_") }
- $e=[char]27
- [Console]::Write("$e[?1049h$e[?1000h$e[?1006h")
- while (!(Test-Path ./finish)) {Start-Sleep -Milliseconds 50}
- [Console]::Write("$e[?1000l$e[?1006l$e[?1049l")
- Start-Sleep 10
- "#,
+            &script,
         ]
         .map(String::from)
         .to_vec();
@@ -603,7 +611,12 @@ fn conpty_wheel_is_one_report_and_local_scroll_resumes() {
                 );
                 break frame.revision;
             }
-            assert!(Instant::now() < deadline, "{:?}", frame.modes);
+            assert!(
+                Instant::now() < deadline,
+                "{:?}, mode reset sent={}",
+                frame.modes,
+                signal.with_extension("ack").exists()
+            );
             std::thread::sleep(Duration::from_millis(25));
         }
     };
@@ -626,7 +639,7 @@ fn conpty_wheel_is_one_report_and_local_scroll_resumes() {
     eprintln!("wheel {result}");
     assert_eq!(result["committed_bytes"], b"\x1b[<64;3;2M".len());
     assert_eq!(local.snapshot(&view_id).unwrap().offset, 0);
-    fs::write(dir.path().join("finish"), "").unwrap();
+    fs::write(&signal, "").unwrap();
     let rev = wait(&mut local, 0);
     let dropped = local.action(wheel(rev)).unwrap();
     assert_eq!(dropped["accepted"], false);
