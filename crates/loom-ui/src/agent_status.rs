@@ -147,8 +147,10 @@ fn rail_paint(fact: AgentFact, color: Hsla, animating: bool, started: Instant) -
     }).size_full()
 }
 
+const RAIL_WIDTH: f32 = 3.;
+
 fn status_rail_preview(fact: AgentFact, color: Hsla, animating: bool, _state_since: Instant, started: Instant) -> AnyElement {
-    div().w(px(6.)).h(px(18.)).child(rail_paint(fact, color, animating, started)).into_any_element()
+    div().flex_none().w(px(RAIL_WIDTH)).h(px(18.)).child(rail_paint(fact, color, animating, started)).into_any_element()
 }
 
 pub fn status_rail(
@@ -162,7 +164,7 @@ pub fn status_rail(
         return None;
     }
     let color = rgb(fact_color(fact, theme)).into();
-    Some(div().absolute().left(px(3.)).top(px(6.)).bottom(px(6.)).w(px(3.))
+    Some(div().absolute().left(px(3.)).top(px(6.)).bottom(px(6.)).w(px(RAIL_WIDTH))
         .child(rail_paint(fact, color, animating, started)))
 }
 

@@ -30,7 +30,7 @@ pub enum AgentStatusStyle {
     Matrix,
     /// Original 3-bar dynamic equalizer / stepped completion bars.
     PulseBars,
-    /// 3.5px left flowing status rail + tinted timestamp (zero icon width).
+    /// 3px left flowing status rail + tinted timestamp (zero icon width).
     StatusRail,
 }
 /// Appearance selection mode.
