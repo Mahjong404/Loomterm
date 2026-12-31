@@ -384,6 +384,7 @@ impl WorkspaceView {
             }
         }
         self.ime.selection = None;
+        self.ime.stale_selection = None;
         self.ime.stop_drag_selection();
         self.ime.clear_preedit();
         self.ime.hovered_url = None;

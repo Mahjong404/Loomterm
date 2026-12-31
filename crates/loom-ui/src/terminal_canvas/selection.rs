@@ -297,6 +297,24 @@ pub(crate) fn url_at(line: &str, col: usize) -> Option<(usize, usize, String)> {
 }
 
 impl super::ImeState {
+    pub(super) fn refresh_selection(&mut self, target: &str, grid: &ViewportSnapshot) {
+        let Some(sel) = self.selection.as_mut().filter(|s| s.target == target) else {
+            return;
+        };
+        if selection_alive_for(sel, target, grid, self.dragging_selection) {
+            sel.sync_row_cache(grid);
+        } else {
+            // Release the cached rows but keep the one-shot Ctrl+C guard.
+            self.stale_selection = (!sel.is_empty()).then(|| sel.target.clone());
+            self.selection = None;
+            self.stop_drag_selection();
+        }
+    }
+
+    fn take_stale(&mut self, target: &str) -> bool {
+        self.stale_selection.take_if(|t| t == target).is_some()
+    }
+
     pub(super) fn start_selection(
         &mut self,
         target: &str,
@@ -306,6 +324,7 @@ impl super::ImeState {
         point: gpui::Point<gpui::Pixels>,
     ) {
         // All gestures finish on release. Only a single click tracks pointer movement.
+        self.stale_selection = None;
         self.dragging_selection = true;
         self.drag_pos = (!matches!(clicks, 2 | 3)).then_some(point);
         let (start, end) = match clicks {
@@ -374,7 +393,9 @@ impl WorkspaceView {
         let Some(target) = self.active_target() else {
             return self.ime.selection.take().is_some();
         };
-        if matches!(self.selection_status_for(&target), SelectionStatus::Stale) {
+        if self.ime.take_stale(&target)
+            || matches!(self.selection_status_for(&target), SelectionStatus::Stale)
+        {
             self.ime.selection = None;
             self.ime.dragging_selection = false;
             self.ime.drag_pos = None;
@@ -390,6 +411,7 @@ impl WorkspaceView {
     }
 
     pub(crate) fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.ime.stale_selection = None;
         self.ime.dragging_selection = false;
         self.ime.drag_pos = None;
         self.ime.edge_scroll_task = None;
@@ -399,6 +421,7 @@ impl WorkspaceView {
     }
 
     pub(crate) fn copy_active_selection(&mut self, cx: &mut Context<Self>) {
+        self.ime.stale_selection = None;
         let Some(sel) = self.valid_selection() else {
             self.ime.selection = None;
             self.ime.dragging_selection = false;
@@ -437,6 +460,7 @@ impl WorkspaceView {
     }
 
     pub(crate) fn select_all_for(&mut self, target: &str, cx: &mut Context<Self>) {
+        self.ime.stale_selection = None;
         let Some(frame) = self.data.frames.get(target) else {
             return;
         };
@@ -465,6 +489,34 @@ impl WorkspaceView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepaint_keeps_one_interrupt_guard_only_for_the_invalidated_target() {
+        for resize in [true, false] {
+            let mut grid = ViewportSnapshot {
+                rows: vec!["alpha".into()],
+                columns: 12,
+                lines: 1,
+                ..Default::default()
+            };
+            let mut ime = super::super::ImeState::default();
+            let pos = CellPos { row: 0, col: 1 };
+            ime.start_selection("t", &grid, pos, 2, Default::default());
+            ime.finish_selection(false, Some(("t", &grid)));
+            grid.revision += 1;
+            if resize {
+                grid.columns += 1;
+            } else {
+                grid.rows[0].clear();
+            }
+            ime.refresh_selection("t", &grid);
+            ime.refresh_selection("t", &grid);
+            assert!(ime.selection.is_none());
+            assert!(!ime.take_stale("other"));
+            assert!(ime.take_stale("t"));
+            assert!(!ime.take_stale("t"));
+        }
+    }
 
     #[test]
     fn auto_copy_finishes_once_for_word_line_and_drag() {

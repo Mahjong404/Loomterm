@@ -66,6 +66,7 @@ pub(crate) struct ImeState {
     selected: std::ops::Range<usize>,
     caret: Option<Bounds<Pixels>>,
     pub(crate) selection: Option<Selection>,
+    pub(crate) stale_selection: Option<String>,
     pub(crate) dragging_selection: bool,
     pub(crate) drag_pos: Option<Point<Pixels>>,
     pub(crate) edge_scroll_task: Option<gpui::Task<()>>,
@@ -655,20 +656,7 @@ pub fn terminal_canvas(
                         if active {
                             view.ime.last_cell_size = cell;
                         }
-                        if let Some(sel) = &mut view.ime.selection
-                            && sel.target == projection.target
-                        {
-                            sel.sync_row_cache(grid);
-                            if !selection::selection_alive_for(
-                                sel,
-                                &projection.target,
-                                grid,
-                                view.ime.dragging_selection,
-                            ) {
-                                view.ime.selection = None;
-                                view.ime.stop_drag_selection();
-                            }
-                        }
+                        view.ime.refresh_selection(&projection.target, grid);
                         let pane = view.ime.panes.entry(projection.target.clone()).or_default();
                         pane.seen = true;
                         let tracking = if projection.control {
