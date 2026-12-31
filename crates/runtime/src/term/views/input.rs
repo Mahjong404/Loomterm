@@ -6,10 +6,12 @@ use alacritty_terminal::term::TermMode;
 const INPUT_LIMIT: usize = 64 * 1024;
 
 #[cfg(windows)]
-fn win32_newline(name: &str, modifiers: u8) -> Option<&'static [u8]> {
+fn win32_key_records(name: &str, modifiers: u8) -> Option<&'static [u8]> {
     // ConPTY drops modifyOtherKeys for Shift+Enter and decodes LF as Ctrl+Enter.
     // A logical press supplies both records (Vk;Sc;Uc;Kd;Cs;Rc) in one write.
     match (name, modifiers) {
+        // Keep a standalone Escape distinct from the prefix of a VT sequence.
+        ("escape", 0) => Some(b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_"),
         ("enter", 1) => Some(b"\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_"),
         ("j" | "J", 4) => Some(b"\x1b[74;36;10;1;8;1_\x1b[74;36;10;0;8;1_"),
         _ => None,
@@ -40,7 +42,7 @@ fn key_bytes(_pty: &Pty, name: &str, modifiers: u8, mode: TermMode) -> io::Resul
         }
     };
     #[cfg(windows)]
-    if let Some(records) = win32_newline(name, modifiers)
+    if let Some(records) = win32_key_records(name, modifiers)
         && _pty.with_metadata(|m| m.win32_input)
     {
         return Ok(records.to_vec());

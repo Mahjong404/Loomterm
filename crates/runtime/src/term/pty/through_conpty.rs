@@ -61,11 +61,11 @@ fn powershell(script: &str) -> (u32, Vec<PtyEvent>) {
 }
 
 #[test]
-fn modified_newlines_reach_windows_as_distinct_console_keys() {
+fn modified_newlines_and_escape_reach_windows_as_distinct_console_keys() {
     let (pty, mut events) = start_powershell(
         r#"
         [Console]::Title = 'runtime-ready'
-        $keys = foreach ($i in 1..3) {
+        $keys = foreach ($i in 1..5) {
             $key = [Console]::ReadKey($true)
             "$($key.Key)/$($key.Modifiers)"
         }
@@ -75,10 +75,13 @@ fn modified_newlines_reach_windows_as_distinct_console_keys() {
         (8, 16),
     );
     expect_reply_title(&mut events, "runtime-ready");
-    for (key, modifiers) in [("return", 1), ("j", 4), ("enter", 0)] {
+    for (key, modifiers) in [("return", 1), ("j", 4), ("enter", 0), ("esc", 0), ("x", 0)] {
         drop(pty.submit_key(key, modifiers, Arc::new(|| Ok(()))).unwrap());
     }
-    expect_reply_title(&mut events, "runtime-Enter/Shift,J/Control,Enter/0");
+    expect_reply_title(
+        &mut events,
+        "runtime-Enter/Shift,J/Control,Enter/0,Escape/0,X/0",
+    );
 }
 
 #[test]
