@@ -179,7 +179,8 @@ impl Worker {
             let (key, control) = match subscription {
                 Ok(pair) => pair,
                 Err(e) => {
-                    self.state.error = Some(format!("{id} · {}", e.detail));
+                    self.state.error_sequence += 1;
+                    self.state.error = Some(format!("{:?} · {}", e.code, e.detail));
                     continue;
                 }
             };
@@ -457,6 +458,8 @@ impl Worker {
         }
     }
     fn error(&mut self, e: LoomError) {
+        self.state.error_sequence += 1;
+        eprintln!("desktop request failed: {:?}", e.code);
         self.state.error = Some(format!("{:?} · {}", e.code, e.detail));
         self.changed = true;
     }

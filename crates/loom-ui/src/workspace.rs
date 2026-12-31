@@ -26,6 +26,26 @@ pub(crate) fn panes(t: &Tab) -> Vec<&Pane> {
     out
 }
 
+fn temporary_notice(message: &str, ready: bool) -> bool {
+    ready
+        && !message.contains("desktop_preferences")
+        && matches!(
+            message.split_once(" · ").map(|v| v.0),
+            Some("Busy" | "WaitTimeout" | "NotFound" | "ControlRevoked")
+        )
+}
+
+#[test]
+fn only_transient_live_errors_use_the_expiring_notice() {
+    assert!(temporary_notice("Busy · occupied", true));
+    assert!(!temporary_notice("Busy · desktop_preferences", true));
+    assert!(!temporary_notice(
+        "ControlRevoked · control_disconnected",
+        false
+    ));
+    assert!(!temporary_notice("AccessDenied · focus_binding", true));
+}
+
 fn animate_status(visible: bool, reduced: bool, main_active: bool, settings_active: bool) -> bool {
     visible && !reduced && (main_active || settings_active)
 }
@@ -377,6 +397,15 @@ impl WorkspaceView {
             .is_some_and(|e| e.contains("desktop_preferences"));
         if prefs_failed {
             self.prefs_save_failed = true;
+        }
+        if data.error != self.data.error || data.error_sequence != self.data.error_sequence {
+            self.shell.error_hidden = false;
+            if let Some(message) = data.error.as_deref()
+                && temporary_notice(message, data.status["state"] == "ready")
+            {
+                self.shell.error_hidden = true;
+                self.shell.show_toast(message);
+            }
         }
         self.alerts(&data, cx);
         for frame in data.frames.values() {

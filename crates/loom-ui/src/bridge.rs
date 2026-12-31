@@ -60,6 +60,7 @@ pub struct DesktopState {
     pub policy_rev: u64,
     pub policy_error: Option<String>,
     pub error: Option<String>,
+    pub error_sequence: u64,
     pub gui_lease_id: String,
     pub selection: Option<(u64, String)>,
 }

@@ -96,6 +96,7 @@ pub(crate) struct Shell {
     selected: String,
     flash: Option<Instant>,
     pub(crate) toast: Option<(String, Instant)>,
+    pub(crate) error_hidden: bool,
     pill_wake_for: Option<Instant>,
     confirm: Option<Confirm>,
     was_blocked: bool,
@@ -127,6 +128,7 @@ impl Default for Shell {
             selected: String::new(),
             flash: None,
             toast: None,
+            error_hidden: false,
             pill_wake_for: None,
             confirm: None,
             was_blocked: false,
@@ -739,7 +741,7 @@ impl Render for WorkspaceView {
                     .pb(px(6.))
                     .flex()
                     .flex_col()
-                    .children(self.banner(cx))
+                    .children(self.stop_banner(cx))
                     .child(surfaces)
                     .when(status_p > 0.01, |d| {
                         d.child(
@@ -755,6 +757,7 @@ impl Render for WorkspaceView {
         if let Some(pill) = self.resize_pill_view(window, cx) {
             body = body.child(pill);
         }
+        body = body.children(self.error_notice(cx));
         if any_menu {
             body = body.child(
                 div()

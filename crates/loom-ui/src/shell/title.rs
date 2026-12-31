@@ -360,7 +360,7 @@ impl WorkspaceView {
         .into_any_element()
     }
 
-    pub(super) fn banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn stop_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
         let status = &self.data.status;
         let waiting = status["drain"] == "wait" || status["state"] == "drain_failed";
         let mut bar = div()
@@ -406,29 +406,55 @@ impl WorkspaceView {
                         view.send.send(Command::Action(Action::StopTerminate));
                     },
                 ));
-        } else if let Some(error) = &self.data.error {
-            let show_retry = self.prefs_save_failed || error.contains("desktop_preferences");
-            bar = bar
-                .bg(crate::theme::with_alpha(self.theme.state_error, 0.14))
+        } else {
+            return None;
+        }
+        Some(bar)
+    }
+
+    pub(super) fn error_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let error = self.data.error.as_ref()?;
+        if self.shell.error_hidden
+            || self.data.status["drain"] == "wait"
+            || self.data.status["state"] == "drain_failed"
+        {
+            return None;
+        }
+        let retry = self.prefs_save_failed || error.contains("desktop_preferences");
+        Some(
+            popover_surface(self.theme, self.glass())
+                .absolute()
+                .top(px(TITLEBAR_H + 6.))
+                .right(px(14.))
+                .max_w(gpui::relative(0.85))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .text_size(px(TEXT_SM))
                 .child(
                     div()
-                        .flex_1()
+                        .min_w_0()
                         .truncate()
                         .text_color(rgb(self.theme.state_error))
                         .child(error.clone()),
                 )
-                .when(show_retry, |d| {
+                .when(retry, |d| {
                     d.child(self.sheet_button(
                         "retry-save-prefs",
                         self.tr(crate::i18n::Key::Retry),
                         cx,
                         |view, _| view.retry_save_prefs(),
                     ))
-                });
-        } else {
-            return None;
-        }
-        Some(bar)
+                })
+                .child(self.sheet_button(
+                    "dismiss-error",
+                    self.tr(crate::i18n::Key::Close),
+                    cx,
+                    |view, _| view.shell.error_hidden = true,
+                )),
+        )
     }
 
     pub(super) fn status_bar(&self) -> Div {
