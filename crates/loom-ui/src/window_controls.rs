@@ -56,6 +56,12 @@ fn edge_hitbox(
     ))
 }
 
+fn native_caption(area: WindowControlArea) -> bool {
+    // Only maximize needs a Windows non-client hit for Snap Layouts.
+    !cfg!(windows) && matches!(area, WindowControlArea::Min)
+        || matches!(area, WindowControlArea::Max)
+}
+
 fn edge_area(
     id_prefix: &'static str,
     area: WindowControlArea,
@@ -92,9 +98,7 @@ fn edge_area(
             if in_edge {
                 window.paint_quad(fill(button, hover_bg).corner_radii(px(RADIUS_CTRL)));
             }
-            // Omit WindowControlArea::Close so WM_NCHITTEST never returns HTCLOSE
-            // (suppressing DWM's native yellow "关闭" tooltip); keep Min/Max for Snap Layouts.
-            if !is_close {
+            if native_caption(area) {
                 window.insert_window_control_hitbox(area, hitbox.clone());
             }
             let hitbox_move = hitbox.clone();
@@ -110,7 +114,7 @@ fn edge_area(
                     }
                 }
             });
-            if is_close {
+            if !native_caption(area) {
                 let close_edge = on_close.clone();
                 window.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble
@@ -118,7 +122,12 @@ fn edge_area(
                         && hitbox.is_hovered(window)
                         && !button.contains(&e.position)
                     {
-                        close_edge(window, cx);
+                        if is_close {
+                            close_edge(window, cx);
+                        } else {
+                            window.minimize_window();
+                        }
+                        cx.stop_propagation();
                     }
                 });
             }
@@ -199,7 +208,7 @@ pub fn window_controls(
                         .rounded(px(RADIUS_CTRL))
                         .cursor_pointer()
                         .tooltip(Tooltip::text(tip))
-                        .when(!is_close, |d| d.window_control_area(area))
+                        .when(native_caption(area), |d| d.window_control_area(area))
                         .hover(move |s| s.bg(hover_bg))
                         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .on_click(move |_, window, cx| match area {
@@ -236,6 +245,14 @@ pub fn window_controls(
 mod tests {
     use super::*;
     use gpui::size;
+
+    #[test]
+    #[cfg(windows)]
+    fn only_maximize_uses_native_caption_hit_testing() {
+        assert!(!native_caption(WindowControlArea::Min));
+        assert!(!native_caption(WindowControlArea::Close));
+        assert!(native_caption(WindowControlArea::Max));
+    }
 
     #[test]
     fn edge_hitbox_stretches_top_and_right_corner_only_when_maximized() {
