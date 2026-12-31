@@ -76,17 +76,36 @@ impl Env {
 /// The environment a session starts with: this process's, brought up to date from the registry.
 pub fn fresh() -> anyhow::Result<Env> {
     let held = held();
-    let mut env = Env(held
-        .0
-        .iter()
-        .filter(|(name, _)| !is_path(name))
-        .cloned()
-        .collect());
+    let mut env = inherited(&held);
     for (root, key) in KEYS {
         apply(&mut env, &read(root, key)?);
     }
     settle(&mut env, &held);
     Ok(env)
+}
+
+fn inherited(held: &Env) -> Env {
+    // Drop a dumb launcher's colour suppression before applying the user's
+    // registry and launch overrides. Some TUIs check presence even if empty.
+    let dumb = held.get("TERM") == Some("dumb");
+    Env(held
+        .0
+        .iter()
+        .filter(|(name, _)| !is_path(name) && !(dumb && same(name, "NO_COLOR")))
+        .cloned()
+        .collect())
+}
+
+#[test]
+fn dumb_launcher_does_not_disable_interactive_colour() {
+    let mut parent = Env::default();
+    parent.set("No_Color", "1".into());
+    assert_eq!(inherited(&parent).get("NO_COLOR"), Some("1"));
+    parent.set("Term", "dumb".into());
+    let mut child = inherited(&parent);
+    assert_eq!(child.get("NO_COLOR"), None);
+    apply(&mut child, &[("NO_COLOR".into(), REG_SZ, "user".into())]);
+    assert_eq!(child.get("NO_COLOR"), Some("user"));
 }
 
 /// Each path variable listed once, with the folders only this process held, the registry naming it or not.

@@ -154,7 +154,13 @@ impl Drop for ProcessAttributes {
     }
 }
 
-pub fn new(config: &Options, window_size: WindowSize, job: Option<BorrowedHandle<'_>>) -> Result<Pty> {
+/// Skip inherited names in `exclude`, keeping any explicit entries in `config.env`.
+pub fn new(
+    config: &Options,
+    window_size: WindowSize,
+    job: Option<BorrowedHandle<'_>>,
+    exclude: &[&str],
+) -> Result<Pty> {
     let api = ConptyApi::new();
     let mut pty_handle: HPCON = 0;
 
@@ -284,7 +290,7 @@ pub fn new(config: &Options, window_size: WindowSize, job: Option<BorrowedHandle
     let cmdline = win32_string(&cmdline(config));
     let cwd = config.working_directory.as_ref().map(win32_string);
     let mut creation_flags = EXTENDED_STARTUPINFO_PRESENT;
-    let custom_env_block = convert_custom_env(&config.env);
+    let custom_env_block = convert_custom_env(&config.env, exclude);
     let custom_env_block_pointer = match &custom_env_block {
         Some(custom_env_block) => {
             creation_flags |= CREATE_UNICODE_ENVIRONMENT;
@@ -379,9 +385,9 @@ fn start_pipes(
 // deduplicating environment variables, so do that here while converting.
 //
 // https://learn.microsoft.com/en-us/previous-versions/troubleshoot/windows/win32/createprocess-cannot-eliminate-duplicate-variables#environment-variables
-fn convert_custom_env(custom_env: &HashMap<String, String>) -> Option<Vec<u16>> {
+fn convert_custom_env(custom_env: &HashMap<String, String>, exclude: &[&str]) -> Option<Vec<u16>> {
     // Windows inherits parent's env when no `lpEnvironment` parameter is specified.
-    if custom_env.is_empty() {
+    if custom_env.is_empty() && exclude.is_empty() {
         return None;
     }
 
@@ -404,6 +410,7 @@ fn convert_custom_env(custom_env: &HashMap<String, String>) -> Option<Vec<u16>> 
     }
 
     // Pull the current process environment after, to avoid overwriting the user provided one.
+    all_env_keys.extend(exclude.iter().map(|key| OsStr::new(key).to_ascii_uppercase()));
     for (inherited_key, inherited_value) in std::env::vars_os() {
         if all_env_keys.insert(inherited_key.to_ascii_uppercase()) {
             add_windows_env_key_value_to_block(

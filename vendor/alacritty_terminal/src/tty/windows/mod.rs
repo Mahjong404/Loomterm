@@ -40,7 +40,7 @@ pub struct Pty {
 }
 
 pub fn new(config: &Options, window_size: WindowSize, _window_id: u64) -> Result<Pty> {
-    conpty::new(config, window_size, None)
+    conpty::new(config, window_size, None, &[])
 }
 
 /// Loomterm creates a new Shell in its origin Job before any Shell code runs.
@@ -49,10 +49,10 @@ pub fn new_in_job(
     window_size: WindowSize,
     job: std::os::windows::io::BorrowedHandle<'_>,
 ) -> Result<Pty> {
-    conpty::new(config, window_size, Some(job))
+    conpty::new(config, window_size, Some(job), &[])
 }
 
-pub use conpty::{handoff, handoff_with_pipes};
+pub use conpty::{handoff, handoff_with_pipes, new as new_with_env_exclusions};
 
 impl Pty {
     fn new(

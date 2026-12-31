@@ -470,10 +470,8 @@ fn start(
     };
     #[cfg(test)]
     beside_test()?;
-    let pty = match job {
-        Some(job) => tty::new_in_job(&options, size, job)?,
-        None => tty::new(&options, size, 0)?,
-    };
+    // fresh() already resolved NO_COLOR. Do not merge a removed value back in.
+    let pty = tty::new_with_env_exclusions(&options, size, job, &["NO_COLOR"])?;
     let dll = conpty()?;
     log::info!("pty: ConPTY is {}", dll.display());
     Ok(pty)
