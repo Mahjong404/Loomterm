@@ -13,7 +13,8 @@ Loomterm 是面向开发者、终端重度用户及 AI Coding Agent 工作流的
 
 开始工作前，阅读与任务相关的正式设计和实际源码。
 
-- [文档入口](docs/README.md) 管理文档结构与维护规则。
+- [文档入口](docs/README.md) 提供面向用户与贡献者的公开文档导航。
+- 本地 `docs/AGENTS.md` 定义 Agent 侧文档维护规范、项目记录与重要文档变更规则（Git 忽略，按路径直接读取）。
 - [Architecture](docs/zh_cn/architecture.md) 记录正式架构。
 - [Design](docs/zh_cn/design.md) 记录正在讨论、待确认或已批准且尚待实施的详细设计。
 - [ADR](docs/zh_cn/adr/README.md) 按功能模块记录现行关键产品与架构决策。
@@ -21,7 +22,7 @@ Loomterm 是面向开发者、终端重度用户及 AI Coding Agent 工作流的
 - [TODO](docs/zh_cn/todo.md) 记录用户确认的未来功能。
 
 本地 `docs/maybe-todo.md` 仅用中文记录尚不确定的远期设想。
-`docs/handoff.md` 是规划侧交接书，`docs/quick-look.md` 是执行侧报告，`docs/clear.md` 是工程清理 SOP，`docs/release.md` 是本地中文发行 SOP。以上本地文件均由 Git 忽略，不入仓，对话中可按路径直接读取。
+`docs/AGENTS.md` 是 Agent 侧文档维护规范，`docs/handoff.md` 是规划侧交接书，`docs/quick-look.md` 是执行侧报告，`docs/clear.md` 是工程清理 SOP，`docs/release.md` 是本地中文发行 SOP。以上本地文件均由 Git 忽略，不入仓，对话中可按路径直接读取。
 英文技术文档位于 `docs/en_us/`。根目录 README 提供项目介绍及开发入口。
 
 ## 3. 技术栈
@@ -147,21 +148,21 @@ Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继
 - 保持 `main` 保护。阶段汇总 PR 从 `stage/rN` 合入 `main` 前必须通过完整四平台 CI（`scope=full`、`package=true`）、`CI gate` 和 `linux-packages.yml`，使用完整英中双语 Merge Commit，说明交付范围、用户影响、验证、限制与回退方式。须取得用户明确许可。
 - PR 合并前说明实现、用户可感知变化、当前候选的本地和远端验收、限制以及重要文档变更，按用户已明确的授权和放行条件执行，保留指定确认节点。
 - 授权批次内的 GUI、输入、绘制和滚动变更自主完成隔离验证与集成。保留 Windows 原生候选和验收证据，批次或阶段结束后统一提交审查，中途不等待人工目检。阶段合入 `main` 与发行候选仍须用户明确许可。
-- 新提交与合并标题优先使用 Conventional Commits。Tag、发行说明和记录归属遵循[项目记录](docs/README.md#项目记录)。
+- 新提交与合并标题优先使用 Conventional Commits。Tag、发行说明和记录归属遵循 `docs/AGENTS.md` 的「项目记录」章节（公开概览见[项目记录](docs/README.md#项目记录)）。
 - 合并前核对 PR Head、base 和 CI。合并后同步本地 `main`，确认提交与文件树已合入，清理本地与远端已合并分支，包括 `stage/rN`。
 - 远端操作优先使用 GitHub connector。保留本地提交 SHA 时沿用已授权的真实 Windows Git 工作流。
 - 保留用户已有改动。凭据、私有数据、构建产物和临时报告留在本地。
 
 ## 9. 文档管理
 
-修改、移动、创建或删除 `docs/` 文件前，先阅读 [文档入口](docs/README.md)。
-交付时按[重要文档变更](docs/README.md#重要文档变更)规则，在会话回复和 Quick Look 显著告知。
+修改、移动、创建或删除 `docs/` 文件前，先阅读 `docs/AGENTS.md`。
+交付时按 `docs/AGENTS.md` 的「重要文档变更」规则，在会话回复和 Quick Look 显著告知。
 优先维护现有章节，中文优先，英文同步技术语义。普通实现变更由 Git Commit 记录。
 
 - Architecture 描述正式设计，Design 记录当前详细设计。
 - ADR 按大模块分功能维护在 `docs/zh_cn/adr/` 与 `docs/en_us/adr/`，只保留现行决策并在被替代时一句话注明演进关系；Upstream 记录来源及兼容性。
 - TODO 只记录用户确认的未来功能，新增或补充内容须经同意。`docs/maybe-todo.md` 由 Git 忽略，除语言和收录范围外遵循 TODO 维护规则。
-- `docs/handoff.md` 由规划侧每轮覆盖，执行侧只读。`docs/quick-look.md` 由执行侧每轮覆盖。`docs/clear.md` 与 `docs/release.md` 为本地 SOP。以上文件均留在本地，不入 Git，Agent 按路径直接读取即可。
+- `docs/AGENTS.md` 记录 Agent 侧文档维护规范，`docs/handoff.md` 由规划侧每轮覆盖（执行侧只读），`docs/quick-look.md` 由执行侧每轮覆盖，`docs/clear.md` 与 `docs/release.md` 为本地 SOP。以上文件均留在本地，不入 Git，Agent 按路径直接读取即可。
 - 在 Gemini `/plan` 模式下，批准前不改仓内文件，但 Plan Artifact 须显式列出「文档同步清单」（覆盖 `design.md`、`adr/`、`architecture.md`、`todo.md`、`release.md` 与 `handoff.md`）。方案批准后：若为纯规划或派单给 Codex 执行，立即将定稿设计落盘到 `docs/{zh_cn,en_us}/design.md`、已拍板决策归入对应 `adr/` 模块、延期项记入 `todo.md`、交接基线写入 `docs/handoff.md`；若由本会话直接实施，则在验收收口时同步更新 `architecture.md`、对应 `adr/` 模块、清理 `design.md` 已完成专题并补充 `todo.md`。
 - 新增独立技术文档须经用户同意。文档直接陈述设计、证据及影响。
 

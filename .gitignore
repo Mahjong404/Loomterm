@@ -3,6 +3,7 @@
 .DS_Store
 /promo
 /voice
+/docs/AGENTS.md
 /docs/clear.md
 /docs/*/quick-look.md
 /docs/handoff.md
