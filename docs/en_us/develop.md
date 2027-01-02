@@ -63,4 +63,4 @@ Test Windows installers in an isolated per-user install root. `scripts/windows-i
 
 `scripts/test_windows_package.ps1` checks packaging script syntax, manifest inventory, sharing-violation classification, and a PATH round trip under a disposable HKCU test key. It does not run a real installation or validate Windows default-terminal selection and cross-process COM activation. Verify those separately in an isolated Windows account.
 
-Deliver feature branches through pull requests and Squash and Merge. Ready PRs with build changes run four-platform CI. Documentation PRs run lightweight checks. See the [project record policy](../README.md#project-records) and [AGENTS.md](../../AGENTS.md).
+Deliver feature branches through pull requests and merge commits. Ready PRs with build changes run four-platform CI. Documentation PRs run lightweight checks. See the [project record policy](../README.md#project-records) and [AGENTS.md](../../AGENTS.md).

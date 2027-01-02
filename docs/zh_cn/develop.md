@@ -63,4 +63,4 @@ Windows 安装器测试须使用隔离的每用户安装根。`scripts/windows-i
 
 `scripts/test_windows_package.ps1` 检查打包脚本语法、清单库存、文件共享错误分类及隔离测试键下的 PATH 往返。它不执行真实安装，也不验证 Windows 默认 Terminal 的系统选择和跨进程 COM 激活。后两项需要在隔离 Windows 账户进行专门验收。
 
-功能分支通过 PR 和 Squash and Merge 交付。构建相关的 Ready PR 接受四平台 CI，文档 PR 使用轻量检查。提交、发布和版本记录规则见[文档入口](../README.md#项目记录)与 [AGENTS.md](../../AGENTS.md)。
+功能分支通过 PR 和 Merge Commit 交付。构建相关的 Ready PR 接受四平台 CI，文档 PR 使用轻量检查。提交、发布和版本记录规则见[文档入口](../README.md#项目记录)与 [AGENTS.md](../../AGENTS.md)。
