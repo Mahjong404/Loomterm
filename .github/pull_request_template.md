@@ -35,7 +35,7 @@ Title: start with the type, for example
 
 ## Important document changes
 
-<!-- List nature, impact and links for architecture.md, adr.md, design.md and todo.md, or state none. -->
+<!-- List nature, impact and links for architecture.md, adr/, design.md and todo.md, or state none. -->
 
 ## Checklist
 
@@ -75,7 +75,7 @@ Title: start with the type, for example
 
 ## 重要文档变更
 
-<!-- 列出 architecture.md、adr.md、design.md、todo.md 的变化性质、影响和链接；无变化请注明。 -->
+<!-- 列出 architecture.md、adr/、design.md、todo.md 的变化性质、影响和链接；无变化请注明。 -->
 
 ## 检查清单
 
