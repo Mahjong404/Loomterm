@@ -19,7 +19,7 @@
 
 ## Distribution and portable edition
 
-- Support a portable Loomterm edition. The Client discovers, starts, and connects to the Daemon automatically, without a Windows lifecycle choice, login entry, system service, or prestarted Daemon. Refine data classification in portable and safe modes, protect against storage media failures and support in-place automatic updates for portable installations.
+- Defer portable Windows ZIP and Linux tar.gz releases. Continue shipping DEB and AppImage on Linux. The Client discovers, starts, and connects to the Daemon automatically, without a Windows lifecycle choice, login entry, system service, or prestarted Daemon. Refine data classification in portable and safe modes, protect against storage media failures and support in-place automatic updates for portable installations.
 - Register named environments, manage defaults, resolve alias conflicts and locate environments and versions.
 - Support native macOS notarization and silent updates, trusted official DEB/RPM repositories and AppImage updates on Linux. Evaluate winget, Homebrew, npm and other distribution channels.
 - From 1.x onward, assess Stable interfaces and support windows for previous protocols based on stability. Leave compatibility periods open until then.

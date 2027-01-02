@@ -19,7 +19,7 @@
 
 ## 发行与便携版
 
-- 支持便携版 Loomterm。Client 自动发现、启动并连接 Daemon，无需选择 Windows 生命周期模式或依赖登录启动项、系统服务及预先运行的 Daemon。完善便携版与安全模式的数据分类、介质异常保护及便携版原地自动更新。
+- 后续支持 Windows ZIP 和 Linux tar.gz 便携版。目前暂不发布这两种压缩包，Linux 继续提供 DEB 和 AppImage。Client 自动发现、启动并连接 Daemon，无需选择 Windows 生命周期模式或依赖登录启动项、系统服务及预先运行的 Daemon。完善便携版与安全模式的数据分类、介质异常保护及便携版原地自动更新。
 - 支持命名环境注册、默认环境管理、别名冲突处理及多环境、多版本定位。
 - 支持 macOS 原生公证与静默自更新、可信的 Linux DEB/RPM 官方源与 AppImage 自更新。评估 winget、Homebrew、npm 等分发渠道。
 - 从 1.x 起按稳定性评估 Stable 接口与前代协议支持窗口，不预先承诺兼容期。
