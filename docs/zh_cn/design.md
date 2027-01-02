@@ -2,7 +2,7 @@
 
 简体中文 · [English](../en_us/design.md)
 
-这里记录正在讨论、待确认或已批准且尚待实施的详细技术设计。决策生效并落地后，将长期理由归入 [ADR](adr.md)，实现边界归入 [Architecture](architecture.md)，并从本页清除已完成的专题。实现与验收证据由 PR、Issue 和 Git 保存。
+这里记录正在讨论、待确认或已批准且尚待实施的详细技术设计。决策生效并落地后，将长期理由归入 [ADR](adr/README.md)，实现边界归入 [Architecture](architecture.md)，并从本页清除已完成的专题。实现与验收证据由 PR、Issue 和 Git 保存。
 
 ---
 

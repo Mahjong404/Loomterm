@@ -41,6 +41,34 @@ class ScopeTests(unittest.TestCase):
         ):
             self.assertEqual(classify("pull_request", "stage/r6", [path]), (True, "full", True))
 
+    def test_non_build_repo_metadata_and_workflow_guard(self):
+        non_build = [
+            ".gitignore",
+            ".github/pull_request_template.md",
+            ".github/ISSUE_TEMPLATE/bug_report.yml",
+            ".github/ISSUE_TEMPLATE/config.yml",
+        ]
+        for branch in ("stage/r1", "main"):
+            self.assertEqual(classify("pull_request", branch, non_build), (False, "headless", False))
+            for path in non_build:
+                self.assertEqual(classify("pull_request", branch, [path]), (False, "headless", False))
+
+        for guarded in (
+            ".github/workflows/ci.yml",
+            ".github/workflows/linux-packages.yml",
+        ):
+            self.assertEqual(classify("pull_request", "stage/r1", [guarded]), (True, "full", True))
+            self.assertEqual(classify("pull_request", "main", [guarded]), (True, "full", True))
+
+        for other in (
+            "sub/.gitignore",
+            ".gitignore.bak",
+            ".github/workflows/other.yml",
+            ".github/CODEOWNERS",
+        ):
+            self.assertEqual(classify("pull_request", "stage/r1", [other]), (True, "full", False))
+            self.assertEqual(classify("pull_request", "main", [other]), (True, "full", True))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@
 
 [简体中文](../zh_cn/design.md) · English
 
-This is the workspace for technical designs under discussion, awaiting approval, or approved for implementation. When an implementation takes effect, move the durable rationale to [ADR](adr.md), document the adopted boundaries in [Architecture](architecture.md), and remove the completed topic here. PRs, issues, and Git retain implementation and validation evidence.
+This is the workspace for technical designs under discussion, awaiting approval, or approved for implementation. When an implementation takes effect, move the durable rationale to [ADR](adr/README.md), document the adopted boundaries in [Architecture](architecture.md), and remove the completed topic here. PRs, issues, and Git retain implementation and validation evidence.
 
 ---
 

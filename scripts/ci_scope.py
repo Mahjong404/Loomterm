@@ -19,7 +19,11 @@ PACKAGING = ("packaging/", "assets/icons/", "scripts/windows-zip.ps1", "scripts/
              "scripts/release-licenses.py", "apps/loomterm-desktop/build.rs",
              "apps/loomterm-desktop/resources.rc", "crates/loom-updater/examples/seal-package.rs",
              ".github/workflows/ci.yml", ".github/workflows/linux-packages.yml")
-DOC = re.compile(r"AGENTS\.md|README(?:\.[^/]+)?\.md|docs/.+\.md", re.DOTALL)
+DOC = re.compile(
+    r"AGENTS\.md|README(?:\.[^/]+)?\.md|docs/.+\.md|\.gitignore"
+    r"|\.github/pull_request_template\.md|\.github/ISSUE_TEMPLATE/.+",
+    re.DOTALL,
+)
 GUI = re.compile(r"^(ely-gpui|gpui|ash |d3d12 |metal |wgpu|windows[-_]capture)", re.MULTILINE)
 NO_RUNTIME = {"loom-core", "loom-api", "loom-platform", "loom-protocol", "loomterm-cli",
               "loom-client", "loomterm-handoff", "loom-updater", "loomterm-updater"}

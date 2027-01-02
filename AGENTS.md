@@ -16,12 +16,12 @@ Loomterm 是面向开发者、终端重度用户及 AI Coding Agent 工作流的
 - [文档入口](docs/README.md) 管理文档结构与维护规则。
 - [Architecture](docs/zh_cn/architecture.md) 记录正式架构。
 - [Design](docs/zh_cn/design.md) 记录正在讨论、待确认或已批准且尚待实施的详细设计。
-- [ADR](docs/zh_cn/adr.md) 记录关键决策及理由。
+- [ADR](docs/zh_cn/adr/README.md) 按功能模块记录现行关键产品与架构决策。
 - [Upstream](docs/zh_cn/upstream.md) 记录来源、依赖和构建基线。
 - [TODO](docs/zh_cn/todo.md) 记录用户确认的未来功能。
 
 本地 `docs/maybe-todo.md` 仅用中文记录尚不确定的远期设想。
-`docs/handoff.md` 是规划侧交接书，`docs/quick-look.md` 是执行侧报告，`docs/clear.md` 是工程清理 SOP。
+`docs/handoff.md` 是规划侧交接书，`docs/quick-look.md` 是执行侧报告，`docs/clear.md` 是工程清理 SOP，`docs/release.md` 是本地中文发行 SOP。以上本地文件均由 Git 忽略，不入仓，对话中可按路径直接读取。
 英文技术文档位于 `docs/en_us/`。根目录 README 提供项目介绍及开发入口。
 
 ## 3. 技术栈
@@ -159,9 +159,10 @@ Linux 和 macOS 参考[开发指南](docs/zh_cn/develop.md)。发布前核对继
 优先维护现有章节，中文优先，英文同步技术语义。普通实现变更由 Git Commit 记录。
 
 - Architecture 描述正式设计，Design 记录当前详细设计。
-- ADR 记录重要决策的理由和影响，Upstream 记录来源及兼容性。
+- ADR 按大模块分功能维护在 `docs/zh_cn/adr/` 与 `docs/en_us/adr/`，只保留现行决策并在被替代时一句话注明演进关系；Upstream 记录来源及兼容性。
 - TODO 只记录用户确认的未来功能，新增或补充内容须经同意。`docs/maybe-todo.md` 由 Git 忽略，除语言和收录范围外遵循 TODO 维护规则。
-- `docs/handoff.md` 由规划侧每轮覆盖，执行侧只读。`docs/quick-look.md` 由执行侧每轮覆盖。两者均留在本地，不入 Git。
+- `docs/handoff.md` 由规划侧每轮覆盖，执行侧只读。`docs/quick-look.md` 由执行侧每轮覆盖。`docs/clear.md` 与 `docs/release.md` 为本地 SOP。以上文件均留在本地，不入 Git，Agent 按路径直接读取即可。
+- 在 Gemini `/plan` 模式下，批准前不改仓内文件，但 Plan Artifact 须显式列出「文档同步清单」（覆盖 `design.md`、`adr/`、`architecture.md`、`todo.md`、`release.md` 与 `handoff.md`）。方案批准后：若为纯规划或派单给 Codex 执行，立即将定稿设计落盘到 `docs/{zh_cn,en_us}/design.md`、已拍板决策归入对应 `adr/` 模块、延期项记入 `todo.md`、交接基线写入 `docs/handoff.md`；若由本会话直接实施，则在验收收口时同步更新 `architecture.md`、对应 `adr/` 模块、清理 `design.md` 已完成专题并补充 `todo.md`。
 - 新增独立技术文档须经用户同意。文档直接陈述设计、证据及影响。
 
 仅在长期开发规范、核心技术栈、主要源码结构、常用构建或阅读入口、Git 工作流变化时更新本文件。
